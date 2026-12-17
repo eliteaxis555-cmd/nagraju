@@ -94,9 +94,9 @@
   "resolve_model_ids": "omit",
   "model_profile_overrides": {
     "opencode": {
-      "opus": "opencode/muse-ember-1.1-free",
-      "sonnet": "opencode/deepseek-v4.1-flash-free",
-      "haiku": "opencode/deepseek-v4.1-flash-free"
+      "opus": "opencode-go/muse-ember-1.1",
+      "sonnet": "opencode-go/deepseek-v4.1-flash",
+      "haiku": "opencode-go/deepseek-v4.1-flash"
     }
   },
   "mode": "yolo",

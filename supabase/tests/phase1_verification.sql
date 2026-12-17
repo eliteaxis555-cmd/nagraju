@@ -114,4 +114,205 @@ order by p.proname;
 -- ----------------------------------------------------------------------------
 select public.current_profile_role() as role, public.is_active_user() as active;
 
+-- ----------------------------------------------------------------------------
+-- 9. Duplicate tool_requests insert rejected by the unique guard (D-12, TICKET-10)
+-- Expected output: NOTICE:  PASS: duplicate tool_requests insert rejected
+-- (SQLSTATE 23505 / unique_violation naming tool_requests_idempotency_key),
+-- proving tool_requests (interaction_id, tool, args_digest) is enforced
+-- in-database. DML runs through dynamic EXECUTE inside DO blocks so the whole
+-- file stays rollback-only with no bare DML lines.
+-- ----------------------------------------------------------------------------
+do $$
+begin
+  execute 'insert into public.tool_requests (tool, interaction_id, args_digest) '
+       || 'values (''probe_tool'', ''probe-interaction-1'', ''probe-digest-1'')';
+  begin
+    execute 'insert into public.tool_requests (tool, interaction_id, args_digest) '
+         || 'values (''probe_tool'', ''probe-interaction-1'', ''probe-digest-1'')';
+    raise exception 'FAIL: duplicate tool_requests insert unexpectedly succeeded';
+  exception when unique_violation then
+    raise notice 'PASS: duplicate tool_requests insert rejected (SQLSTATE % / %; %)',
+      sqlstate, 'unique_violation', sqlerrm;
+  end;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 10. Ticket uniqueness: NULL source_call_id pair allowed, duplicate non-null
+-- (source_call_id, type) rejected by one_ticket_per_call_type (TICKET-10)
+-- Expected output: two NOTICEs -
+--   PASS: two NULL source_call_id tickets insert without colliding
+--   PASS: duplicate non-null (source_call_id, type) ticket rejected (... one_ticket_per_call_type)
+-- (a throwaway call row is created inside the transaction and rolled back).
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  probe_call_id uuid := gen_random_uuid();
+begin
+  execute 'insert into public.calls (id, direction, interaction_id) '
+       || 'values ($1, ''inbound'', ''probe-call-ticket-1'')'
+    using probe_call_id;
+
+  execute 'insert into public.tickets (type, summary, source) '
+       || 'values (''product_followup'', ''probe null-source ticket A'', ''tool'')';
+  execute 'insert into public.tickets (type, summary, source) '
+       || 'values (''product_followup'', ''probe null-source ticket B'', ''post_call'')';
+  raise notice 'PASS: two NULL source_call_id tickets insert without colliding';
+
+  execute 'insert into public.tickets (source_call_id, type, summary, source) '
+       || 'values ($1, ''product_followup'', ''probe linked ticket 1'', ''tool'')'
+    using probe_call_id;
+  begin
+    execute 'insert into public.tickets (source_call_id, type, summary, source) '
+         || 'values ($1, ''product_followup'', ''probe linked ticket 2'', ''post_call'')'
+      using probe_call_id;
+    raise exception 'FAIL: duplicate non-null (source_call_id, type) ticket unexpectedly succeeded';
+  exception when unique_violation then
+    raise notice 'PASS: duplicate non-null (source_call_id, type) ticket rejected (%) - one_ticket_per_call_type',
+      sqlerrm;
+  end;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 11. Second open callback follow-up rejected by one_open_callback (FOLLOW-03)
+-- Expected output: NOTICE:  PASS: second open callback rejected (... one_open_callback)
+-- Residual risk (documented, per plan): a callback follow-up with NULL
+-- contact_id (withheld caller who left a callback number) is not constrained
+-- by this partial index because NULLs are distinct; Phase 3 supersede logic
+-- owns the NULL-contact path.
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  probe_contact_id uuid := gen_random_uuid();
+begin
+  execute 'insert into public.contacts (id, phone_e164, name) '
+       || 'values ($1, ''+919999900011'', ''Probe Callback'')'
+    using probe_contact_id;
+  execute 'insert into public.followups (contact_id, kind, status, mode, requested_text) '
+       || 'values ($1, ''callback'', ''scheduled'', ''manual'', ''call me back at 5pm'')'
+    using probe_contact_id;
+  begin
+    execute 'insert into public.followups (contact_id, kind, status, mode, requested_text) '
+         || 'values ($1, ''callback'', ''scheduled'', ''manual'', ''second callback request'')'
+      using probe_contact_id;
+    raise exception 'FAIL: second open callback follow-up unexpectedly succeeded';
+  exception when unique_violation then
+    raise notice 'PASS: second open callback rejected (%) - one_open_callback', sqlerrm;
+  end;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 12. Contact phone uniqueness: duplicate phone rejected, withheld NULL pair
+-- allowed (CALLER-03)
+-- Expected output: two NOTICEs -
+--   PASS: duplicate contacts.phone_e164 rejected (... contacts_phone_e164_key)
+--   PASS: two withheld contacts with NULL phone_e164 insert without colliding
+-- ----------------------------------------------------------------------------
+do $$
+begin
+  execute 'insert into public.contacts (phone_e164, name) '
+       || 'values (''+919999900012'', ''Probe Phone First'')';
+  begin
+    execute 'insert into public.contacts (phone_e164, name) '
+         || 'values (''+919999900012'', ''Probe Phone Duplicate'')';
+    raise exception 'FAIL: duplicate contacts.phone_e164 unexpectedly succeeded';
+  exception when unique_violation then
+    raise notice 'PASS: duplicate contacts.phone_e164 rejected (%)', sqlerrm;
+  end;
+
+  execute 'insert into public.contacts (phone_e164, name) '
+       || 'values (null, ''Probe Withheld A'')';
+  execute 'insert into public.contacts (phone_e164, name) '
+       || 'values (null, ''Probe Withheld B'')';
+  raise notice 'PASS: two withheld contacts with NULL phone_e164 insert without colliding';
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 13. Second wallet_entries row with the same call_id rejected by the unique
+-- call_id foreign key (TICKET-10 replay-safe wallet)
+-- Expected output: NOTICE:  PASS: duplicate wallet_entries.call_id rejected
+-- (... wallet_entries_call_id_key)
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  probe_call_id uuid := gen_random_uuid();
+begin
+  execute 'insert into public.calls (id, direction, interaction_id) '
+       || 'values ($1, ''inbound'', ''probe-call-wallet-1'')'
+    using probe_call_id;
+  execute 'insert into public.wallet_entries (kind, amount, call_id) '
+       || 'values (''usage'', -1.00, $1)'
+    using probe_call_id;
+  begin
+    execute 'insert into public.wallet_entries (kind, amount, call_id) '
+         || 'values (''usage'', -1.00, $1)'
+      using probe_call_id;
+    raise exception 'FAIL: second wallet entry for the same call_id unexpectedly succeeded';
+  exception when unique_violation then
+    raise notice 'PASS: duplicate wallet_entries.call_id rejected (%)', sqlerrm;
+  end;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 14. Monotonic last_event_at guard on calls and contacts: a backwards
+-- (earlier) last_event_at update leaves the guarded fields unchanged (D-12)
+-- Expected output: NOTICEs -
+--   monotonic guard: ignoring stale last_event_at ... on calls (row kept unchanged)
+--   PASS: backwards last_event_at update left calls fields unchanged
+--   monotonic guard: ignoring stale last_event_at ... on contacts (row kept unchanged)
+--   PASS: backwards last_event_at update left contacts fields unchanged
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  probe_call_id uuid := gen_random_uuid();
+  kept_summary text;
+  kept_last_event_at timestamptz;
+  kept_contact_name text;
+begin
+  execute 'insert into public.calls (id, direction, interaction_id, summary, last_event_at) '
+       || 'values ($1, ''inbound'', ''probe-call-monotonic-1'', ''newer summary'', '
+       || 'timestamptz ''2026-12-17 10:00:00+00'')'
+    using probe_call_id;
+
+  execute 'update public.calls set summary = ''stale overwrite'', '
+       || 'last_event_at = timestamptz ''2026-12-17 09:00:00+00'' '
+       || 'where id = $1'
+    using probe_call_id;
+
+  select summary, last_event_at
+    into kept_summary, kept_last_event_at
+    from public.calls
+   where id = probe_call_id;
+  if kept_summary = 'newer summary'
+     and kept_last_event_at = timestamptz '2026-12-17 10:00:00+00' then
+    raise notice 'PASS: backwards last_event_at update left calls fields unchanged';
+  else
+    raise exception 'FAIL: stale calls update moved fields backwards (summary=%, last_event_at=%)',
+      kept_summary, kept_last_event_at;
+  end if;
+
+  execute 'insert into public.contacts (phone_e164, name, last_event_at) '
+       || 'values (''+919999900014'', ''Newer Contact Name'', '
+       || 'timestamptz ''2026-12-17 10:00:00+00'')';
+
+  execute 'update public.contacts set name = ''Stale Contact Overwrite'', '
+       || 'last_event_at = timestamptz ''2026-12-17 09:00:00+00'' '
+       || 'where phone_e164 = ''+919999900014''';
+
+  select name
+    into kept_contact_name
+    from public.contacts
+   where phone_e164 = '+919999900014';
+  if kept_contact_name = 'Newer Contact Name' then
+    raise notice 'PASS: backwards last_event_at update left contacts fields unchanged';
+  else
+    raise exception 'FAIL: stale contacts update moved fields backwards (%)', kept_contact_name;
+  end if;
+end
+$$;
+
 rollback;

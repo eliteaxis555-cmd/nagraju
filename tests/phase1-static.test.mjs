@@ -24,6 +24,7 @@ const migration001 = read('supabase/migrations/001_extensions_and_types.sql');
 const migration002 = read('supabase/migrations/002_core_identity.sql');
 const migration003 = read('supabase/migrations/003_catalog_and_branches.sql');
 const migration004 = read('supabase/migrations/004_operational_tables.sql');
+const migration005 = read('supabase/migrations/005_idempotency_and_triggers.sql');
 const sarvamTs = read('supabase/functions/_shared/sarvam.ts');
 const logTs = read('supabase/functions/_shared/log.ts');
 const runbook = read('docs/runbook-phase1.md');
@@ -583,4 +584,154 @@ test('migration 004 creates wallet/v_wallet, webhook_events, tool_requests and s
     'migration 004 must contain zero INSERT statements',
   );
   assert.ok(!/^\s*insert\b/im.test(migration004), 'migration 004 must not start any line with INSERT');
+});
+
+test('migration 005 defines the NULL-safe idempotency guards, NOT NULL key checks and monotonic last_event_at triggers on calls and contacts', () => {
+  const cleaned005 = stripSqlComments(migration005);
+  const flat005 = cleaned005.replace(/\s+/g, ' ').toLowerCase();
+
+  // (1) one_ticket_per_call_type: partial unique index, NULL-safe by construction
+  assert.ok(
+    flat005.includes(
+      'create unique index if not exists one_ticket_per_call_type on public.tickets (source_call_id, type) where source_call_id is not null;',
+    ),
+    'one_ticket_per_call_type must be a partial unique index on tickets (source_call_id, type) WHERE source_call_id IS NOT NULL',
+  );
+
+  // (2) one_open_callback: partial unique index over the section-5 open status set
+  assert.ok(
+    flat005.includes(
+      "create unique index if not exists one_open_callback on public.followups (contact_id) where kind = 'callback' and status in ('scheduled', 'dialing', 'needs_review');",
+    ),
+    'one_open_callback must be a partial unique index on followups (contact_id) WHERE kind = callback AND status IN (scheduled, dialing, needs_review)',
+  );
+
+  // (3) tool_requests unique guard on the three NOT NULL key columns
+  assert.match(
+    flat005,
+    /create unique index if not exists \w+ on public\.tool_requests \(interaction_id, tool, args_digest\);/,
+    'tool_requests must have an IF NOT EXISTS unique guard on (interaction_id, tool, args_digest)',
+  );
+  assert.equal(
+    (cleaned005.match(/create unique index/gi) || []).length,
+    3,
+    'migration 005 must create exactly the three unique guards',
+  );
+  assert.equal(
+    (cleaned005.match(/create unique index if not exists/gi) || []).length,
+    3,
+    'every unique guard in 005 must use IF NOT EXISTS',
+  );
+
+  // args_digest rule documented in a SQL comment
+  assert.match(migration005, /normalised empty object/i, 'args_digest empty-arguments rule must be documented');
+  assert.match(migration005, /never NULL/i, 'args_digest non-NULL rule must be documented');
+  assert.match(migration005, /trimmed enum values/i, 'args_digest normalisation must name trimmed enum values');
+  assert.match(migration005, /normalised\s+E\.164 number/i, 'args_digest normalisation must name the normalised E.164 number');
+  assert.match(migration005, /stable key order/i, 'args_digest normalisation must name stable key order');
+  assert.match(migration005, /residual risk/i, 'NULL contact_id callback residual risk must be documented');
+  assert.match(migration005, /supersede/i, 'Phase 3 supersede ownership of the NULL-contact path must be documented');
+
+  // NOT NULL key declarations stay in 004 (not duplicated in 005)
+  const webhookEvents = tableBody(migration004, 'webhook_events');
+  assert.match(webhookEvents, /^\s*interaction_id text not null\s*,?\s*$/im);
+  const toolRequests = tableBody(migration004, 'tool_requests');
+  assert.match(toolRequests, /^\s*tool text not null\s*,?\s*$/im);
+  assert.match(toolRequests, /^\s*interaction_id text not null\s*,?\s*$/im);
+  assert.match(toolRequests, /^\s*args_digest text not null\s*,?\s*$/im);
+  assert.ok(!/create table/i.test(cleaned005), 'migration 005 must not redeclare tables');
+  assert.ok(!/alter table/i.test(cleaned005), 'migration 005 must not redeclare NOT NULL constraints');
+  assert.ok(
+    !/\binsert\s+into\b/i.test(cleaned005),
+    'migration 005 must contain zero INSERT statements',
+  );
+
+  // (4) monotonic last_event_at trigger function and both BEFORE UPDATE triggers
+  assert.match(
+    flat005,
+    /create or replace function public\.enforce_monotonic_last_event_at\(\) returns trigger language plpgsql set search_path = '' as \$\$ begin/,
+    'monotonic trigger function must be a re-runnable CREATE OR REPLACE with pinned empty search_path',
+  );
+  assert.ok(
+    flat005.includes('new.last_event_at < old.last_event_at'),
+    'monotonic guard must compare NEW.last_event_at < OLD.last_event_at',
+  );
+  assert.ok(flat005.includes('return old;'), 'monotonic guard must neutralise stale writes with RETURN OLD');
+  assert.match(flat005, /raise notice .*monotonic guard/, 'monotonic guard must raise a NOTICE');
+  assert.ok(
+    flat005.includes(
+      'create trigger calls_monotonic_last_event_at before update on public.calls for each row execute function public.enforce_monotonic_last_event_at();',
+    ),
+    'calls must carry the BEFORE UPDATE monotonic last_event_at trigger',
+  );
+  assert.ok(
+    flat005.includes(
+      'create trigger contacts_monotonic_last_event_at before update on public.contacts for each row execute function public.enforce_monotonic_last_event_at();',
+    ),
+    'contacts must carry the BEFORE UPDATE monotonic last_event_at trigger',
+  );
+  assert.equal(
+    (cleaned005.match(/drop trigger if exists/gi) || []).length,
+    2,
+    'both triggers must be dropped IF EXISTS for re-runnability',
+  );
+});
+
+test('verification SQL appends rolled-back proof snippets for every idempotency guard and the monotonic trigger', () => {
+  const sql = verificationSql;
+  const finalRollback = sql.lastIndexOf('rollback;');
+  assert.ok(finalRollback > 0, 'verification file must end with a rollback;');
+
+  // Sections 9-14 exist ahead of the final rollback (inside the transaction)
+  for (const heading of [
+    /--\s*9\.\s+Duplicate tool_requests/i,
+    /--\s*10\.\s+Ticket uniqueness/i,
+    /--\s*11\.\s+Second open callback/i,
+    /--\s*12\.\s+Contact phone uniqueness/i,
+    /--\s*13\.\s+Second wallet_entries/i,
+    /--\s*14\.\s+Monotonic last_event_at/i,
+  ]) {
+    const match = sql.match(heading);
+    assert.ok(match, `verification SQL must include snippet ${heading}`);
+    assert.ok(match.index < finalRollback, `snippet ${heading} must sit before the final rollback`);
+  }
+
+  // (a) duplicate tool_requests rejected
+  assert.match(sql, /duplicate tool_requests insert rejected/i);
+  assert.match(sql, /tool_requests_idempotency_key/i);
+  // (b) NULL source_call_id pair allowed and non-null duplicate rejected
+  assert.match(sql, /two NULL source_call_id tickets insert without colliding/i);
+  assert.match(sql, /duplicate non-null \(source_call_id, type\) ticket rejected/i);
+  assert.match(sql, /one_ticket_per_call_type/i);
+  // (c) second open callback rejected (+ NULL-contact residual risk documented)
+  assert.match(sql, /second open callback rejected/i);
+  assert.match(sql, /one_open_callback/i);
+  assert.match(sql, /NULL\s*(--\s*)?contact_id/i);
+  // (d) contacts phone duplicate rejected and withheld NULL pair allowed
+  assert.match(sql, /duplicate contacts\.phone_e164 rejected/i);
+  assert.match(sql, /two withheld contacts with NULL phone_e164 insert without colliding/i);
+  // (e) duplicate wallet_entries.call_id rejected
+  assert.match(sql, /duplicate wallet_entries\.call_id rejected/i);
+  // (f) backwards last_event_at update leaves guarded fields unchanged (calls + contacts)
+  assert.match(sql, /backwards last_event_at update left calls fields unchanged/i);
+  assert.match(sql, /backwards last_event_at update left contacts fields unchanged/i);
+
+  // Every snippet ran inside the transaction with unique-violation probes and expected outputs
+  assert.ok(
+    (sql.match(/^\s*do\s+\$\$/gim) || []).length >= 6,
+    'verification SQL must contain all six DO-block proof snippets',
+  );
+  assert.ok(
+    (sql.match(/exception when unique_violation/gi) || []).length >= 5,
+    'five duplicate-rejection probes must catch unique_violation',
+  );
+  assert.ok(
+    (sql.match(/PASS:/g) || []).length >= 9,
+    'verification SQL must print a PASS notice for every proof',
+  );
+  // No bare DML lines outside the DO blocks (keeps the file rollback-only in structure)
+  assert.ok(
+    !/^\s*(create|alter|drop|insert|update|delete)\s+/im.test(sql),
+    'verification SQL must not contain bare DDL/DML lines',
+  );
 });

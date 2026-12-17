@@ -95,7 +95,7 @@
   "model_profile_overrides": {
     "opencode": {
       "opus": "opencode/muse-ember-1.1-free",
-      "sonnet": "opencode/muse-ember-1.1-free",
+      "sonnet": "opencode/deepseek-v4.1-flash-free",
       "haiku": "opencode/deepseek-v4.1-flash-free"
     }
   },

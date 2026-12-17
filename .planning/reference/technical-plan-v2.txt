@@ -1,0 +1,1664 @@
+Technical Implementation Plan: AI Inbound 
+Call Dashboard
+Client script edition · Version 2.0 · 17 December 2026 · One unified document, built from 
+the client’s handwritten call script
+0. Read this first
+What the system is. An inbound AI phone line for an electrical, lighting, sanitary and 
+plumbing retailer that has a head office and three branches. The agent answers the 
+business number, tells callers about the branches and what each one sells, takes product 
+details, guides the choice of switches and wires using the client’s own price list, captures 
+house-construction enquiries and cost-estimate requests, and invites buyers to visit a 
+branch. A dashboard shows every call, enquiry ticket and caller, holds the branch details 
+and price list, tracks cost in a prepaid wallet, and reports what callers ask for.
+Who does what
+Actor Responsibility
+AI agent (Sarvam) Answers and follows the script using the branch 
+and price knowledge in its instructions, creates a 
+ticket with one live tool, transfers when allowed, 
+and after the call extracts structured answers
+Our system (Supabase) Holds the branch and price data and builds the text 
+the agent is given, runs the ticket tool, records 
+every call, creates tickets and follow-ups, bills, 
+alerts (and gives caller context before the agent 
+speaks, only if the start hook is switched on)
+Staff Work estimate and product tickets, return 
+callbacks, take transfers, keep prices and branch 
+details current, review flagged calls, top up credit
+Nothing is assumed. The script does not say several things, and the system never fills the 
+gap with a guess. Each item below is entered by the client, and until it is, the system 
+behaves as shown.
+1 / 39
+
+===PAGE BREAK===
+
+Item What the system does until the client 
+provides it
+Opening hours of each branch and holidays The agent never states hours or says open or 
+closed
+Languages callers use Setup blocker: the agent cannot go live until 
+the languages are named and tested
+Transfer destination and who is available 
+when
+Transfers are off. The agent takes details and 
+creates a ticket
+Callback hours, and whether callbacks are 
+automatic
+Every callback is a manual task for staff. The 
+agent promises no time and says the team 
+will call
+The unit of each price (per module, per 
+piece, other)
+That price is not quoted. The agent offers a 
+staff follow-up
+What to do when a house-construction site 
+is outside Vizag
+Details are collected and flagged 
+outside_vizag for staff to decide. The agent 
+never refuses
+Handwritten items that were hard to read 
+(phone numbers, addresses)
+The agent uses only confirmed branch 
+details
+Ticket due times None are set, so no overdue alerts
+Whether abandoned calls create a callback 
+task
+Off
+Daily digest time and recipients Digest off
+Expected calls a day and the busiest hour Sizing is shown as scenarios (section 2)
+Decisions
+1. No VPS. All code runs inside Supabase (Edge Functions, pg_cron, Postgres). The 
+frontend is static files on a free static host.
+2. Supabase is the source of truth for callers, calls, tickets, follow-ups, branches and the 
+price list.
+3. The live call path is as short as possible. The only mid-call tool is create_ticket, and 
+the start-of-call hook is off by default. Every live call adds a pause on the line, and 
+Sarvam’s own guidance says a mid-call API call means a pause.
+4. Branch details and prices live inside the agent’s instructions, as text our dashboard 
+generates from the database. The client edits them in the dashboard; a Publish to 
+agent step puts them into a new agent version. A price change goes live at the next 
+2 / 39
+
+===PAGE BREAK===
+
+release, not instantly.
+5. The agent states only prices that are in its published list, with confirmed units. After 
+each call we compare what it quoted with that list and flag any mismatch.
+6. Two switches control the live calls (section 7): the start hook and the ticket tool. The 
+greeting works with no hook at all: Namaste, cheppandi (the client confirms the 
+wording).
+7. The deployment runs 24 hours a day. Sarvam does not answer outside its schedule 
+window, so the window stays open. Opening hours, once the client gives them, are 
+written into the agent’s knowledge text.
+8. Transfers happen only when the client has given a destination number and the 
+hours someone is there. Otherwise the agent takes a message.
+9. Webhooks are verified by signature and backed up by a pull, and a separate check 
+compares the phone provider’s call records to find calls that never reached the agent.
+10. One wallet ledger in rupees at the client rate. Our provider cost and margin are never 
+stored in the client’s database. Inbound never hard-stops at zero credit.
+11. Anything that changes several tables runs inside one Postgres function so it is 
+atomic and safe to repeat.
+12. Recordings are streamed from Sarvam on demand. Only chosen calls are archived.
+13. The Supabase free plan, as agreed with the client. Section 2 explains how the design 
+protects callers from the free plan’s weak points.
+1. Architecture
+Caller --> Vobiz number --> Sarvam inbound deployment --> AI agent 
+                                     |   ^ 
+                 live tools / start hook |   | call-complete webhook (signed) 
+                                     v   | 
+Browser (static Next.js) <--> Supabase project (client-owned) 
+   Realtime + Auth             +- Postgres: callers, calls, tickets, follow-
+ups, wallet 
+                               +- Edge Functions: tool endpoints, webhook, 
+dashboard API, jobs 
+                               +- pg_cron + pg_net: scheduled jobs 
+                               +- Storage: exports, archived audio 
+                                     | 
+                       Sarvam instant call API (callbacks out)
+The frontend is a static export hosted on Cloudflare Pages, whose free plan allows 
+commercial use. Vercel's free Hobby plan is meant for non-commercial use [VERIFY 
+terms].
+3 / 39
+
+===PAGE BREAK===
+
+2. Plan limits and sizing
+The client’s call volume is not known yet, so sizing is shown for three scenarios at an 
+average of 3 minutes a call. Replace the row with the client’s real numbers.
+Per month 50 calls a day 150 calls a 
+day
+300 calls a day
+Edge Function calls (about 3 to 5 per call) about 6,000 about 22,000 about 45,000
+Database growth (about 8 KB a call) about 12 MB about 40 MB about 80 MB
+Months until the free 500 MB database is 
+full
+about 40 about 12 about 6
+Audio per day if all of it were stored 150 to 300 
+MB
+450 to 900 
+MB
+900 to 1,800 
+MB
+Resource Free plan limit Action
+Edge Function 
+calls
+500,000 a 
+month
+All scenarios fit
+Database 500 MB Purge raw webhook payloads after 7 days; alert at 
+400 MB and trim the oldest transcripts
+File storage 1 GB On-demand audio playback and a small archive 
+cap
+Egress 5 GB a month Watch it
+Inactivity pause After 7 days Daily calls keep it active; hourly heartbeat plus an 
+external uptime monitor
+Backups None Weekly backup export, with a copy sent to the 
+developer
+Plan: the Supabase free plan, as agreed with the client. The call path is built so that a 
+slow or paused project cannot hurt callers:
+• Callers do not depend on Supabase while they talk. With the start hook off and only 
+the ticket tool live, the agent works from its own instructions. If the project is slow, 
+paused or down, calls are still answered, and the ticket tool’s fallback wording keeps 
+the conversation going. The post-call webhook and the reconcile job record 
+everything once the project is back.
+4 / 39
+
+===PAGE BREAK===
+
+• Pausing. Daily calls keep the project active. As a backup: an hourly heartbeat, a keep-
+warm ping, and an external uptime monitor that alerts the developer. Restoring a 
+paused project from the dashboard takes minutes.
+• No backups. A weekly backup export as files, with a copy sent to the developer so 
+one exists outside the client’s project, plus a manual export before any major change.
+• Size limits. Alerts at 80 percent of the database and of file storage. Audio stays on 
+demand, so storage holds only exports and a small archive. Raw webhook payloads are 
+deleted after 7 days, and the oldest transcripts are trimmed under a retention period 
+the client chooses if the database nears its limit.
+• Nothing in the design depends on a paid plan.
+Capacity: simultaneous callers = calls in the busiest hour times the average minutes 
+divided by 60. For example 30 calls in the peak hour at 3 minutes is 1.5 on average, so plan 
+for at least 5 lines. Confirm the Sarvam plan’s concurrency limit [VERIFY]; callers beyond 
+it get a busy tone or no answer.
+3. Sarvam contract (confirmed from Sarvam's docs)
+Auth: header X-API-Key with our workspace key. Paths carry org_id and workspace_id 
+(kept in settings).
+Purpose Call
+Create inbound deployment POST https://apps.sarvam.ai/api/app-
+authoring/v1/orgs/{org}/workspaces/{ws}/deploym
+ents. Body: name, description, agent app_id and 
+app_version, connections (each with 
+connection_id and phone_numbers), 
+inbound_config (start_time, end_time, 
+allowed_days, timezone), webhook_config (url, 
+metadata). Created active and answering at once.
+Update deployment PATCH .../deployments/{id} for name, app_version, 
+connections, inbound_config, webhook_config. 
+Only while the deployment is paused.
+Pause or resume PUT .../deployments/{id}/status with action pause 
+or resume. Pausing stops new calls; calls in 
+progress finish.
+Webhook deliveries List deliveries by status and time; retry up to 200 
+per request. For inbound calls the delivery attempt 
+id is the call's interaction_id.
+5 / 39
+
+===PAGE BREAK===
+
+Purpose Call
+Analytics (per agent) GET 
+https://apps.sarvam.ai/api/analytics/v1/{org}/{ws}/{
+app_id}/ for interactions (with transcript), 
+transcript and recording by interaction_id. 
+Recording is audio/wav.
+Callback call (outbound) POST 
+https://apps.sarvam.ai/api/outbounds/v1/orgs/{org
+}/workspaces/{ws}/outbounds (instant outbound 
+call), as in the outbound plan
+Inbound webhook payload (sent after every inbound call finishes): app_id, app_version, 
+deployment_id, interaction_id, user_phone_number (the caller, E.164), 
+agent_phone_number (the number dialed), duration in seconds, final_agent_variables, 
+output_agent_variables, start_datetime, end_datetime, interaction_transcript (turns with 
+role, en_text, optional indic_text), metadata. There is no attempt id: interaction_id 
+identifies the call.
+Agent platform features we rely on
+• Output variables extracted after the call (String or Enum) and a Successful when rule.
+• Start-of-call hook that pulls data from our endpoint into agent variables before the 
+agent speaks.
+• API tools the agent can call mid-call. Tools can receive live call context: the caller's 
+number (User Identifier), the running transcript, the interaction id and the call length.
+• Call transfer to a phone number or SIP address, fixed or taken from an agent variable. 
+Supported end to end on Vobiz and Plivo; on Exotel it is not self-serve. Transferred 
+calls show end reason CALL_TRANSFER in call logs.
+• Knowledge base, voicemail detection, language switching, versions and experiments 
+(A/B).
+• Telephony: Vobiz works for inbound and outbound (add Auth ID and Auth Token, 
+create a voice application).
+• Known-callers list (CSV upload) exists but we do not use it, because the start hook 
+reads our database live.
+Not confirmed yet: see section 20.
+6 / 39
+
+===PAGE BREAK===
+
+4. The client’s script and the agent design
+How the script was read. The script is handwritten and parts are hard to read. Anything 
+marked CONFIRM must be checked with the client before go-live, and the agent speaks 
+only confirmed values. The client’s own wording is kept where possible.
+Places
+Place Sells Phone Location as 
+written
+Status
+Head office Electrical goods 
+(the note says 
+electricity is at 
+the same place)
+Not written 1 Town, chowk, 
+Main Road (the 
+chowk name and 
+the city are not 
+clear)
+CONFIRM 
+address, city, 
+phone, hours
+Lighting 
+branch
+Lighting 90325 10011 Opposite the 
+head office
+CONFIRM 
+phone
+Sanitary and 
+plumbing 
+branch
+Sanitary, 
+plumbing, fans 
+and appliances
+90305 10011 as 
+read (very close 
+to the lighting 
+number)
+Opposite the 
+head office; a 
+further note 
+with the words 
+after and beside 
+cannot be read
+CONFIRM 
+phone and 
+location
+Jaguar 
+exclusive 
+store
+Jaguar products 99492 81001 as 
+read (may have 
+one more digit)
+Beside HDFC 
+Bank
+CONFIRM 
+phone
+Products (select the model)
+Category Brand Series or details Price as written
+Wires Finolex Coils of 90, 180 and 300 metres. Only Gold 
+(premium) is recommended. Silver is not 
+recommended but can be made if 
+requested
+None written
+Wires Polycab Etira, Optima, Suprema, Greenplus. Coils of 
+90 and 180 metres
+None written
+Wires Vijaya Nothing written None written
+7 / 39
+
+===PAGE BREAK===
+
+Category Brand Series or details Price as written
+Switches Legrand Allzy, Mylinc, Lyncus, Myrius, Arteor ₹23, ₹36, ₹40, ₹65, 
+₹85
+Switches Anchor Penta Zen, Roma Urban, Ziva ₹27, ₹50, ₹16
+Switches Schneider Livia, Unica Pure, Zencelo ₹40, ₹105, around 
+₹220
+Switches Panasonic Nothing written None written
+The unit of each price (per module, per piece, other) is not written, and some series 
+spellings are uncertain. Both are CONFIRM items. Until the unit is confirmed, the agent 
+does not quote that price.
+Call flow as written
+1. Greet, say it is an AI assistant, and that the call may be recorded.
+2. Address. Talk about the head office and the three branches: where each is and what it 
+sells.
+3. Take product details. Ask what the caller is looking for.
+4. House construction. Ask where the construction is. If it is in Vizag, take the caller’s 
+name, the place of construction, the product requirements, and whether they need a 
+cost estimate. The note does not say what to do for sites elsewhere; the plan collects 
+the same details, flags the call outside_vizag, and lets staff decide. The agent never 
+refuses.
+5. Select the model. For wires name the brands (Finolex, Polycab, Vijaya). For switches 
+name the brands (Legrand, Schneider, Anchor, Panasonic), then the series and its 
+price from the list.
+6. Purchase and visit. A boxed note about purchase and visit is read as: when the caller 
+wants to buy, invite them to the right branch and note which branch and when. 
+CONFIRM.
+When to create a ticket (proposed from the script; the client approves)
+Situation Ticket Type and priority Notes
+Asks only for an address, 
+branch, phone number or 
+directions
+No Not applicable The call is logged; nothing 
+for staff to do
+8 / 39
+
+===PAGE BREAK===
+
+Situation Ticket Type and priority Notes
+Asks a price that is in the 
+list and gets the answer
+No Not applicable The call is logged with the 
+prices quoted and raises 
+the lead score
+Wants a price, size, brand 
+or availability that is not in 
+the list (any wire price, 
+Panasonic, Vijaya, other 
+sizes or brands), or wants 
+staff to confirm
+Yes product_followup, 
+normal
+Product details captured
+House construction and 
+wants a cost estimate
+Yes estimate_request, 
+high
+Name, place, in Vizag or 
+not, requirements, 
+estimate required
+House construction and 
+does not want an estimate
+No Not applicable Details kept on the call and 
+the lead
+Wants to buy or says they 
+will visit
+No Not applicable Branch and time are saved; 
+the caller shows as visit 
+planned on the Today page
+Asks for a person to call 
+back
+Yes callback, normal A follow-up task is created 
+with the time they gave
+Complaint or problem 
+with a past purchase, 
+delivery or bill (not in the 
+script)
+Yes complaint, high Also a transfer if one is 
+available
+Silent, cut off, or hung up 
+in seconds
+No Not applicable Optional missed-call task 
+only if the client turns it on
+Wrong number, spam, 
+sales pitch
+No Not applicable Block if it repeats
+Same caller and same 
+type of issue as an open 
+ticket (when merging is 
+set)
+No new 
+ticket
+Not applicable An event is added to the 
+open ticket
+When to transfer (proposed; the script does not mention transfers)
+9 / 39
+
+===PAGE BREAK===
+
+Situation Transfer Otherwise
+Caller asks for a person, the 
+owner or a manager
+Yes, if transfers are on and 
+someone is available
+Take a message, create a 
+ticket
+Complaint or dispute Yes, if available, after the 
+agent notes the problem
+complaint ticket
+Payment, billing, delivery, 
+exchange or warranty (not in 
+the script)
+Yes, if available product_followup or 
+complaint ticket
+Large or contractor order that 
+needs negotiation (client to 
+confirm)
+Yes, if available estimate_request ticket
+The agent could not answer 
+after two tries
+Yes, if available product_followup ticket
+Caller wants a particular 
+branch
+No transfer. The agent gives 
+that branch’s confirmed 
+number
+Nothing further
+Address, price from the list, 
+estimate details, visit 
+planning
+Never. The agent completes 
+these
+Not applicable
+Transfers need a destination number and the hours someone is there, from the client. 
+Until they are entered, transfers are off.
+Variables the start hook fills (input), only when the hook is switched on
+With the hook off, which is the default, these are empty. The agent then uses its plain 
+greeting and its own knowledge text.
+Variable Purpose
+caller_name, caller_known Greeting
+language Language for the first sentence, when known
+previous_summary One line on the last call
+open_ticket Short note on any open ticket for this caller
+business_status open, closed, holiday or unknown (unknown 
+whenever hours are not entered)
+10 / 39
+
+===PAGE BREAK===
+
+Variable Purpose
+transfer_available, transfer_number Whether a person can take a transfer now, and the 
+number to use
+is_blocked Treatment flag
+Output variables (extracted after the call)
+Variable Type and values
+call_intent Enum: branch_info, product_enquiry, 
+price_enquiry, house_construction, purchase_visit, 
+callback_request, complaint, other
+call_outcome Enum: info_given, ticket_created, 
+callback_requested, visit_planned, transferred, 
+message_taken, abandoned, spam, other
+product_category Enum: wires, switches, lighting, sanitary_plumbing, 
+fans_appliances, jaguar, other, none
+brand, series, quantity_text String
+customer_name String
+site_place String
+site_in_vizag Enum: yes, no, unknown
+estimate_required Enum: yes, no, not_asked
+requirements_text String, the product requirements for the 
+construction
+visit_branch Enum: head_office, lighting, 
+sanitary_fans_appliances, jaguar, unsure, none
+visit_time_text String, the caller’s words
+quoted_items String: every price the agent stated (series, price, 
+unit)
+ticket_needed Enum: yes, no
+ticket_type Enum: estimate_request, product_followup, 
+complaint, callback, other
+ticket_summary String
+11 / 39
+
+===PAGE BREAK===
+
+Variable Type and values
+unanswered_question String: anything the agent could not answer
+sentiment Enum: positive, neutral, negative
+urgency Enum: high, normal, low
+callback_requested Enum: yes, no
+callback_time_text String, English, the caller’s words
+callback_datetime String, ISO 8601 IST, best effort
+callback_number String, only if different from the calling number
+do_not_call Enum: yes, no
+call_summary String, one sentence
+What the agent knows without any live call (its knowledge text)
+The branches and the price list are written into the agent’s instructions as a block that the 
+dashboard generates from the database (section 7). It holds, for each confirmed branch, 
+its name, what it sells, phone, address, landmark and hours (if entered); for each 
+confirmed series its brand, price, unit and whether the price is approximate; the wire coil 
+lengths and notes (Finolex Gold recommended, Silver on request, the Polycab series and 
+coils); the opening hours and transfer hours once the client gives them; and the rule for 
+anything not in the block. Unconfirmed rows are left out. The block is small, so it adds no 
+noticeable delay.
+Live tool (the only mid-call tool)
+Tool When Returns
+create_ticket Only when the ticket table above 
+calls for one
+The ticket number, or a plain noted 
+answer when the tool is in lite mode 
+(section 7)
+Branch questions, price questions and callback requests use no live tool. The agent 
+answers from its knowledge text, and a callback request is captured as extracted answers 
+after the call (callback_requested, callback_time_text). In Sarvam the tool is set with a 
+short Max wait (timeout), an If it fails message that is a calm sentence, and Save reply into 
+variables to keep the ticket number. The agent says a short line before it calls the tool.
+Instruction rules for the agent
+12 / 39
+
+===PAGE BREAK===
+
+1. Open with the plain greeting, for example Namaste, cheppandi, in the wording the 
+client confirms (including any recording notice). If the start hook supplied a name, use 
+it.
+2. Give branch addresses, phone numbers and landmarks only from the knowledge 
+block, never from memory. Say phone numbers digit by digit and offer to repeat. 
+Leave out anything not in the block.
+3. After the address, always ask what product the caller needs.
+4. For house construction, ask the place first, then the name, the product requirements 
+and whether they want a cost estimate. If the place is outside Vizag or unclear, still 
+collect everything.
+5. For wires and switches follow the script: brand, then series, then the price from the 
+block. Quote only a price that is in the block, say around if it is marked approximate, 
+give the unit, and never add prices into totals. If it is not in the block, say the team will 
+confirm.
+6. Finolex: coils of 90, 180 and 300 metres; recommend Gold. If asked for Silver, say it is 
+not recommended but can be arranged on request, and create a product_followup 
+ticket. Polycab: the four series and coils of 90 and 180 metres.
+7. If a price, brand or size is not in the block, take the details and create a 
+product_followup ticket. Never guess.
+8. When the caller wants to buy, invite them to the right branch and ask which branch 
+and when.
+9. Create tickets with the tool only as the ticket table says. Say a short line first, and 
+repeat back only the number it returns.
+10. Transfer only as the transfer table says, and only if a destination and transfer hours 
+are written in the block. Say one short line first.
+11. Do not talk about opening hours unless they are in the block.
+12. If the start hook says is_blocked is yes, politely end the call.
+13. Never ask for card numbers, OTPs or passwords.
+14. Speak the languages the client names (section 21). Pin an agent version on the 
+deployment, and test any change on a staging number first.
+5. Data model
+One project per client, so there is no tenant column. Nothing is defaulted that the client 
+has not told us: unknown values are null or off.
+13 / 39
+
+===PAGE BREAK===
+
+create extension if not exists pgcrypto; 
+create extension if not exists pg_cron; 
+create extension if not exists pg_net; 
+create type user_role as enum ('admin','manager','agent','viewer'); 
+create type score_band as enum ('hot','warm','cold','closed'); 
+create type ticket_status as enum 
+('open','in_progress','waiting_customer','resolved','closed'); 
+create type ticket_priority as enum ('urgent','high','normal','low'); 
+create type followup_kind as enum 
+('callback','message','missed_call','manual'); 
+create type followup_status as enum 
+('scheduled','dialing','done','missed','needs_review','superseded','cancelled
+'); 
+create table profiles ( 
+  id uuid primary key references auth.users on delete cascade, 
+  full_name text, role user_role not null default 'viewer', 
+  active boolean not null default true, created_at timestamptz default 
+now()); 
+create table settings ( 
+  id int primary key default 1 check (id = 1), 
+  sarvam_org_id text, sarvam_workspace_id text, deployment_id text, 
+  connection_id text, business_number text, outbound_agent_number text, 
+  timezone text default 'Asia/Kolkata', 
+  languages text[],                                   -- named by the client 
+  transfer_enabled boolean not null default false, 
+  callback_auto_enabled boolean not null default false, 
+  callback_start time, callback_end time, callback_days int[],   -- from the 
+client 
+  callback_max_attempts int, callback_gap_minutes int, 
+  callback_max_days_ahead int, callback_default_time time, 
+  max_parallel_instant int default 3, 
+  sla_hours jsonb,                                    -- null: no due times 
+  merge_tickets_hours int,                            -- null: no merging 
+  missed_call_task boolean not null default false, 
+  outside_vizag_rule text not null default 'collect_and_flag', 
+  catalog_version int not null default 1, published_catalog_version int, 
+start_hook_mode text not null default 'off' check (start_hook_mode in 
+('off','lite','full')), ticket_tool_mode text not null default 'on' check 
+(ticket_tool_mode in ('on','lite')), 
+  low_balance_amount numeric(12,2), negative_grace numeric(12,2), 
+  audio_mode text default 'on_demand' check (audio_mode in 
+('on_demand','flagged_only','all')), 
+  audio_archive_cap_mb int default 600, mask_pii boolean default true, 
+14 / 39
+
+===PAGE BREAK===
+
+  scoring jsonb not null default '{}', 
+  digest_enabled boolean not null default false, digest_time time, 
+  alert_email text, alert_whatsapp text); 
+create table rates ( 
+  id bigserial primary key, effective_from date not null, 
+  client_rate_per_min numeric(8,2) not null, increment_sec int not null 
+default 60, 
+  gst_pct numeric(5,2)); 
+create table agents ( 
+  id uuid primary key default gen_random_uuid(), sarvam_app_id text unique 
+not null, 
+  name text, app_version int, input_variables jsonb, output_variables jsonb); 
+create table agent_versions ( 
+  id bigserial primary key, agent_id uuid references agents on delete 
+cascade, 
+  app_version int not null, catalog_version int, hook_mode text, note text, 
+changed_by uuid references profiles, 
+  created_at timestamptz default now(), unique (agent_id, app_version)); 
+create table business_hours (            -- no rows until the client gives 
+hours 
+  day_of_week int primary key check (day_of_week between 0 and 6),   -- 0 
+Sunday 
+  open_time time, close_time time, closed boolean default false); 
+create table holidays (day date primary key, name text); 
+create table branches ( 
+  id uuid primary key default gen_random_uuid(), code text unique not null, 
+  name text not null, sells text[], phone_e164 text, address text, landmark 
+text, 
+  hours jsonb, is_head_office boolean not null default false, 
+  needs_confirmation boolean not null default true, active boolean not null 
+default true, 
+  sort int default 0, updated_at timestamptz default now()); 
+create table catalog_items ( 
+  id uuid primary key default gen_random_uuid(), 
+  category text not null check (category in 
+    
+('wires','switches','lighting','sanitary_plumbing','fans_appliances','jaguar'
+,'other')), 
+  brand text not null, series text, 
+  price numeric(10,2), price_unit text,               -- quoted only when the 
+unit is set and confirmed 
+15 / 39
+
+===PAGE BREAK===
+
+  price_approx boolean not null default false, 
+  pack_sizes text[], recommended boolean not null default false, 
+  on_request boolean not null default false, notes text, 
+  needs_confirmation boolean not null default true, active boolean not null 
+default true, 
+  updated_by uuid references profiles, updated_at timestamptz default now()); 
+create index on catalog_items (category, brand); 
+create table catalog_changes ( 
+  id bigserial primary key, item_id uuid, before jsonb, after jsonb, 
+  changed_by uuid references profiles, created_at timestamptz default now()); 
+create table staff_directory ( 
+  id uuid primary key default gen_random_uuid(), name text not null, 
+department text, 
+  phone_e164 text not null, days int[], from_time time, to_time time, 
+  rank int default 1, active boolean default true); 
+create table contacts ( 
+  id uuid primary key default gen_random_uuid(), 
+  phone_e164 text unique,                           -- null for withheld 
+numbers 
+  name text, email text, language text, aliases text[] default '{}', 
+  tags text[] default '{}', custom jsonb not null default '{}', 
+  is_vip boolean default false, blocked boolean default false, block_reason 
+text, 
+  do_not_call boolean default false, 
+  call_count int default 0, last_call_at timestamptz, last_summary text, 
+  lead_status text, score int default 0, band score_band, score_locked 
+boolean default false, 
+  score_breakdown jsonb, created_at timestamptz default now()); 
+create index on contacts using gin (tags); create index on contacts (band, 
+score desc); 
+create table contact_notes ( 
+  id bigserial primary key, contact_id uuid references contacts on delete 
+cascade, 
+  call_id uuid, ticket_id uuid, body text not null, 
+  created_by uuid references profiles, created_at timestamptz default now()); 
+create table tickets ( 
+  id uuid primary key default gen_random_uuid(), 
+  number bigint generated always as identity unique,            -- shown as 
+T-0001 
+  contact_id uuid references contacts, source_call_id uuid, 
+  type text not null check (type in 
+    ('estimate_request','product_followup','complaint','callback','other')), 
+16 / 39
+
+===PAGE BREAK===
+
+  priority ticket_priority not null default 'normal', 
+  status ticket_status not null default 'open', 
+  summary text not null, 
+  details jsonb not null default '{}',   -- estimate_request: name, place, 
+in_vizag, requirements, estimate_required 
+  source text check (source in ('tool','post_call','manual')), 
+  assigned_to uuid references profiles, due_at timestamptz,    -- null unless 
+due times are set 
+  first_response_at timestamptz, resolved_at timestamptz, 
+  outcome text check (outcome in ('won','lost','no_response')), 
+resolution_note text, 
+  repeat_count int default 0, created_at timestamptz default now(), 
+updated_at timestamptz default now()); 
+create unique index one_ticket_per_call_type on tickets (source_call_id, 
+type) where source_call_id is not null; 
+create index on tickets (status, priority); 
+create table ticket_events ( 
+  id bigserial primary key, ticket_id uuid references tickets on delete 
+cascade, 
+  kind text, body text, call_id uuid, created_by uuid, created_at timestamptz 
+default now()); 
+create table followups ( 
+  id uuid primary key default gen_random_uuid(), 
+  contact_id uuid references contacts, ticket_id uuid references tickets, 
+  kind followup_kind not null, status followup_status not null default 
+'scheduled', 
+  mode text not null default 'manual' check (mode in ('auto','manual')), 
+  phone_e164 text, requested_text text, due_at timestamptz, 
+  adjusted boolean default false, needs_review boolean default false, 
+  attempts int default 0, source_call_id uuid, done_call_id uuid, 
+  assigned_to uuid references profiles, note text, 
+  created_at timestamptz default now(), updated_at timestamptz default 
+now()); 
+create unique index one_open_callback on followups (contact_id) 
+  where kind = 'callback' and status in 
+('scheduled','dialing','needs_review'); 
+create index on followups (status, due_at); 
+create table calls ( 
+  id uuid primary key default gen_random_uuid(), 
+  interaction_id text unique, attempt_id text unique,         -- attempt_id 
+only for outbound callbacks 
+  direction text not null check (direction in ('inbound','outbound')), 
+  purpose text default 'inbound' check (purpose in 
+17 / 39
+
+===PAGE BREAK===
+
+('inbound','callback','followup','manual')), 
+  followup_id uuid references followups, contact_id uuid references contacts, 
+  phone_e164 text, dialed_number text, deployment_id text, 
+  agent_id uuid references agents, agent_version int, catalog_version int, 
+  started_at timestamptz, ended_at timestamptz, duration_sec numeric(8,2), 
+  billed_minutes int, charge numeric(10,2), 
+  transcript jsonb, variables jsonb, 
+  intent text, outcome text, sentiment text, urgency text, language text, 
+  product_category text, brand text, series text, quantity_text text, 
+  site_in_vizag text, estimate_required text, quoted_items text, 
+  visit_branch text, visit_time_text text, unanswered_question text, 
+  summary text, transferred boolean default false, end_reason text, 
+  ticket_id uuid references tickets, review_state text default 'none', 
+  human_override jsonb, audio_state text default 'remote', audio_path text, 
+  triggered_by uuid references profiles, created_at timestamptz default 
+now()); 
+create index on calls (started_at desc); create index on calls (contact_id); 
+create index on calls (intent, outcome); create index on calls 
+(product_category, brand); 
+create index on calls using gin (variables); 
+create table wallet_entries ( 
+  id bigserial primary key, 
+  kind text not null check (kind in ('topup','usage','adjustment','refund')), 
+  amount numeric(12,2) not null, gst_amount numeric(12,2) default 0, 
+  reference text, note text, call_id uuid unique references calls, 
+  created_by uuid references profiles, created_at timestamptz default now()); 
+create view v_wallet as select coalesce(sum(amount),0) as balance from 
+wallet_entries; 
+create table webhook_events ( 
+  id bigserial primary key, source text not null, interaction_id text, 
+  payload jsonb not null, signature_ok boolean, 
+  state text default 'received' check (state in 
+('received','processed','failed','ignored')), 
+  error text, tries int default 0, received_at timestamptz default now(), 
+processed_at timestamptz, 
+  unique (source, interaction_id)); 
+create table tool_requests (          -- audit and idempotency for live tools 
+  id bigserial primary key, tool text, interaction_id text, request jsonb, 
+response jsonb, 
+  ok boolean, ms int, created_at timestamptz default now()); 
+create table job_runs (id bigserial primary key, job text, started_at 
+timestamptz default now(), ok boolean, detail jsonb); 
+create table notifications (id bigserial primary key, kind text, ref_id text, 
+18 / 39
+
+===PAGE BREAK===
+
+body text, sent boolean default false, created_at timestamptz default now()); 
+create table audit_log (id bigserial primary key, user_id uuid, action text, 
+entity text, entity_id text, before jsonb, after jsonb, created_at 
+timestamptz default now());
+Starting data. The branches and the switch and wire list from the script are loaded at 
+setup with needs_confirmation true and no price unit. The client confirms them one by 
+one in the dashboard. Only confirmed rows go into the agent’s knowledge text, and a 
+price goes in only when its unit is also set.
+Access rules (RLS). Row security is on for every table. Signed-in users with an active 
+profile can read; managers and admins write contacts, tickets, follow-ups, branches, the 
+price list and settings; agents (client staff) can update tickets assigned to them and add 
+notes. Every price or branch change is written to catalog_changes or audit_log and raises 
+settings.catalog_version. Only the service role (Edge Functions) writes calls, wallet 
+entries, webhook events and tool requests. The client owns the project, so these rules 
+protect against mistakes, not against the owner. Our own cost and margin are not stored 
+here.
+6. Callers, tickets and scoring
+Calls. Every inbound call is stored once, keyed by interaction_id, with intent, outcome, 
+product, brand, series, the prices quoted, and the published knowledge version in force. 
+An abandoned call (very short, no extracted answers) is marked abandoned. A call whose 
+extraction is empty or outside the allowed values goes to the review list.
+Callers. A caller is created on first contact (or one anonymous row per call if the number is 
+withheld). A spoken name updates the record only if none is known; a different name is 
+added as an alias, never overwritten. Blocked callers are never helped (the hook sets 
+is_blocked; the agent ends the call).
+Tickets. The rules for creating one are in section 4. Behaviour once it exists:
+Topic Behaviour
+Priority estimate_request and complaint are high. Urgency 
+high, or a negative sentiment on a complaint, raises 
+it one level. Everything else is normal
+Due time Only when sla_hours is set for that priority. 
+Otherwise there is no due time and no overdue 
+alert
+19 / 39
+
+===PAGE BREAK===
+
+Topic Behaviour
+Repeat callers Only when merge_tickets_hours is set: the same 
+caller with an open ticket of the same type inside 
+that window adds an event and raises 
+repeat_count
+Reopen A resolved ticket reopens if the caller rings about it 
+inside the same window
+Status flow open, in_progress, waiting_customer, resolved, 
+closed. Estimate tickets end with an outcome: won, 
+lost or no_response
+Alerts A new estimate request or complaint; and, if due 
+times are set, tickets near or past due
+Visits A planned visit is not a ticket. It saves visit_branch 
+and visit_time_text on the call, marks the caller as 
+visit planned, and appears on the Today page
+Enquiry score (0 to 100), computed after every connected call from settings.scoring. 
+These weights are proposals for the client to adjust.
+Signal Points
+call_intent house_construction / purchase_visit 45 / 50
+call_intent price_enquiry or product_enquiry with 
+a named series / without
+30 / 20
+call_intent branch_info only 5
+estimate_required yes +20
+visit_time_text given +15
+quantity_text given (a larger purchase) +10
+Talk time 60 seconds or more +10
+The same caller rang earlier in the last 7 days +10
+spam or do_not_call Score 0, band closed
+Bands: hot 70 and above, warm 40 to 69, cold 1 to 39, closed 0. Worked example: a house-
+construction call 45, estimate wanted 20, quantity given 10, a 90-second call 10 gives 85, 
+hot. Every score keeps its breakdown and history. A person can correct a call’s outcome or 
+20 / 39
+
+===PAGE BREAK===
+
+lock a score with a reason; both are logged.
+7. The live call path, switches and agent knowledge
+Every live call adds a pause on the line. Sarvam’s own guidance says a mid-call API call 
+means a pause, and that the agent should say something first. A start-of-call hook is 
+worse in one way: it runs before the agent speaks, so it delays the first words. So the live 
+path is kept as short as possible.
+What is live and what is not
+Part Default Why
+Start-of-call hook (caller-
+context)
+Off It delays the greeting, and for this script it 
+adds little: there are no hours, rota or caller 
+memory needed at launch
+create_ticket tool On Called once near the end of the call, when a 
+short pause matters least
+Branch and price lookups Not live They are in the agent’s knowledge text
+Callback tool Not 
+used
+Callbacks are captured after the call
+On-end hook Not 
+used
+The signed webhook already delivers the 
+result
+The two switches
+Switch Modes Effect
+Start hook off (default); lite; full off: the agent version has no hook; plain greeting. 
+lite: the hook exists but our endpoint answers at 
+once with empty values and reads nothing from 
+the database; one round trip of delay remains. full: 
+the endpoint reads caller context, hours and the 
+rota, so it adds database time
+Ticket tool on (default); lite on: the ticket is created during the call and its 
+number is returned. lite: the endpoint answers at 
+once with a plain noted reply and the ticket is 
+created after the call from the extracted answers
+Does a switch change anything in Sarvam? Be precise about two levels:
+21 / 39
+
+===PAGE BREAK===
+
+• Lite modes are changed in our dashboard. They change only what our endpoint does, 
+so they apply to the next call immediately, with nothing to change in Sarvam.
+• Whether the agent calls our endpoint at all is part of the agent’s configuration in 
+Sarvam. That configuration is versioned, a deployment always runs a committed 
+version, and a deployment’s version can be changed only while it is paused. So turning 
+a hook or tool fully on or off means releasing a different agent version. Keep two 
+committed versions (with and without the hook); the guarded Release button 
+switches the deployment between them in a quiet hour, with a short pause [VERIFY].
+• Recommended: launch on the version with the start hook off, and keep the ticket 
+tool’s lite mode as the quick fix if its pause is ever too long.
+Agent knowledge and the publish workflow
+1. The client edits branches and prices in the dashboard. Each change raises 
+catalog_version and shows a banner: the agent’s knowledge is out of date.
+2. Publish to agent builds the knowledge block from confirmed rows only (with a 
+preview) and applies it to a draft of the agent [VERIFY Sarvam’s agent authoring API 
+or its MCP server; otherwise the developer pastes the block].
+3. Commit the version, test it on the staging number with the scripted calls (section 18), 
+then release it to the live deployment in a quiet hour: pause, update the version, 
+resume.
+4. The published version and the agent version are recorded, and every call stores the 
+version it ran on.
+5. Until the release, live calls keep the old prices. A price change is not instant; that is the 
+trade for having no live lookup. If the client later needs instant changes, a live lookup 
+tool can be added behind its own switch.
+Safety net for quoted prices. Because the agent speaks from text, each call’s extracted 
+quoted_items are compared with the published list. A price that is missing from the list or 
+differs from it puts the call on the review list.
+Rules for the live function (one Edge Function, kept warm by a keep-warm ping)
+• Authentication. The ticket tool and the hook send a secret header that we configure 
+in Sarvam; anything else is rejected [VERIFY custom headers on tools and hooks].
+• Speed. One database round trip, indexed lookups. If work would take more than about 
+3 seconds, answer safely instead. In Sarvam set a short Max wait on the tool.
+• Never an error to the agent. On any failure the endpoint returns a calm sentence for 
+the agent to say, such as: I have noted your request, the team will contact you. The 
+post-call step then records everything.
+22 / 39
+
+===PAGE BREAK===
+
+• Idempotent. The key is interaction id plus tool plus normalised arguments, stored in 
+tool_requests. If the agent calls twice, the same answer comes back and nothing is 
+created twice.
+• Caller identity comes from the call context (the real calling number), never from what 
+the caller says.
+• Start hook in full mode: normalise the number; look up the contact; compute 
+business_status from business_hours and holidays (unknown if none are entered); 
+find a transfer target from staff_directory only if transfers are on and a person on the 
+rota is available now; read blocked, vip, last summary and any open ticket. Unknown 
+callers get safe defaults and are created after the call. The exact response format 
+Sarvam expects from a hook is to be confirmed [VERIFY].
+8. Call result pipeline
+One Edge Function, webhook-sarvam, receives the inbound call result.
+1. Verify the signature and timestamp (older than 5 minutes is rejected). Bad: 401 
+[VERIFY signed deliveries for deployments].
+2. Insert the raw payload into webhook_events. The unique key on source and 
+interaction_id makes repeats harmless: a duplicate returns 200 at once.
+3. In code, normalise the payload and resolve any callback time (section 9).
+4. Call the Postgres function apply_inbound_result. One transaction:
+◦ Caller: find the contact by user_phone_number, or create one (or an anonymous 
+one if withheld). Apply the name rules (section 6). Update call_count, last_call_at 
+and last_summary.
+◦ Call: upsert by interaction_id: times, duration, transcript, variables, intent, 
+outcome, sentiment, urgency, language, summary. Set transferred when the 
+outcome is transferred or the end reason is CALL_TRANSFER.
+◦ Abandoned: a call under 10 seconds with no extracted answers becomes 
+abandoned; if missed_call_task is on and the number is known, it creates a manual 
+missed_call follow-up.
+◦ Wallet: for a call with a duration, billed minutes are the duration divided by the 
+increment, rounded up; charge is that times the client rate; insert one usage row 
+per call.
+◦ Ticket: link the ticket the tool created. If none exists and ticket_needed is yes (or 
+the outcome is ticket_created or message_taken), create one with source 
+post_call. Apply the repeat-caller merge and priority rules.
+◦ Callback: if callback_requested is yes and the tool did not already create one, 
+create it (section 9).
+23 / 39
+
+===PAGE BREAK===
+
+◦ Lead: for new enquiries, compute the score, band and history.
+◦ Do not call: if do_not_call is yes, flag the contact and cancel open outbound 
+follow-ups.
+◦ Flags: negative sentiment, high urgency, a complaint, an empty extraction, or a 
+quoted price that does not match the published price list puts the call on the 
+review list.
+◦ Notify: new urgent or high ticket, hot lead, flagged call, new callback, low balance.
+◦ Audio: mark archive_pending if the audio mode requires it.
+◦ Mark the event processed.
+5. On any failure the event is marked failed with the error. The raw payload is already 
+saved, so nothing is lost, and the function still answers 200. If saving the raw payload 
+fails, answer 500 so Sarvam retries [VERIFY retry rule].
+6. A job retries failed events every 5 minutes, up to 5 times, then alerts.
+7. Reconciliation every 15 minutes: list Sarvam interactions for the last 24 hours, and the 
+failed webhook deliveries; backfill any call we do not have through the same function 
+[VERIFY the list includes inbound calls].
+8. Lost-call check (a call that never reached the agent leaves no webhook): compare the 
+phone provider's call records for the business number with our calls. Any inbound 
+record without a match becomes a missed_call follow-up. If the provider has no 
+records API, the client uploads its call report weekly on a screen built for it [VERIFY 
+Vobiz records API or export].
+9. Handoff to humans, callbacks and follow-ups
+Transfer
+• Transfers are off until the client turns them on, gives a destination number, and tells 
+us the hours when someone is there. The situations that transfer are in section 4.
+• With the start hook off, which is the default, the destination is one fixed number set in 
+the agent’s transfer setting, and the knowledge text says when transfers are allowed 
+(the hours the client gave). Outside those hours, or with no number, the agent takes a 
+message and creates a ticket. With the hook on, the hook can pick the number from 
+the staff rota at that moment instead [VERIFY]. Sarvam allows one destination per 
+agent, so separate departments would need separate numbers and deployments, a 
+later step.
+• When no transfer is possible, the agent takes the details, creates the ticket, and tells 
+the caller the team will call, without promising a time.
+24 / 39
+
+===PAGE BREAK===
+
+• We record outcome transferred. We cannot see whether a person picked up, so the 
+call page has a one-click Transfer answered yes or no, and a caller who rings again 
+within 30 minutes of a transfer is flagged as a possible failed transfer.
+• A destination that rings out or goes to voicemail counts as a failed transfer, so test 
+with real phones. Transfer is supported end to end on Vobiz and Plivo, and is not self-
+serve on Exotel.
+Callbacks and follow-ups
+1. Sources: the post-call extraction (callback_requested, callback_time_text, 
+callback_datetime), which is the default; a missed or lost call (only if missed_call_task 
+is on); a ticket that needs a call; manual. There is no mid-call callback tool.
+2. Manual by default. If callback_auto_enabled is off, or callback hours and days are not 
+entered, every callback is a manual follow-up. Staff see the time the caller asked for 
+(requested_text), the agent promises no time, and nobody is dialed automatically.
+3. Automatic callbacks (only after the client turns them on and enters the callback 
+hours, days, retry gap, maximum attempts and how far ahead a callback may be set):
+◦ Time resolution, in the webhook pipeline and in this order: callback_datetime if 
+valid; otherwise callback_time_text parsed with a date parser relative to the call’s 
+start in IST; otherwise unclear, which creates a manual needs-a-time follow-up.
+◦ Validate and adjust: at least 5 minutes ahead and within the allowed days ahead. A 
+time outside the callback hours or days moves to the next open slot and is marked 
+adjusted, keeping what the caller asked for. The agent said only that the team will 
+call around the time the caller preferred.
+◦ One open callback per caller; a newer one replaces the old.
+◦ Dispatch: pg_cron runs every minute and calls dispatch-due only if something is 
+due. It locks due rows (skip locked), takes at most max_parallel_instant, checks 
+the caller is not flagged do-not-call, the time is inside callback hours, the wallet is 
+positive and no call to that number is open, then marks the follow-up dialing and 
+places an instant outbound call with caller_name, previous_summary, the ticket 
+reason, callback_time_text and call_type callback. The call goes out about 1 to 2 
+minutes after the due time.
+◦ Result: connected, so the follow-up is done and the ticket is updated from the 
+outcome; not connected, so retry after the gap up to the maximum, then missed 
+and staff are notified; a new callback request on the call creates a new follow-up.
+◦ Requirements: an outbound-capable connection on the phone line, and the same 
+agent usable for outbound calls with call_type callback [VERIFY]. The caller sees 
+the business number if the provider allows it [VERIFY].
+4. People can Call now, snooze, set a time, reassign or close a follow-up from the Today 
+page.
+25 / 39
+
+===PAGE BREAK===
+
+10. Business hours, capacity and releases
+• Schedule. The deployment is set to 00:00 to 23:59 every day in Asia/Kolkata so the 
+agent always answers.
+• Hours come from the client. They are entered per day (business_hours) and per 
+branch (branches.hours), plus holidays. They go into the agent’s knowledge text when 
+it is published (and are used by the start hook if it is on). Until they are entered, the 
+agent does not mention hours; if a caller asks, it gives the confirmed branch number. 
+With the hook off, a holiday is a note in the published text, so add it before the day, or 
+switch the hook on for live holiday handling.
+• When the shop is closed and hours are known, the agent says so, takes the details or 
+creates the ticket, and does not transfer. With the hook off, the agent compares the 
+current time with the hours in its text [VERIFY the agent has the current time].
+• Capacity. A job estimates concurrent calls from overlapping start and end times. 
+Alert at 70 percent of the plan limit; a weekly report shows the peak. Ask Sarvam for a 
+higher limit before launch if the client’s peak needs it.
+• Releasing a new agent version (a prompt change, a price publish, or a switch 
+between hook modes). Test on a staging deployment with its own number. Then, in 
+the quietest hour, pause the live deployment, update its app_version, and resume. 
+Calls in progress finish; callers during the pause are not answered [VERIFY what they 
+hear], so keep the pause to a few minutes. Rolling back is the same steps with the 
+earlier version. All steps are logged. The dashboard offers this as a guarded button 
+with a confirmation and the current call count.
+• A different agent needs a new deployment, because the agent is locked after 
+creation.
+• Go-live. Forward the client’s existing number to the new Vobiz number (call 
+forwarding) and keep the old line as a fallback for the first week.
+11. Scheduled jobs (no server)
+Each job is a pg_cron entry that runs a SQL check and then pg_net posts to an Edge 
+Function with a CRON_SECRET header, so a function is invoked only when there is work. 
+pg_cron runs in UTC: 03:00 IST is 21:30 UTC the day before.
+Job Schedule Runs when Does
+keep-warm Every 5 
+minutes
+Always Pings the live function so 
+tools answer fast
+dispatch-due Every minute A follow-up is due Places callbacks
+26 / 39
+
+===PAGE BREAK===
+
+Job Schedule Runs when Does
+retry-events Every 5 
+minutes
+A failed event exists Reprocesses it
+reconcile Every 15 
+minutes
+Always Backfills missed calls
+lost-call-check Hourly A provider records 
+source exists
+Finds calls that never 
+reached the agent
+ticket-sla Every 5 
+minutes
+A ticket is near or past 
+due (SQL only until 
+action needed)
+Alerts and escalates
+wallet-guard Every 5 
+minutes
+Always Low-balance alerts, grace 
+limit alert
+capacity-
+watch
+Every 15 
+minutes
+Always Concurrency against the 
+plan limit
+daily-digest Time set by 
+the client
+Always Yesterday's calls, tickets, 
+hot leads and planned visits 
+(and missed due times if 
+set), by email or WhatsApp, 
+only if the client turns it on
+audio-archive Every 5 
+minutes
+Audio is pending Copies chosen audio within 
+the cap
+daily-
+maintenance
+03:00 IST Always Deletes raw payloads older 
+than 7 days and old job logs; 
+checks database and file 
+storage size and alerts at 80 
+percent
+weekly-export Sunday 02:00 
+IST
+Always Backup export of contacts, 
+calls (without transcripts), 
+tickets, follow-ups, wallet; 
+keeps 4 and sends a copy to 
+the developer **[VERIFY a 
+free email sender]**
+heartbeat Hourly Always Touches the API, records a 
+job_runs row
+27 / 39
+
+===PAGE BREAK===
+
+Keep-warm adds about 8,600 function calls a month, well inside the plan. An external free 
+uptime monitor also pings a health endpoint, because a paused free project cannot alert 
+on itself.
+12. Recordings, transcripts and privacy
+• Transcripts are stored on the call. With mask_pii on (default), card-like digit runs and 
+numbers after words like OTP or PIN are masked before saving. Audio is not masked.
+• Audio on demand (default): the play button calls recording-stream, which checks the 
+role, requests the WAV from Sarvam by interaction_id (URL-encoded, the id contains a 
+slash) and streams it. Nothing is stored. If the audio link in Sarvam's interactions list 
+opens in a browser, hand that out instead [VERIFY].
+• Archive modes: on_demand, flagged_only (complaints, negative sentiment, urgent, 
+starred), all (not suitable for the free plan). The archive job stays under 
+audio_archive_cap_mb and evicts the oldest unstarred first.
+• Size: WAV is about 1 to 2 MB a minute [VERIFY]. On the free plan, storing everything 
+would fill the 1 GB within a day or two, so audio stays on demand and only flagged calls 
+are archived.
+• Retention at Sarvam is unknown [VERIFY]; archive important calls early.
+• Privacy: the greeting includes a recording notice. Viewers see phone numbers 
+masked to the last 4 digits. contact-erase removes a person's contact, calls, notes and 
+audio on request and keeps tickets anonymised. No numbers or transcripts go into 
+logs. Analytics responses contain full numbers, so treat them as personal data.
+13. Wallet and billing
+• The client prepays. One ledger (wallet_entries): top-ups add credit, each call with a 
+duration subtracts its charge, adjustments and refunds are explicit rows. Balance is 
+the sum.
+• Charge = billed minutes times the client rate, with billed minutes the duration divided 
+by the increment (60 seconds) rounded up. Callback calls that do not connect are not 
+charged. A rate change uses effective_from; old calls keep their charge.
+• Inbound never hard-stops. Below low_balance_amount an alert goes out; at one day 
+of credit left another; at zero the balance may go negative down to negative_grace 
+while alerts repeat. Nothing is switched off automatically. An admin decides whether 
+to pause the deployment.
+• GST is recorded on top-up entries and invoiced outside the dashboard. Top-ups are 
+recorded by an admin with a reference.
+28 / 39
+
+===PAGE BREAK===
+
+• Spam and abuse: instruct the agent to end abusive or empty calls quickly; the review 
+list suggests blocking a number that calls more than 10 times a day.
+• Your side, outside the client's database: your cost per minute (agent rate, telephony, 
+any separate inbound charge, GST) against the client rate, and a weekly check that 
+wallet usage matches Sarvam's real usage. Before launch, confirm inbound minutes 
+cost you less than the client rate [VERIFY inbound telephony charges].
+14. Edge Function list (one place)
+User-facing functions check the JWT and the role. Cron functions require the 
+CRON_SECRET header. Live-call routes check the tool secret.
+Group Functions
+Admin users-admin, settings-update, staff-update (rota), 
+hours-update (business hours, holidays), branches-
+update, catalog-update, catalog-import
+Contacts contacts-update, contacts-merge, contact-notes, 
+contact-block, contact-erase, lead-score-override
+Tickets tickets-create, tickets-update (status, priority, 
+assignee, resolution), ticket-events
+Follow-ups followups-create, followups-update (time, snooze, 
+reassign, close), followups-call
+Calls call-review (correct an outcome, transfer 
+answered), recording-stream, export-calls
+Live (one function, several routes) tool-create-ticket (the only mid-call tool), caller-
+context (only if the start hook is on), knowledge-
+publish (builds the agent knowledge text and 
+prepares the release), agent-modes (the start 
+hook and ticket tool switches)
+Deployment deployment-sync (read status and version), 
+deployment-pause, deployment-resume, 
+deployment-release (guarded pause, version 
+update, resume, with rollback)
+Wallet wallet-topup (admin), wallet-summary
+Reports report-volume, report-outcomes, report-intents, 
+report-sla, report-capacity, report-products, 
+report-unanswered
+29 / 39
+
+===PAGE BREAK===
+
+Group Functions
+Webhook webhook-sarvam
+Cron only keep-warm, dispatch-due, retry-events, reconcile, 
+lost-call-check, ticket-sla, wallet-guard, capacity-
+watch, daily-digest, audio-archive, daily-
+maintenance, weekly-export, heartbeat
+All Sarvam calls go through one module (15-second timeout, two retries with backoff on 
+5xx and 429, no blind retry of create calls).
+15. Frontend
+Static Next.js on Cloudflare Pages. Reads use supabase-js under row security; every write 
+goes through an Edge Function. Times are shown in IST and stored in UTC. Realtime 
+subscriptions on calls, tickets, follow-ups and wallet entries.
+• Today (first screen): estimate requests waiting, complaints and urgent tickets, 
+expected visits (callers who said they will come), callbacks due, flagged calls 
+(negative sentiment), missed and lost calls, possible failed transfers, unanswered 
+questions the agent could not handle, low balance, and, if due times are set, tickets 
+near or past due.
+• Calls: filters by intent, outcome, product category, brand, in Vizag or not, sentiment, 
+language, date, transferred, flagged. Call page: audio, transcript, extracted answers, 
+the prices the agent quoted and the catalog version, linked ticket, cost, correct-the-
+outcome, transfer answered yes or no, star for archive.
+• Contacts: caller profile with a timeline of calls, tickets, notes and follow-ups; VIP, 
+block, tags; enquiry score and why.
+• Tickets: board by status and a list, filtered by type (estimate request, product follow-
+up, complaint, callback). An estimate ticket shows name, place, in Vizag or not, 
+requirements and whether an estimate is wanted, and closes with won, lost or no 
+response.
+• Follow-ups: callbacks, messages and missed calls with the time asked for, mode, Call 
+now, snooze, set a time.
+• Catalog: brands, series, prices, units, approximate flags, coil lengths, recommended 
+and on-request notes; a needs-confirmation badge; bulk import; change history. A 
+banner shows when the agent’s knowledge is out of date, with the Publish to agent 
+button. Editing is limited to managers and admins.
+• Branches: each branch’s name, what it sells, phone, address, landmark and hours, with 
+a needs-confirmation badge.
+30 / 39
+
+===PAGE BREAK===
+
+• Staff and hours: rota, business hours, holidays, who a transfer goes to now.
+• Agent: deployment status, version in use, published knowledge version, variables, 
+switches for the start hook and the ticket tool, Pause and Resume, guarded Release.
+• Billing: balance, days of credit left, per-call charges, top-up history, alert settings.
+• Reports: calls by hour and day; intents; the brands and series callers ask about; price 
+enquiries and what was quoted; estimate requests in and outside Vizag; visits planned 
+by branch; the questions the agent could not answer (to improve the price list and 
+script); outcomes (resolved by AI, transferred, ticket, callback); average handling 
+time; sentiment; repeat callers; peak concurrency; cost per call.
+• Settings: users and roles, languages, callback rules, due times, merging, scoring 
+weights, audio mode, notifications, PII masking.
+16. Security and compliance
+• Secrets (Edge Function secrets): SARVAM_API_KEY, the webhook signing secret, the 
+tool secret header value, CRON_SECRET. Never in the browser or in git.
+• Trust boundary. The client owns the Supabase project, so the owner can in principle 
+reach functions and secrets. Protect with a clause in the agreement, a Sarvam 
+workspace used only for this client, usage alerts in Sarvam, and rotating the key if the 
+relationship ends. A later step is a gateway project that we own and that holds the 
+Sarvam key.
+• Webhooks and tools: signature plus a 5-minute window on webhooks; a secret header 
+on every tool and hook; all idempotent.
+• Access: row security everywhere, roles (admin, manager, agent, viewer), masked 
+numbers for viewers, audit log for score overrides, wallet entries, settings, releases, 
+exports and erasures.
+• Callers: recording notice in the greeting, a blocklist for spam, and the agent never 
+asks for card numbers, OTPs or passwords.
+• India: a callback that the caller requested is allowed, but we honour do_not_call, keep 
+to the callback hours, and delete personal data on request (DPDP).
+• Region: create the Supabase project in the Mumbai region [VERIFY availability].
+• Backups: none on the free plan, so the weekly export plus a manual export before 
+major changes. Each export is also sent to the developer, so a copy exists outside the 
+project.
+• Logs: no phone numbers or transcripts.
+31 / 39
+
+===PAGE BREAK===
+
+17. Edge cases
+Area Case Handling
+Script Caller asks the price of a wire No wire prices are in the script, so 
+none is quoted. The agent gives coil 
+lengths and the Gold 
+recommendation, and offers a staff 
+follow-up
+Script Caller asks for Finolex Silver Agent says it is not recommended 
+but can be arranged on request; a 
+product_followup ticket notes the 
+request
+Script Caller asks about Panasonic, Vijaya, 
+another brand, or a series not listed
+Not quoted; the team will confirm; 
+product_followup ticket
+Script A price has no confirmed unit Not quoted; the team will confirm
+Script Approximate price (Zencelo, 
+around ₹220)
+Spoken as around; stored with the 
+approximate flag
+Script Caller asks for a total for a number 
+of pieces
+The agent quotes the unit price only 
+and offers an estimate
+Script Price changed in the dashboard 
+during a call
+Live calls keep the prices in the 
+published agent version until the next 
+release; quoted_items and the 
+published version record what was 
+said
+Script Site is outside Vizag or the caller is 
+unsure
+Details collected, flagged 
+outside_vizag or unknown, staff 
+decide; never refused
+Script Caller wants the branch phone or 
+directions
+The agent gives the confirmed 
+number and the landmark as written; 
+nothing unconfirmed
+Script Caller wants to buy now, order by 
+phone, or asks for delivery (not in 
+the script)
+Details taken, product_followup 
+ticket, no promise about delivery
+Script Caller asks the opening hours and 
+none are entered
+The agent does not state hours; it 
+gives the branch number
+32 / 39
+
+===PAGE BREAK===
+
+Area Case Handling
+Script Caller wants a branch’s staff The agent gives that branch’s 
+number; no transfer
+Caller 
+identity
+Withheld or private number Anonymous contact for that call; the 
+agent collects a callback number if 
+one is needed
+Caller 
+identity
+Spoken name differs from the 
+record
+Kept as an alias; never overwrites
+Caller 
+identity
+One number used by several people Names stored as aliases; summaries 
+are per call
+Caller 
+identity
+Blocked or spam caller With the start hook off, block at the 
+phone provider if it allows; with it on, 
+the hook sets is_blocked and the 
+agent ends the call. The call is still 
+logged
+Live tools Our endpoint is slow or down Agent says the team will confirm; the 
+webhook creates the ticket after the 
+call
+Live tools Agent calls a tool twice Idempotent on interaction id and 
+arguments
+Live tools Caller hangs up after the tool ran Ticket stays; flagged if the 
+confirmation was not heard
+Live tools Tool and webhook both create a 
+ticket
+Unique key on call and type; one 
+ticket
+Live tools Caller says card numbers or an OTP Agent is told not to ask; masked in 
+stored transcripts
+Tickets Same caller, same type, inside the 
+merge window (if set)
+Added to the open ticket as an event
+Tickets Assignee deactivated Ticket returns to the unassigned 
+queue and alerts a manager
+Tickets Due time passes (if set) Alert, escalate to a manager
+Hours Hours not entered business_status unknown; the agent 
+says nothing about hours
+Hours Closed or a holiday (hours entered) Message or ticket; no transfer
+33 / 39
+
+===PAGE BREAK===
+
+Area Case Handling
+Transfer Transfers off or nobody on the rota Take a message; ticket
+Transfer Destination rings out Counted as failed; caller rings again; 
+flagged as possible failed transfer
+Capacity All lines busy Caller hears busy or nothing; the lost-
+call check creates a follow-up; 
+capacity alert before it happens
+Capacity Very long call Maximum length applies; summary 
+still saved [VERIFY default length]
+Webhooks Duplicate delivery Unique key; returns 200
+Webhooks Late or out-of-order event Upsert by interaction id; no field goes 
+backwards
+Webhooks Our endpoint was down Reconcile pulls the missing calls
+Webhooks Unknown deployment id Ignored and logged
+Webhooks Empty extraction Stored; outcome other; review list; 
+score unchanged
+Webhooks Value outside the allowed list Raw value kept, treated as empty, 
+review list
+Calls Caller hangs up in seconds Abandoned; a missed-call follow-up 
+only if the client turned that on
+Calls Wrong language detected Language stored; review list if the 
+transcript is unclear
+Callbacks Automatic callbacks off, or hours 
+not entered
+Manual follow-up; no time promised
+Callbacks Time unclear Needs-a-time queue
+Callbacks Time outside callback hours Moved to the next slot; shown as 
+adjusted
+Callbacks Callback not answered Retry after the gap, up to the 
+maximum, then missed
+Callbacks Do not call requested Flag set; open callbacks cancelled
+Releases Pause during a call Calls in progress finish
+Releases Mistaken version update Roll back with the earlier version
+34 / 39
+
+===PAGE BREAK===
+
+Area Case Handling
+Wallet Balance reaches zero Grace to the negative limit if set; 
+alerts; no automatic shutdown
+Wallet Rate change effective_from; past calls keep their 
+charge
+System Free project paused or slow Agent works without context; 
+heartbeat and external monitor; the 
+alert goes to the developer, who 
+restores the project
+System Database near 500 MB Alert at 400 MB; trim old transcripts 
+and raw payloads
+System Audio storage near the cap Evict oldest unstarred
+System Removed user profiles.active false; access ends at 
+once
+18. Test plan
+Every scripted call is made on a real phone against the staging number first, then the live 
+number.
+1. Address only: ask for the head office and each branch. Confirm every spoken detail 
+matches the dashboard, nothing unconfirmed is spoken, no ticket is created, and the 
+agent then asks what product is needed.
+2. Switch prices: ask each brand and series. Confirm the price and unit match the list, 
+Zencelo is said as around, and series without a confirmed unit are not quoted.
+3. Wires: ask about Finolex (coils, Gold, Silver on request), Polycab (series, coils) and 
+Vijaya. Confirm no price is spoken and the right tickets are created.
+4. Unknown items: Panasonic, another brand, an unlisted size. Confirm a 
+product_followup ticket and no guessing.
+5. House construction: in Vizag with and without an estimate, outside Vizag, and 
+unsure. Confirm the estimate ticket details and the outside_vizag flag.
+6. Purchase and visit: name a branch and a time. Confirm the visit shows on Today and 
+the score is hot.
+7. Callbacks: with automatic callbacks off, a manual follow-up with the caller’s time; with 
+them on, a call 1 to 2 minutes after the time; vague time; outside hours; no answer on 
+the callback.
+35 / 39
+
+===PAGE BREAK===
+
+8. Complaint and transfer: transfers off (ticket), on with someone free (transfer), on 
+with nobody free (ticket), destination unanswered.
+9. Price change: edit a price, publish it to the agent, release it on staging first, and 
+confirm the next call uses it and records the published version. Also change a price 
+without publishing and confirm the old price is still spoken and the out-of-date 
+banner shows.
+10. Failure drills: wrong tool secret, slow endpoint, endpoint down. Confirm the agent 
+stays calm and the post-call step creates the records. Also time the first greeting with 
+the start hook off, lite and full, and the pause when the ticket tool runs.
+11. Fixture webhooks: normal, duplicate, out of order, bad signature, unknown caller, 
+withheld number, empty extraction, abandoned call.
+12. Capacity: 5 simultaneous calls and one long call.
+13. Release drill: pause, update the version, resume on staging, then roll back.
+14. Reconciliation: turn the webhook off for 10 minutes, confirm the pull fills the gap; test 
+the lost-call check with an unanswered call.
+15. Billing: 50 real calls; wallet usage must match Sarvam’s minutes.
+16. Row security: each role against every table and function; masked numbers for 
+viewers.
+17. Go-live: forward the existing number, watch the first day closely, keep the old line as a 
+fallback for a week.
+19. Ten-day build plan
+Day 0 (before the clock starts): Vobiz number and KYC, voice application connected to 
+Sarvam, Supabase project in Mumbai, Cloudflare Pages project, a Sarvam workspace for 
+this client, and the client’s answers to section 21 (above all: hours, languages, price units, 
+transfer destination, confirmation of the handwritten items).
+Day Deliverable
+1 Agent with all variables and output fields; staging 
+deployment on a test number; webhook config; 
+schema and row security; branches and price list 
+loaded from the script, marked as needing 
+confirmation
+2 webhook-sarvam and apply_inbound_result with 
+fixtures; contacts; wallet usage
+36 / 39
+
+===PAGE BREAK===
+
+Day Deliverable
+3 The ticket tool with its lite mode, the knowledge-
+text builder with Publish to agent, and the start 
+hook only as an optional extra; idempotency and 
+fallbacks
+4 Frontend shell, login, roles; Calls list and call page; 
+Contacts; Branches and Catalog editors
+5 Tickets board with estimate details; Today page; 
+alerts
+6 Follow-ups; callback engine and dispatcher 
+(manual mode first, automatic when the client’s 
+rules are in); transfer rota
+7 Billing screens, wallet alerts, reports (products, 
+unanswered questions), review list
+8 Reconcile, lost-call check, capacity watch, release 
+button, digest, weekly export, hardening
+9 Scripted test calls from section 18; fixes
+10 Production deployment, number forwarding, client 
+training, handover, then 3 months of support
+Risks to the date: answers to section 21 arriving late, the handwritten items needing a 
+second visit, Vobiz KYC and number activation, agent tuning on real calls in the client’s 
+languages, and the Sarvam answers to section 20.
+20. Open items to verify with Sarvam and the providers
+Item How to verify
+Signed deliveries for inbound deployments 
+(stored webhook config)
+Create deployment and webhook 
+references
+Whether the start hook delays the first words, 
+and by how much
+A timed test call with the hook off, lite and 
+full
+Start hook: request and response format, 
+timeout, and whether it receives the caller 
+number
+Hooks and tools pages; a test call
+37 / 39
+
+===PAGE BREAK===
+
+Item How to verify
+API tool configuration: custom headers, Max 
+wait limits, what the agent says on failure
+Tools pages; a test call
+Agent authoring API (edit instructions, commit 
+a version) so Publish to agent can be automatic
+API reference or Sarvam’s MCP server
+Whether a deployment’s version can change 
+without a pause (for example with a second 
+deployment)
+Update deployment reference; a test
+What the caller hears when the deployment is 
+paused, outside the window, or all lines are 
+busy
+A test call in each state
+Whether the agent has the current date and 
+time for its hours logic
+Built-in variables; a test call
+Concurrency limit and inbound pricing, 
+including any inbound telephony charge
+Sarvam plan and billing pages
+Whether the interactions list includes inbound 
+calls and an end reason, and whether the 
+webhook shows a transfer
+Analytics reference; a test call
+Vobiz call records API or export, and caller ID 
+on outbound callbacks
+Vobiz documentation
+Whether the same agent can serve an inbound 
+deployment and instant outbound calls
+A test callback
+Transfer: one destination per agent, fixed or 
+from a variable, and how to detect an answered 
+transfer
+Call transfer page; a test
+Default maximum call length Sarvam docs or support
+Recording size, retention, and a browser-
+openable audio link
+A test call; interactions response
+Whether Sarvam retries failed webhook 
+deliveries
+Docs; delivery list
+Speech and voice quality in the client’s 
+languages (Telugu, Hindi, English or others)
+Test calls in each language
+pg_cron and pg_net on the client’s project; 
+Mumbai region; Cloudflare Pages terms; a free 
+email sender for the weekly backup copy
+Project setup; their terms pages
+38 / 39
+
+===PAGE BREAK===
+
+Item How to verify
+Plan for forwarding or porting the client’s 
+existing number
+Client’s carrier
+Your cost per minute against the client rate Sarvam and Vobiz invoices
+21. Questions for the client
+Confirm what was read from the handwritten script
+1. The head office address (the chowk name, the city), its phone number, and which 
+products it sells.
+2. The phone numbers of the lighting branch, the sanitary and plumbing branch, and the 
+Jaguar store, and the exact location of each (the note with the words after and 
+beside).
+3. The spelling of each switch series, and every price.
+4. The boxed note about purchase and visit: what the agent should say and ask.
+Things the script does not say
+5. Opening hours of each branch, weekly closed days and holidays.
+6. The languages callers use, and which one the agent should start with.
+7. The unit of each price (per module, per piece, other) and whether prices include GST. 
+How often prices change, and who updates them.
+8. Wires: should the agent give any prices? What should it ask (size, number of coils)? 
+What to say about Vijaya and Panasonic, and about other brands such as Havells?
+9. House construction: what the note means by if Vizag, what to do for sites elsewhere, 
+and how quickly an estimate request should be answered.
+10. Transfers: who takes them, at what number, at what hours, and in which situations.
+11. Callbacks: should the system call customers back automatically? If so, at what hours 
+and on which days, how many tries, and how far ahead.
+12. Tickets: who works each type, whether there is a due time for each, and where alerts 
+go (email or WhatsApp numbers).
+13. Should a hung-up call create a callback task? Should a repeat caller’s issue be merged 
+into the open ticket, and for how long?
+14. Expected calls a day, the busiest hour, and how many callers may ring at once.
+15. The existing business number to forward to the new line, and the greeting wording, 
+for example Namaste, cheppandi, including a recording notice.
+16. Whether a daily summary is wanted, at what time, and for whom.
+39 / 39

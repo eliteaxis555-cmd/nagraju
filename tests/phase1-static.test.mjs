@@ -1501,3 +1501,180 @@ test('migration 008 seeds 4 branches and 18 catalog rows exactly as written with
     closed: 0,
   });
 });
+
+test('migration 008 preserves the Task 2 seed contract: branch codes, zero empty-table inserts, price literals and NULL-safe catalog guard', () => {
+  const cleaned008 = stripSqlComments(migration008);
+  for (const code of ['head_office', 'lighting', 'sanitary_plumbing', 'jaguar']) {
+    assert.ok(migration008.includes(code), `008 must mention branch code ${code}`);
+  }
+  for (const emptyTable of ['business_hours', 'holidays', 'staff_directory', 'rates']) {
+    assert.ok(
+      !new RegExp(`insert\\s+into\\s+(public\\.)?${emptyTable}\\b`, 'i').test(cleaned008),
+      `008 must not target ${emptyTable} with an INSERT`,
+    );
+  }
+  assert.match(cleaned008, /category\s+is\s+not\s+distinct\s+from\s+'/i);
+  assert.match(cleaned008, /brand\s+is\s+not\s+distinct\s+from\s+'/i);
+  assert.match(cleaned008, /series\s+is\s+not\s+distinct\s+from\s+(?:null|')/i);
+
+  const catalogRows = parse008InsertStatements(cleaned008, 'catalog_items')
+    .map((statement) => parse008InsertRow(statement));
+  const priceBySeries = new Map(
+    catalogRows.map((row) => [
+      `${sqlLiteralText(row.brand)}|${row.series === 'null' ? 'NULL' : sqlLiteralText(row.series)}`,
+      row.price,
+    ]),
+  );
+  const expectedPrices = [
+    ['Legrand', 'Allzy', '23'],
+    ['Legrand', 'Mylinc', '36'],
+    ['Legrand', 'Lyncus', '40'],
+    ['Legrand', 'Myrius', '65'],
+    ['Legrand', 'Arteor', '85'],
+    ['Anchor', 'Penta Zen', '27'],
+    ['Anchor', 'Roma Urban', '50'],
+    ['Anchor', 'Ziva', '16'],
+    ['Schneider', 'Livia', '40'],
+    ['Schneider', 'Unica Pure', '105'],
+    ['Schneider', 'Zencelo', '220'],
+  ];
+  for (const [brand, series, price] of expectedPrices) {
+    assert.equal(
+      priceBySeries.get(`${brand}|${series}`),
+      price,
+      `008 must carry the price literal ${price} for ${brand} ${series}`,
+    );
+  }
+});
+
+test('finalised runbook lists paste order 001-008 with Step 0 first, D-05..D-08 + SEC-06 checklist and Sarvam-side Vobiz wiring (secret names only)', () => {
+  const filesInOrder = [
+    '001_extensions_and_types.sql',
+    '002_core_identity.sql',
+    '003_catalog_and_branches.sql',
+    '004_operational_tables.sql',
+    '005_idempotency_and_triggers.sql',
+    '006_rls_and_grants.sql',
+    '007_masked_views.sql',
+    '008_seed.sql',
+  ];
+  let previousIndex = -1;
+  for (const file of filesInOrder) {
+    const index = runbook.indexOf(`supabase/migrations/${file}`);
+    assert.ok(index >= 0, `runbook paste order must list ${file}`);
+    assert.ok(index > previousIndex, `runbook must list ${file} after the previous migration`);
+    previousIndex = index;
+  }
+  for (const tableRow of ['| Order | Migration file |', '| 1 |', '| 8 |']) {
+    assert.ok(runbook.includes(tableRow), `runbook paste table must include ${tableRow}`);
+  }
+  assert.match(runbook, /001 and 005[^\n]*safe to re-paste/i, 'runbook must note 001 and 005 are safe to re-paste');
+  assert.match(runbook, /008 is idempotent by construction/i, 'runbook must note 008 is idempotent by construction');
+
+  const step0Index = runbook.search(/^##\s+Step 0\b/m);
+  const pasteTableIndex = runbook.indexOf('| Order | Migration file |');
+  assert.ok(step0Index >= 0, 'runbook must have a Step 0 region section');
+  assert.ok(pasteTableIndex >= 0, 'runbook must have the paste-order table');
+  assert.ok(step0Index < pasteTableIndex, 'Step 0 region/version check must precede the paste-order table');
+
+  for (const heading of ['D-05', 'D-06', 'D-07', 'D-08', 'SEC-06']) {
+    assert.match(
+      runbook,
+      new RegExp(`^###\\s+${heading}\\b`, 'm'),
+      `runbook must carry the ${heading} checklist heading`,
+    );
+  }
+  assert.match(runbook, /PAYG \(4 concurrent\) is below target/i);
+  assert.match(runbook, /Hobby explicitly rejected/i);
+  assert.match(runbook, /Vercel Pro/);
+  assert.match(runbook, /client-owned/);
+  assert.match(runbook, /free-commercial host/i);
+  assert.match(runbook, /host-neutral/i);
+  assert.match(runbook, /webhook_id/);
+  for (const secretName of ['SARVAM_API_KEY', 'CRON_SECRET']) {
+    assert.ok(runbook.includes(secretName), `runbook must name ${secretName}`);
+  }
+  assert.match(runbook, /webhook signing secret/i);
+  assert.match(runbook, /tool secret/i);
+
+  // Sarvam-side Vobiz connection wiring (D-05)
+  assert.ok(runbook.includes('https://apps.sarvam.ai/api/app-runtime/v1/channels/vobiz'));
+  assert.match(runbook, /Answer URL[^\n]*Hangup URL[^\n]*channels\/vobiz[^\n]*\(POST\)/i);
+  assert.match(runbook, /Auth ID[^\n]*Auth Token/i);
+  assert.ok(runbook.includes('Deploy -> Phone Numbers -> Add Connection'));
+  assert.match(runbook, /both sides/i);
+  assert.match(runbook, /disable[^\n]*vobiz call queuing/i);
+  assert.match(runbook, /queuing disabled/i);
+});
+
+test('verification SQL seed section expects branches=4, catalog=18, settings=1, needs_confirmation/price_unit flags and empty tables=0', () => {
+  const sql = verificationSql;
+  const finalRollback = sql.lastIndexOf('rollback;');
+  assert.ok(finalRollback > 0, 'verification file must keep its final rollback;');
+
+  const seedHeading = sql.match(/--\s*23\.\s+Seed counts after 008/i);
+  assert.ok(seedHeading, 'verification SQL must include the seed count section heading');
+  assert.ok(seedHeading.index < finalRollback, 'seed verification section must sit before the final rollback');
+  for (const re of [
+    /--\s*24\.\s+settings row id = 1 carries the section-6 scoring weights \+ bands/i,
+    /--\s*25\.\s+Every seeded branch and catalog row is flagged needs_confirmation = true/i,
+    /--\s*26\.\s+Every seeded catalog row has price_unit NULL/i,
+    /--\s*27\.\s+D-10\/D-11 empty tables stay empty/i,
+  ]) {
+    const match = sql.match(re);
+    assert.ok(match, `verification SQL must include expected-output heading ${re}`);
+    assert.ok(match.index < finalRollback, `${re} must sit before the final rollback`);
+  }
+  for (const token of [
+    'branches = 4',
+    'catalog_items = 18',
+    'settings = 1',
+    'needs_confirmation_false_rows = 0',
+    'needs_confirmation_true_rows = 22',
+    'catalog_price_unit_non_null = 0',
+    'catalog_price_unit_null = 18',
+    'business_hours = 0, holidays = 0, staff_directory = 0, rates = 0',
+  ]) {
+    const index = sql.indexOf(token);
+    assert.ok(index >= 0, `verification SQL seed section must state expected output: ${token}`);
+    assert.ok(index < finalRollback, `${token} must sit before the final rollback`);
+  }
+  for (const table of ['branches', 'catalog_items', 'settings', 'business_hours', 'holidays', 'staff_directory', 'rates']) {
+    assert.match(sql, new RegExp(`public\\.${table}\\b`), `verification SQL seed section must query public.${table}`);
+  }
+  assert.match(sql, /scoring \? 'weights'/);
+  assert.match(sql, /scoring \? 'bands'/);
+  assert.match(sql, /price_unit is not null/);
+  assert.match(sql, /needs_confirmation is distinct from true/);
+});
+
+test('no migration, runbook, verification file or test file contains a secret-assignment-shaped literal', () => {
+  const scanned = [
+    ['supabase/migrations/001_extensions_and_types.sql', migration001],
+    ['supabase/migrations/002_core_identity.sql', migration002],
+    ['supabase/migrations/003_catalog_and_branches.sql', migration003],
+    ['supabase/migrations/004_operational_tables.sql', migration004],
+    ['supabase/migrations/005_idempotency_and_triggers.sql', migration005],
+    ['supabase/migrations/006_rls_and_grants.sql', migration006],
+    ['supabase/migrations/007_masked_views.sql', migration007],
+    ['supabase/migrations/008_seed.sql', migration008],
+    ['docs/runbook-phase1.md', runbook],
+    ['supabase/tests/phase1_verification.sql', verificationSql],
+    ['tests/phase1-static.test.mjs', read('tests/phase1-static.test.mjs')],
+  ];
+  const patterns = [
+    /sk_[A-Za-z0-9]{10,}/,
+    /whsec_[A-Za-z0-9]{10,}/,
+    /^[A-Z][A-Z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD)\s*=\s*\S+/m,
+    /\b(?:SARVAM_API_KEY|CRON_SECRET|TOOL_SECRET|WEBHOOK_SIGNING_SECRET|SIGNING_SECRET)\b\s*[:=]\s*['"]?[A-Za-z0-9_-]{8,}/i,
+    /\b(?:api[_-]?key|secret|token|password)\s*[:=]\s*['"][A-Za-z0-9_-]{12,}['"]/i,
+  ];
+  for (const [name, source] of scanned) {
+    for (const pattern of patterns) {
+      assert.ok(
+        !pattern.test(source),
+        `${name} must not contain a secret-assignment-shaped literal (${pattern})`,
+      );
+    }
+  }
+});

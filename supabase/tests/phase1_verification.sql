@@ -827,4 +827,112 @@ $$;
 reset role;
 select set_config('request.jwt.claims', '', true);
 
+-- ============================================================================
+-- SEED VERIFICATION (Plan 01-04; D-03, D-09, D-10, D-11)
+--
+-- Sections 23-27 run inside the same BEGIN ... ROLLBACK transaction as
+-- sections 1-22. Read-only SELECTs; each snippet is preceded by its expected
+-- output. Seed rows come from 008_seed.sql, run last in the paste order.
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 23. Seed counts after 008: branches = 4, catalog_items = 18, settings = 1
+-- Expected output: one single-row result per query -
+--   branches = 4
+--   catalog_items = 18
+--   settings = 1
+-- ----------------------------------------------------------------------------
+select count(*) as branches from public.branches;
+select count(*) as catalog_items from public.catalog_items;
+select count(*) as settings from public.settings;
+
+-- ----------------------------------------------------------------------------
+-- 24. settings row id = 1 carries the section-6 scoring weights + bands
+-- Expected output: 1 row with id = 1, has_weights = true, has_bands = true,
+--   house_construction = 45, purchase_visit = 50,
+--   price_or_product_with_series = 30,
+--   price_or_product_without_series = 20, branch_info = 5,
+--   estimate_required = 20, visit_time_given = 15, quantity_given = 10,
+--   talk_time_ge_60s = 10, repeat_caller_7d = 10;
+--   hot_min = 70, warm_min = 40, cold_min = 1, closed = 0
+-- ----------------------------------------------------------------------------
+select
+  id,
+  scoring ? 'weights' as has_weights,
+  scoring ? 'bands' as has_bands,
+  (scoring -> 'weights' ->> 'house_construction')::int as house_construction,
+  (scoring -> 'weights' ->> 'purchase_visit')::int as purchase_visit,
+  (scoring -> 'weights' ->> 'price_or_product_with_series')::int as price_or_product_with_series,
+  (scoring -> 'weights' ->> 'price_or_product_without_series')::int as price_or_product_without_series,
+  (scoring -> 'weights' ->> 'branch_info')::int as branch_info,
+  (scoring -> 'weights' ->> 'estimate_required')::int as estimate_required,
+  (scoring -> 'weights' ->> 'visit_time_given')::int as visit_time_given,
+  (scoring -> 'weights' ->> 'quantity_given')::int as quantity_given,
+  (scoring -> 'weights' ->> 'talk_time_ge_60s')::int as talk_time_ge_60s,
+  (scoring -> 'weights' ->> 'repeat_caller_7d')::int as repeat_caller_7d,
+  (scoring -> 'bands' ->> 'hot_min')::int as hot_min,
+  (scoring -> 'bands' ->> 'warm_min')::int as warm_min,
+  (scoring -> 'bands' ->> 'cold_min')::int as cold_min,
+  (scoring -> 'bands' ->> 'closed')::int as closed
+from public.settings
+where id = 1;
+
+-- ----------------------------------------------------------------------------
+-- 25. Every seeded branch and catalog row is flagged needs_confirmation = true
+-- Expected output:
+--   needs_confirmation_false_rows = 0
+--   needs_confirmation_true_rows = 22 (4 branches + 18 catalog rows)
+-- ----------------------------------------------------------------------------
+select count(*) as needs_confirmation_false_rows
+from (
+  select needs_confirmation from public.branches
+  union all
+  select needs_confirmation from public.catalog_items
+) as seeded
+where needs_confirmation is distinct from true;
+
+select count(*) as needs_confirmation_true_rows
+from (
+  select needs_confirmation from public.branches
+  union all
+  select needs_confirmation from public.catalog_items
+) as seeded
+where needs_confirmation is true;
+
+-- ----------------------------------------------------------------------------
+-- 26. Every seeded catalog row has price_unit NULL (branches have no
+-- price_unit column per section 5); zero catalog rows have a non-null unit
+-- Expected output: 1 row -
+--   catalog_price_unit_non_null = 0
+--   catalog_price_unit_null = 18
+-- Second query: 1 row, table_name = catalog_items only (proving branches has
+-- no price_unit column)
+-- ----------------------------------------------------------------------------
+select
+  count(*) filter (where price_unit is not null) as catalog_price_unit_non_null,
+  count(*) filter (where price_unit is null) as catalog_price_unit_null
+from public.catalog_items;
+
+select table_name
+from information_schema.columns
+where table_schema = 'public'
+  and column_name = 'price_unit'
+  and table_name in ('branches', 'catalog_items')
+order by table_name;
+
+-- ----------------------------------------------------------------------------
+-- 27. D-10/D-11 empty tables stay empty: business_hours = 0, holidays = 0,
+-- staff_directory = 0, rates = 0 (wallet zero until the client rate is agreed)
+-- Expected output: 4 rows -
+--   business_hours = 0, holidays = 0, staff_directory = 0, rates = 0
+-- ----------------------------------------------------------------------------
+select 'business_hours' as seed_group, count(*) as row_count from public.business_hours
+union all
+select 'holidays', count(*) from public.holidays
+union all
+select 'staff_directory', count(*) from public.staff_directory
+union all
+select 'rates', count(*) from public.rates
+order by seed_group;
+
 rollback;

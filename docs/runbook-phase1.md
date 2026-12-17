@@ -41,22 +41,28 @@ order by extname;
 
 ---
 
-## Step 1 - Paste order: numbered migrations (D-01, D-02)
+## Step 1 - Paste order: migrations 001-008 (D-01, D-02)
 
-Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and run it. Each file is self-contained and re-runnable. Wait for "Success" before moving to the next row.
+Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and run it. Do **one file at a time**: wait for its expected result before opening the next row. Each file is self-contained and re-runnable; **001 and 005 are safe to re-paste**, and **008 is idempotent by construction** (branch `ON CONFLICT (code) DO NOTHING`, catalog NULL-safe `NOT EXISTS`, settings `ON CONFLICT (id) DO UPDATE`), so re-pasting 008 leaves exactly 4 branches, 18 catalog rows and 1 settings row.
 
 | Order | Migration file | What it creates | Expected result |
 |---|---|---|---|
-| 1 | `supabase/migrations/001_extensions_and_types.sql` | `pgcrypto`, `pg_cron`, `pg_net` in schema `extensions`; six section-5 enum types (`user_role`, `score_band`, `ticket_status`, `ticket_priority`, `followup_kind`, `followup_status`) | `Success. No rows returned` (re-running also succeeds with NOTICEs only) |
-| 2 | `supabase/migrations/002_core_identity.sql` | `profiles`, `settings` (single-row guard), `contacts` with CALLER-03 fields + `visit_planned`/`last_event_at`; `current_profile_role()` / `is_active_user()`; RLS enabled on all three tables with anon/authenticated privileges revoked | `Success. No rows returned` (re-running also succeeds with NOTICEs only) |
+| 1 | `supabase/migrations/001_extensions_and_types.sql` | `pgcrypto`, `pg_cron`, `pg_net` in schema `extensions`; six section-5 enum types (`user_role`, `score_band`, `ticket_status`, `ticket_priority`, `followup_kind`, `followup_status`) | `Success. No rows returned` — extensions/enums created (re-running also succeeds with NOTICEs only) |
+| 2 | `supabase/migrations/002_core_identity.sql` | core tables `profiles`, `settings` (single-row guard), `contacts` with CALLER-03 fields + `visit_planned`/`last_event_at`; helper functions; RLS enabled with anon/authenticated privileges revoked | `Success. No rows returned` — core tables created |
+| 3 | `supabase/migrations/003_catalog_and_branches.sql` | reference tables `branches`, `catalog_items`, `catalog_changes`, `business_hours`, `holidays`, `staff_directory`, `agents`, `agent_versions`, `rates` plus the `(category, brand)` index | `Success. No rows returned` — reference tables created |
+| 4 | `supabase/migrations/004_operational_tables.sql` | operational tables `tickets`, `ticket_events`, `followups`, `calls`, `wallet_entries` + `v_wallet`, `webhook_events`, `tool_requests`, `job_runs`, `notifications`, `audit_log`, `contact_notes` | `Success. No rows returned` — operational tables created |
+| 5 | `supabase/migrations/005_idempotency_and_triggers.sql` | idempotency guards `one_ticket_per_call_type`, `one_open_callback`, tool_requests unique guard; `enforce_monotonic_last_event_at()` + triggers on `calls` and `contacts` | `Success. No rows returned` — guards/triggers created (re-running also succeeds with NOTICEs only) |
+| 6 | `supabase/migrations/006_rls_and_grants.sql` | RLS policies and least-privilege grants on all 23 tables, `profiles` privileged-column guard trigger, `v_wallet` authenticated SELECT | `Success. No rows returned` — policies/grants created |
+| 7 | `supabase/migrations/007_masked_views.sql` | `mask_phone_e164`, `mask_viewer_jsonb`; owner-privileged masked views `v_contacts_masked`, `v_calls_masked`, `v_followups_masked` with SELECT-only grants | `Success. No rows returned` — masked views created |
+| 8 | `supabase/migrations/008_seed.sql` | seed rows: 4 branches (`head_office`, `lighting`, `sanitary_plumbing`, `jaguar`), 18 catalog rows (6 wires + 12 switches), 1 settings row with scoring JSON; **zero** rows in `business_hours`, `holidays`, `staff_directory`, `rates` | `Success. No rows returned` — seed counts 4 branches / 18 catalog / 1 settings; empty tables stay empty |
 
-Plans 01-02 through 01-04 **append** their migration rows (3+) below this table; do not renumber existing rows. The verification SQL file in the next step is **not a migration** and must **never** be added to this paste order.
+> The verification SQL file in the next step is **not a migration** and must **never** be added to this paste order.
 
 ---
 
 ## Step 2 - Run the verification snippets (D-02, D-03)
 
-After pasting rows 1-2, open `supabase/tests/phase1_verification.sql` in **SQL Editor**, paste the whole file and run it. Everything is wrapped in `BEGIN ... ROLLBACK;` and changes no data. Each snippet is preceded by its expected output; fill in the result column below.
+After pasting all eight files above, open `supabase/tests/phase1_verification.sql` in **SQL Editor**, paste the whole file and run it top to bottom. Everything is wrapped in `BEGIN ... ROLLBACK;` and changes no data. Each snippet is preceded by its expected output; compare every result, fill in the result column below, and paste any mismatch (or verbatim error) back before Phase 1 is treated as complete.
 
 | Verification snippet | Expected output | Your result (fill in) |
 |---|---|---|
@@ -68,56 +74,94 @@ After pasting rows 1-2, open `supabase/tests/phase1_verification.sql` in **SQL E
 | 6. `contacts` carries CALLER-03 + `visit_planned`/`last_event_at` | 23 rows; `score` default `0`; `band` nullable; `visit_planned` NOT NULL default `false` | `__________` |
 | 7. Helpers are SECURITY DEFINER with pinned empty `search_path` | 2 rows, `prosecdef = true`, `proconfig` shows the pinned `search_path` | `__________` |
 | 8. Helper smoke with no profile (`auth.uid()` is NULL) | 1 row: `role = NULL`, `active = false`; no error raised | `__________` |
-
-Later plans append further snippets to `supabase/tests/phase1_verification.sql` (the role-simulated `profiles`/`contacts` read proving no recursive-RLS error arrives with the 006 policies in Plan 01-03).
+| 9. Duplicate `tool_requests` insert rejected | NOTICE `PASS: duplicate tool_requests insert rejected (... tool_requests_idempotency_key)` | `__________` |
+| 10. Ticket uniqueness (NULL pair allowed; non-null duplicate rejected) | 2 NOTICEs: `PASS: two NULL source_call_id tickets insert without colliding`; `PASS: duplicate non-null (source_call_id, type) ticket rejected (... one_ticket_per_call_type)` | `__________` |
+| 11. Second open callback rejected | NOTICE `PASS: second open callback rejected (... one_open_callback)` | `__________` |
+| 12. Contact phone uniqueness (duplicate rejected; NULL pair allowed) | 2 NOTICEs: `PASS: duplicate contacts.phone_e164 rejected (... contacts_phone_e164_key)`; `PASS: two withheld contacts with NULL phone_e164 insert without colliding` | `__________` |
+| 13. Second `wallet_entries.call_id` rejected | NOTICE `PASS: duplicate wallet_entries.call_id rejected (... wallet_entries_call_id_key)` | `__________` |
+| 14. Monotonic `last_event_at` guard | 4 NOTICEs: stale guard on calls + `PASS: backwards last_event_at update left calls fields unchanged`; stale guard on contacts + `PASS: backwards last_event_at update left contacts fields unchanged` | `__________` |
+| 15. Anon denied | 4 NOTICEs: anon SELECT on `contacts`, `calls`, `v_wallet`, `v_contacts_masked` denied (`permission denied`) | `__________` |
+| 16. Inactive profile denied | 2 NOTICEs: inactive profile read zero rows from `contacts` base table and from `v_contacts_masked` | `__________` |
+| 17. Raw viewer base-table SELECT denied | Viewer: 5 NOTICEs (0 rows on `contacts`, `calls`, `followups`, `webhook_events`, `tool_requests`); manager: 3 NOTICEs (base read of `contacts`, raw read of `webhook_events`, raw read of `tool_requests` succeeded) | `__________` |
+| 18. Viewer masked via views | Viewer: 7 NOTICEs (masked phone/custom/score_breakdown via `v_contacts_masked`; phone/dialed_number/variables via `v_calls_masked`; phone via `v_followups_masked`); manager: 3 NOTICEs (full phone/custom; full phone/dialed_number/variables; full phone) | `__________` |
+| 19. Role-simulated profiles read without recursion | 2 NOTICEs (own row = 1, contacts read succeeded) and **no** "infinite recursion detected in policy" error | `__________` |
+| 20. Agent assigned-only ticket update | 2 NOTICEs: unassigned update affects 0 rows; assigned update affects 1 row | `__________` |
+| 21. Authenticated INSERT into service-role-only tables denied | 4 NOTICEs: INSERT into `calls`, `wallet_entries`, `webhook_events`, `tool_requests` denied (`permission denied ...`) | `__________` |
+| 22. Profiles role guard | 4 NOTICEs: viewer self-update of `role` rejected; `active` rejected; own `full_name` succeeded; persisted | `__________` |
+| 23. Seed counts after 008 | 3 single-row results: `branches = 4`; `catalog_items = 18`; `settings = 1` | `__________` |
+| 24. Settings scoring weights + bands | 1 row (`id = 1`): `has_weights = true`, `has_bands = true`; weights 45/50/30/20/5/20/15/10/10/10; bands `hot_min = 70`, `warm_min = 40`, `cold_min = 1`, `closed = 0` | `__________` |
+| 25. Every seeded branch/catalog row `needs_confirmation = true` | `needs_confirmation_false_rows = 0`; `needs_confirmation_true_rows = 22` (4 branches + 18 catalog rows) | `__________` |
+| 26. Every seeded catalog row `price_unit = null` (branches have no `price_unit` column) | `catalog_price_unit_non_null = 0`; `catalog_price_unit_null = 18`; second query: 1 row, `table_name = catalog_items` only | `__________` |
+| 27. D-10/D-11 empty tables stay empty | 4 rows: `business_hours = 0`, `holidays = 0`, `staff_directory = 0`, `rates = 0` | `__________` |
 
 ---
 
-## Day-0 console checklist (user actions; D-05 to D-08)
+## Day-0 console checklist (user actions; D-05 to D-08, SEC-06)
 
 ### D-05 - Accounts, telephony and extensions
 
-- [ ] **Supabase project exists** (client-owned) and Step 0 region/version table above is filled in.
-- [ ] **Sarvam account / workspace exists**; use a Sarvam workspace dedicated to this client (plan section 16).
+- [ ] **Supabase project exists** (client-owned; already exists at Phase 1 start) and the Step 0 region/version table above is filled in.
+- [ ] **Sarvam account / workspace exists** (already exists at Phase 1 start); use a Sarvam workspace dedicated to this client (plan section 16; see SEC-06 below).
+- [ ] **`pg_cron` and `pg_net`** are enabled by migration 001 (SQL above) - no separate dashboard extension step is required.
 - [ ] **Vobiz KYC and number** (not yet set up - you complete this in the Vobiz console; the files in this phase do not block on it). Starter checklist:
   - [ ] Complete Vobiz KYC for the client entity (organisation GST + authorised-signatory KYC, or individual Aadhaar + PAN as Vobiz requires).
   - [ ] Provision the business number after KYC completes (trial numbers cannot take inbound calls).
-  - [ ] Create the Vobiz Voice Application; set **Answer URL** and **Hangup URL** both to `https://apps.sarvam.ai/api/app-runtime/v1/channels/vobiz` (POST) and attach the number.
-  - [ ] Add the Vobiz Auth ID + Auth Token as a connection in Sarvam (Deploy -> Phone Numbers -> Add Connection).
-  - [ ] Ask Vobiz support to **disable call queuing** on the account (otherwise outbound callbacks connect late and mark failed).
+  - [ ] Create the **Vobiz Voice Application**; set **Answer URL** and **Hangup URL** both to `https://apps.sarvam.ai/api/app-runtime/v1/channels/vobiz` (POST), and attach the provisioned number to that Voice Application.
+  - [ ] **Sarvam-side Vobiz connection wiring:** in Sarvam open **Deploy -> Phone Numbers -> Add Connection** and enter the Vobiz **Auth ID** + **Auth Token** (from Vobiz **Voice -> Voice Applications -> Overview**); confirm the provisioned number exists on **both sides** (the Vobiz Voice Application and the Sarvam phone-number connection).
+  - [ ] **Disable Vobiz call queuing** on the account (ask Vobiz support if the toggle is not visible); call queuing left on makes outbound callbacks connect late and mark failed - queuing disabled is the required Day-0 state.
 - [ ] **Hosting target** noted (the commercial decision is recorded under D-07).
-- [ ] **`pg_cron` and `pg_net`** are enabled by migration 001 (SQL above) - no separate dashboard extension step is required.
 
-### D-06 - Sarvam plan tier requirement
+### D-06 - Sarvam plan tier requirement (OPS-07)
 
-- [ ] Select **Sarvam Pro (10 concurrent calls) or higher** before launch. The plan targets at least 5 concurrent call lines; **PAYG (4 concurrent) is below target** and is not acceptable for launch.
+- [ ] Select **Sarvam Pro (10 concurrent calls) or higher** before launch. The plan targets at least 5 concurrent call lines; **PAYG (4 concurrent) is below target** and is not acceptable - the boundary is at least 5 concurrent: Pro (10) satisfies it, PAYG (4) fails it.
 - [ ] Selected tier (record): `__________________`
 
-### D-07 - Commercial hosting decision (record only; no deployment this phase)
+### D-07 - Commercial hosting decision (record only; no deployment this phase) (OPS-06)
 
-The static Next.js export is **host-neutral** either way. Vercel Hobby is licensed for non-commercial use only, so the decision is between:
+The static Next.js export stays **host-neutral** either way. Vercel Hobby is licensed for non-commercial use only and is **explicitly rejected**. Record one of:
 
-- [ ] **Vercel Pro** (paid commercial tier), or
-- [ ] a **free-commercial host** (for example Cloudflare Pages) that permits commercial use.
+- [ ] **Vercel Pro** (paid commercial tier, client-owned Vercel team), or
+- [ ] a **free-commercial host** (for example Cloudflare Pages) that permits commercial use of the same unchanged static export.
 
 | Decision field | Value (fill in) |
 |---|---|
-| Chosen option | `[ ] Vercel Pro   [ ] Free-commercial host` |
+| Chosen option | `[ ] Vercel Pro (client-owned team)   [ ] Free-commercial host` |
+| Hobby rejected (licence: non-commercial only) | `[x] Hobby explicitly rejected` |
 | Owner / date recorded | `__________________` |
 
-No deployment happens in Phase 1; settle this before the client's number is forwarded (OPS-06).
+No deployment happens in Phase 1; settle this before the client's number is forwarded (OPS-06). The identical static export must run unchanged on whichever host is recorded.
 
 ### D-08 - Stored Sarvam webhook config and one-time signing secret (secret names only)
 
-- [ ] Create a **stored Sarvam webhook config** in the client workspace. Deployments must reference it by **`webhook_id`** - inline `url` deliveries are unsigned.
-- [ ] Immediately capture the **one-time signing secret** shown at config creation into **Supabase Edge Function secrets** (it is shown once and cannot be retrieved again). Secret names follow plan section 16; **names only, never values in this document or git**:
-  - `SARVAM_API_KEY`
-  - webhook signing secret
-  - tool secret header value
-  - `CRON_SECRET`
+- [ ] Create a **stored Sarvam webhook config** in the client workspace (Sarvam Dashboard -> Deployments -> Webhook configs; max 5 per workspace). Deployments must reference it by **`webhook_id`** - inline `url` deliveries are unsigned and do **not** satisfy signed delivery.
+- [ ] Immediately capture the **one-time signing secret** shown at config creation into **Supabase Edge Function secrets** (it is shown once and cannot be retrieved again). Secret names follow plan section 16; **names only, never values in this document, chat or git**:
+  - `SARVAM_API_KEY` - Sarvam workspace API key (Edge Function secret)
+  - `SARVAM_WEBHOOK_SIGNING_SECRET` (webhook signing secret) - one-time secret from the stored webhook config; capture into Edge Function secrets
+  - `TOOL_SECRET` (tool secret header value) - generated by the developer and configured in the Sarvam tool auth later (Phase 4)
+  - `CRON_SECRET` - generated by the developer for pg_cron job headers (Phase 8 jobs)
 - [ ] Record the webhook config id (not a secret) in project notes for Phase 3: `__________________`
+- [ ] Confirm the one-time signing secret was **captured only** - never paste or commit its value.
 
 The `webhook-sarvam` function itself arrives in Phase 3; do not test signed deliveries in Phase 1.
+
+### SEC-06 - Trust-boundary mitigations (client owns the Supabase project)
+
+The client owns the Supabase project and can in principle reach functions and secrets; RLS is never presented as protection against the project owner. Record each operational/contractual mitigation with its owner:
+
+- [ ] **Agreement clause** - the service agreement records the trust boundary and permitted access; Owner: `__________________`
+- [ ] **Client-only Sarvam workspace** - a Sarvam workspace used only for this client (no shared workspace); Owner: `__________________`
+- [ ] **Usage alerts enabled** - usage/billing alerts are switched on in the Sarvam workspace so unexpected spend is surfaced immediately; Owner: `__________________`
+- [ ] **Key rotation on relationship end** - rotate `SARVAM_API_KEY` (and the stored webhook signing secret) if the relationship ends; Owner: `__________________`
+
+### Day-0 console results record (fill in; no secret values)
+
+| Item | Recorded value (fill in) |
+|---|---|
+| D-05 Vobiz KYC/number status + Sarvam-side Vobiz connection wiring (voice application URLs, Auth ID/Token entered in Sarvam, number on both sides, queuing disabled) | `__________________` |
+| D-06 Sarvam plan tier selected (must be Pro or higher, at least 5 concurrent) | `__________________` |
+| D-07 Hosting decision (`Vercel Pro client-owned team` or `free-commercial host`; Hobby rejected) | `__________________` |
+| D-08 Stored webhook config exists referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets (confirm captured only - never paste the value) | `__________________` |
+| SEC-06 Usage alerts enabled on the client-only Sarvam workspace | `__________________` |
 
 ---
 
@@ -125,11 +169,11 @@ The `webhook-sarvam` function itself arrives in Phase 3; do not test signed deli
 
 The following are deferred ideas from `01-CONTEXT.md` and **must not be done in this phase**:
 
-- **Vercel deployment** of the static export (deployment is a later phase; Phase 1 only records the D-07 decision).
-- **Local Supabase stack (Docker) and CLI-managed migrations** (D-01: migrations are pasted manually in the SQL Editor).
+- **Vercel deployment** of the static export (deployment is a later phase, Phase 5+; Phase 1 only records the D-07 decision - no deployment starts here).
+- **Local Supabase stack (Docker) and CLI-managed migrations** (D-01: migrations are pasted manually in the SQL Editor; no Docker stack, no Supabase CLI).
 - **Signed-delivery testing** (the webhook function and its signature fixtures arrive in Phase 3; Phase 1 only creates the stored webhook config at Day 0).
 
 ---
 
 *Phase: 01-day-0-setup-secure-schema-seed-foundation*
-*Runbook skeleton created by Plan 01-01; Plans 01-02 through 01-04 extend this file in place.*
+*Runbook skeleton created by Plan 01-01; finalised by Plan 01-04 (paste order 001-008, verification expectations, D-05..D-08 + SEC-06 checklist).*

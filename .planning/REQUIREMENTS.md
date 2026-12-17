@@ -227,11 +227,127 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (Pending roadmap creation) | — | — |
+| AGENT-01 | Phase 2 | Pending |
+| AGENT-02 | Phase 2 | Pending |
+| AGENT-03 | Phase 2 | Pending |
+| AGENT-04 | Phase 2 | Pending |
+| AGENT-05 | Phase 2 | Pending |
+| AGENT-06 | Phase 2 | Pending |
+| AGENT-07 | Phase 2 | Pending |
+| AGENT-08 | Phase 2 | Pending |
+| AGENT-09 | Phase 2 | Pending |
+| AGENT-10 | Phase 2 | Pending |
+| AGENT-11 | Phase 2 | Pending |
+| AGENT-12 | Phase 2 | Pending |
+| AGENT-13 | Phase 2 | Pending |
+| AGENT-14 | Phase 2 | Pending |
+| AGENT-15 | Phase 2 | Pending |
+| AGENT-16 | Phase 1 | Pending |
+| TICKET-01 | Phase 1 | Pending |
+| TICKET-02 | Phase 3 | Pending |
+| TICKET-03 | Phase 3 | Pending |
+| TICKET-04 | Phase 8 | Pending |
+| TICKET-05 | Phase 5 | Pending |
+| TICKET-06 | Phase 3 | Pending |
+| TICKET-07 | Phase 3 | Pending |
+| TICKET-08 | Phase 5 | Pending |
+| TICKET-09 | Phase 3 | Pending |
+| TICKET-10 | Phase 1 | Pending |
+| CALLER-01 | Phase 3 | Pending |
+| CALLER-02 | Phase 3 | Pending |
+| CALLER-03 | Phase 1 | Pending |
+| CALLER-04 | Phase 4 | Pending |
+| CALLER-05 | Phase 3 | Pending |
+| CALLER-06 | Phase 5 | Pending |
+| LIVE-01 | Phase 4 | Pending |
+| LIVE-02 | Phase 4 | Pending |
+| LIVE-03 | Phase 4 | Pending |
+| LIVE-04 | Phase 4 | Pending |
+| LIVE-05 | Phase 4 | Pending |
+| LIVE-06 | Phase 4 | Pending |
+| LIVE-07 | Phase 2 | Pending |
+| PIPE-01 | Phase 3 | Pending |
+| PIPE-02 | Phase 3 | Pending |
+| PIPE-03 | Phase 3 | Pending |
+| PIPE-04 | Phase 3 | Pending |
+| PIPE-05 | Phase 3 | Pending |
+| PIPE-06 | Phase 3 | Pending |
+| PIPE-07 | Phase 3 | Pending |
+| PIPE-08 | Phase 3 | Pending |
+| PIPE-09 | Phase 3 | Pending |
+| PIPE-10 | Phase 3 | Pending |
+| PIPE-11 | Phase 3 | Pending |
+| PIPE-12 | Phase 8 | Pending |
+| PIPE-13 | Phase 8 | Pending |
+| PIPE-14 | Phase 8 | Pending |
+| PIPE-15 | Phase 8 | Pending |
+| FOLLOW-01 | Phase 7 | Pending |
+| FOLLOW-02 | Phase 7 | Pending |
+| FOLLOW-03 | Phase 1 | Pending |
+| FOLLOW-04 | Phase 7 | Pending |
+| FOLLOW-05 | Phase 7 | Pending |
+| FOLLOW-06 | Phase 7 | Pending |
+| FOLLOW-07 | Phase 7 | Pending |
+| FOLLOW-08 | Phase 7 | Pending |
+| FOLLOW-09 | Phase 7 | Pending |
+| OPS-01 | Phase 6 | Pending |
+| OPS-02 | Phase 6 | Pending |
+| OPS-03 | Phase 8 | Pending |
+| OPS-04 | Phase 9 | Pending |
+| OPS-05 | Phase 4 | Pending |
+| OPS-06 | Phase 1 | Pending |
+| OPS-07 | Phase 1 | Pending |
+| OPS-08 | Phase 9 | Pending |
+| JOB-01 | Phase 4 | Pending |
+| JOB-02 | Phase 8 | Pending |
+| JOB-03 | Phase 8 | Pending |
+| JOB-04 | Phase 8 | Pending |
+| JOB-05 | Phase 8 | Pending |
+| JOB-06 | Phase 8 | Pending |
+| JOB-07 | Phase 8 | Pending |
+| JOB-08 | Phase 8 | Pending |
+| JOB-09 | Phase 8 | Pending |
+| JOB-10 | Phase 8 | Pending |
+| PRIV-01 | Phase 3 | Pending |
+| PRIV-02 | Phase 5 | Pending |
+| PRIV-03 | Phase 8 | Pending |
+| PRIV-04 | Phase 1 | Pending |
+| PRIV-05 | Phase 5 | Pending |
+| PRIV-06 | Phase 8 | Pending |
+| WALLET-01 | Phase 8 | Pending |
+| WALLET-02 | Phase 3 | Pending |
+| WALLET-03 | Phase 8 | Pending |
+| WALLET-04 | Phase 8 | Pending |
+| KNOW-01 | Phase 6 | Pending |
+| KNOW-02 | Phase 6 | Pending |
+| KNOW-03 | Phase 6 | Pending |
+| KNOW-04 | Phase 6 | Pending |
+| UI-01 | Phase 5 | Pending |
+| UI-02 | Phase 5 | Pending |
+| UI-03 | Phase 5 | Pending |
+| UI-04 | Phase 5 | Pending |
+| UI-05 | Phase 5 | Pending |
+| UI-06 | Phase 7 | Pending |
+| UI-07 | Phase 6 | Pending |
+| UI-08 | Phase 6 | Pending |
+| UI-09 | Phase 6 | Pending |
+| UI-10 | Phase 6 | Pending |
+| UI-11 | Phase 8 | Pending |
+| UI-12 | Phase 8 | Pending |
+| UI-13 | Phase 6 | Pending |
+| UI-14 | Phase 5 | Pending |
+| SEC-01 | Phase 1 | Pending |
+| SEC-02 | Phase 1 | Pending |
+| SEC-03 | Phase 1 | Pending |
+| SEC-04 | Phase 9 | Pending |
+| SEC-05 | Phase 9 | Pending |
+| SEC-06 | Phase 1 | Pending |
+| API-01 | Phase 9 | Pending |
 
 **Coverage:**
-- v1 requirements: 0 mapped yet (roadmap creation fills this table)
+- v1 requirements: 116 mapped / 116 total
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-17*
-*Last updated: 2026-12-17 after initial definition*
+*Last updated: 2026-12-17 after roadmap creation (116/116 mapped, 0 unmapped)*

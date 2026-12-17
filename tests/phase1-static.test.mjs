@@ -23,6 +23,7 @@ const tableBody = (sql, table) => {
 const migration001 = read('supabase/migrations/001_extensions_and_types.sql');
 const migration002 = read('supabase/migrations/002_core_identity.sql');
 const migration003 = read('supabase/migrations/003_catalog_and_branches.sql');
+const migration004 = read('supabase/migrations/004_operational_tables.sql');
 const sarvamTs = read('supabase/functions/_shared/sarvam.ts');
 const logTs = read('supabase/functions/_shared/log.ts');
 const runbook = read('docs/runbook-phase1.md');
@@ -366,4 +367,220 @@ test('migration 003 creates all nine catalog/branch reference tables with sectio
     'migration 003 must contain zero INSERT statements',
   );
   assert.ok(!/^\s*insert\b/im.test(migration003), 'migration 003 must not start any line with INSERT');
+});
+
+test('migration 004 creates tickets, followups and calls with section-5 TICKET-01/FOLLOW-03 fields and D-12 storage columns', () => {
+  // tickets (TICKET-01)
+  const tickets = tableBody(migration004, 'tickets');
+  for (const col of [
+    'id', 'number', 'contact_id', 'source_call_id', 'type', 'priority', 'status',
+    'summary', 'details', 'source', 'assigned_to', 'due_at', 'first_response_at',
+    'resolved_at', 'outcome', 'resolution_note', 'repeat_count', 'created_at', 'updated_at',
+  ]) {
+    assert.match(tickets, new RegExp(`^\\s*${col}\\s`, 'm'), `tickets must define ${col}`);
+  }
+  assert.match(tickets, /number bigint generated always as identity unique/i);
+  assert.match(tickets, /contact_id uuid references public\.contacts \(id\)/i);
+  assert.match(tickets, /type text not null check \(type in \(\s*'estimate_request', 'product_followup', 'complaint', 'callback', 'other'\s*\)\)/i);
+  assert.match(tickets, /priority public\.ticket_priority not null default 'normal'/i);
+  assert.match(tickets, /status public\.ticket_status not null default 'open'/i);
+  assert.match(tickets, /summary text not null/i);
+  assert.match(tickets, /details jsonb not null default '\{\}'/i);
+  assert.match(tickets, /source text check \(source in \('tool', 'post_call', 'manual'\)\)/i);
+  assert.match(tickets, /assigned_to uuid references public\.profiles \(id\)/i);
+  const dueAtLine = tickets.match(/^\s*due_at\s+([^\n,]+)/m);
+  assert.ok(dueAtLine, 'tickets must define due_at');
+  assert.ok(
+    !/not null/i.test(dueAtLine[1]) && !/default/i.test(dueAtLine[1]),
+    'tickets.due_at must stay nullable with no default until SLA config exists',
+  );
+  assert.match(tickets, /outcome text check \(outcome in \('won', 'lost', 'no_response'\)\)/i);
+  assert.match(tickets, /resolution_note text/i);
+  assert.match(tickets, /repeat_count int default 0/i);
+  assert.match(
+    stripSqlComments(migration004),
+    /create index if not exists \w+\s+on\s+public\.tickets\s*\(status, priority\);/i,
+    'tickets must have an IF NOT EXISTS (status, priority) index',
+  );
+
+  // followups (FOLLOW-03)
+  const followups = tableBody(migration004, 'followups');
+  for (const col of [
+    'id', 'contact_id', 'ticket_id', 'kind', 'status', 'mode', 'phone_e164',
+    'requested_text', 'due_at', 'adjusted', 'needs_review', 'attempts',
+    'source_call_id', 'done_call_id', 'assigned_to', 'note', 'created_at', 'updated_at',
+  ]) {
+    assert.match(followups, new RegExp(`^\\s*${col}\\s`, 'm'), `followups must define ${col}`);
+  }
+  assert.match(followups, /contact_id uuid references public\.contacts \(id\)/i);
+  assert.match(followups, /ticket_id uuid references public\.tickets \(id\)/i);
+  assert.match(followups, /kind public\.followup_kind not null/i);
+  assert.match(followups, /status public\.followup_status not null default 'scheduled'/i);
+  assert.match(followups, /mode text not null default 'manual' check \(mode in \('auto', 'manual'\)\)/i);
+  assert.match(followups, /requested_text text/i);
+  assert.match(followups, /adjusted boolean default false/i);
+  assert.match(followups, /needs_review boolean default false/i);
+  assert.match(followups, /attempts int default 0 check \(attempts >= 0\)/i);
+  assert.match(followups, /assigned_to uuid references public\.profiles \(id\)/i);
+  assert.match(
+    stripSqlComments(migration004),
+    /create index if not exists \w+\s+on\s+public\.followups\s*\(status, due_at\);/i,
+    'followups must have an IF NOT EXISTS (status, due_at) index',
+  );
+  assert.ok(
+    !/one_open_callback/i.test(stripSqlComments(migration004)),
+    'one_open_callback partial unique index belongs to migration 005, not 004',
+  );
+
+  // calls (section 5 columns + D-12 storage)
+  const calls = tableBody(migration004, 'calls');
+  for (const col of [
+    'id', 'interaction_id', 'attempt_id', 'direction', 'purpose', 'followup_id',
+    'contact_id', 'phone_e164', 'dialed_number', 'deployment_id', 'agent_id',
+    'agent_version', 'catalog_version', 'started_at', 'ended_at', 'duration_sec',
+    'billed_minutes', 'charge', 'transcript', 'variables', 'intent', 'outcome',
+    'sentiment', 'urgency', 'language', 'product_category', 'brand', 'series',
+    'quantity_text', 'site_in_vizag', 'estimate_required', 'quoted_items',
+    'visit_branch', 'visit_time_text', 'unanswered_question', 'summary',
+    'transferred', 'end_reason', 'ticket_id', 'review_state', 'human_override',
+    'audio_state', 'audio_path', 'triggered_by', 'starred_for_archive',
+    'transfer_answered', 'visit_planned', 'last_event_at', 'created_at',
+  ]) {
+    assert.match(calls, new RegExp(`^\\s*${col}\\s`, 'm'), `calls must define ${col}`);
+  }
+  assert.match(calls, /interaction_id text unique/i);
+  assert.match(calls, /attempt_id text unique/i);
+  assert.match(calls, /direction text not null check \(direction in \('inbound', 'outbound'\)\)/i);
+  assert.match(calls, /purpose text default 'inbound' check \(purpose in \('inbound', 'callback', 'followup', 'manual'\)\)/i);
+  assert.match(calls, /agent_id uuid references public\.agents \(id\)/i);
+  assert.match(calls, /ticket_id uuid references public\.tickets \(id\)/i);
+  assert.match(calls, /starred_for_archive boolean not null default false/i);
+  assert.match(calls, /visit_planned boolean not null default false/i);
+  const transferAnsweredLine = calls.match(/^\s*transfer_answered\s+([^\n,]+)/m);
+  assert.ok(transferAnsweredLine, 'calls must define transfer_answered');
+  assert.ok(
+    !/not null/i.test(transferAnsweredLine[1]) && !/default/i.test(transferAnsweredLine[1]),
+    'transfer_answered must stay nullable (unknown until answered/Phase 3 analytics)',
+  );
+  const lastEventAtLine = calls.match(/^\s*last_event_at\s+([^\n,]+)/m);
+  assert.ok(lastEventAtLine, 'calls must define last_event_at');
+  assert.match(lastEventAtLine[1], /^timestamptz$/i);
+
+  const callIndexes = stripSqlComments(migration004);
+  for (const pattern of [
+    /create index if not exists \w+\s+on\s+public\.calls\s*\(started_at desc\);/i,
+    /create index if not exists \w+\s+on\s+public\.calls\s*\(contact_id\);/i,
+    /create index if not exists \w+\s+on\s+public\.calls\s*\(intent, outcome\);/i,
+    /create index if not exists \w+\s+on\s+public\.calls\s*\(product_category, brand\);/i,
+    /create index if not exists \w+\s+on\s+public\.calls\s+using gin \(variables\);/i,
+  ]) {
+    assert.match(callIndexes, pattern, `calls must define index ${pattern}`);
+  }
+});
+
+test('migration 004 creates wallet/v_wallet, webhook_events, tool_requests and supporting tables with locked-down privileges and zero INSERT rows', () => {
+  const tables = [
+    'tickets', 'ticket_events', 'followups', 'calls', 'wallet_entries',
+    'webhook_events', 'tool_requests', 'job_runs', 'notifications', 'audit_log',
+    'contact_notes',
+  ];
+  for (const table of tables) {
+    assert.match(
+      migration004,
+      new RegExp(`create table if not exists public\\.${table} \\(`, 'i'),
+      `${table} must be created with an IF NOT EXISTS guard`,
+    );
+    assert.match(
+      migration004,
+      new RegExp(`alter table public\\.${table} enable row level security;`, 'i'),
+      `${table} must enable row level security`,
+    );
+    assert.match(
+      migration004,
+      new RegExp(
+        `revoke all on table public\\.${table} from [^;]*\\banon\\b[^;]*\\bauthenticated\\b[^;]*;`,
+        'i',
+      ),
+      `${table} must revoke anon/authenticated privileges`,
+    );
+  }
+
+  // wallet_entries + v_wallet
+  const wallet = tableBody(migration004, 'wallet_entries');
+  for (const col of ['id', 'kind', 'amount', 'gst_amount', 'reference', 'note', 'call_id', 'created_by', 'created_at']) {
+    assert.match(wallet, new RegExp(`^\\s*${col}\\s`, 'm'), `wallet_entries must define ${col}`);
+  }
+  assert.match(wallet, /kind text not null check \(kind in \('topup', 'usage', 'adjustment', 'refund'\)\)/i);
+  assert.match(wallet, /amount numeric\(12,\s*2\) not null/i);
+  assert.match(wallet, /gst_amount numeric\(12,\s*2\) default 0/i);
+  assert.match(wallet, /call_id uuid unique references public\.calls \(id\)/i);
+  assert.match(wallet, /created_by uuid references public\.profiles \(id\)/i);
+  assert.ok(
+    !/provider_cost|our_cost|\bmargin\b/i.test(stripSqlComments(migration004)),
+    'migration 004 must not store provider cost or margin columns',
+  );
+
+  const cleaned004 = stripSqlComments(migration004);
+  assert.match(
+    cleaned004,
+    /create or replace view public\.v_wallet\s+with\s*\(\s*security_invoker\s*=\s*true\s*\)\s+as\s+select\s+coalesce\(sum\(amount\), 0\)\s+as\s+balance\s+from\s+public\.wallet_entries;/i,
+    'v_wallet must be CREATE OR REPLACE VIEW WITH (security_invoker = true) summing wallet_entries',
+  );
+  assert.match(
+    migration004,
+    /revoke all on table public\.v_wallet from [^;]*\banon\b[^;]*\bauthenticated\b[^;]*;/i,
+    'v_wallet privileges must be revoked from anon/authenticated until Plan 01-03',
+  );
+  assert.ok(!/^\s*grant\s/im.test(cleaned004), 'migration 004 must not grant privileges before Plan 01-03');
+
+  // webhook_events: NOT NULL interaction_id under unique (source, interaction_id)
+  const webhookEvents = tableBody(migration004, 'webhook_events');
+  assert.match(webhookEvents, /^\s*source text not null\s*,?\s*$/im);
+  assert.match(webhookEvents, /^\s*interaction_id text not null\s*,?\s*$/im);
+  assert.match(webhookEvents, /payload jsonb not null/i);
+  assert.match(webhookEvents, /signature_ok boolean/i);
+  assert.match(webhookEvents, /state text default 'received' check \(state in \('received', 'processed', 'failed', 'ignored'\)\)/i);
+  assert.match(webhookEvents, /tries int default 0/i);
+  assert.match(webhookEvents, /processed_at timestamptz/i);
+  assert.match(webhookEvents, /unique \(source, interaction_id\)/i);
+
+  // tool_requests: all guard key columns NOT NULL
+  const toolRequests = tableBody(migration004, 'tool_requests');
+  assert.match(toolRequests, /^\s*tool text not null\s*,?\s*$/im);
+  assert.match(toolRequests, /^\s*interaction_id text not null\s*,?\s*$/im);
+  assert.match(toolRequests, /^\s*args_digest text not null\s*,?\s*$/im);
+  assert.match(toolRequests, /^\s*args_normalised jsonb\s*,?\s*$/im);
+  assert.match(toolRequests, /request jsonb/i);
+  assert.match(toolRequests, /response jsonb/i);
+  assert.match(toolRequests, /^\s*ok boolean\s*,?\s*$/im);
+  assert.match(toolRequests, /^\s*ms int\s*,?\s*$/im);
+  assert.match(migration004, /normalised empty object/i, 'args_digest empty-arguments rule must be documented');
+  assert.match(migration004, /never NULL/i, 'args_digest non-NULL rule must be documented');
+
+  // Supporting tables
+  const ticketEvents = tableBody(migration004, 'ticket_events');
+  assert.match(ticketEvents, /ticket_id uuid references public\.tickets \(id\) on delete cascade/i);
+  const jobRuns = tableBody(migration004, 'job_runs');
+  assert.match(jobRuns, /job text/i);
+  assert.match(jobRuns, /ok boolean/i);
+  assert.match(jobRuns, /detail jsonb/i);
+  const notifications = tableBody(migration004, 'notifications');
+  assert.match(notifications, /kind text/i);
+  assert.match(notifications, /sent boolean default false/i);
+  const auditLog = tableBody(migration004, 'audit_log');
+  assert.match(auditLog, /user_id uuid/i);
+  assert.match(auditLog, /action text/i);
+  assert.match(auditLog, /before jsonb/i);
+  assert.match(auditLog, /after jsonb/i);
+  const contactNotes = tableBody(migration004, 'contact_notes');
+  assert.match(contactNotes, /contact_id uuid references public\.contacts \(id\) on delete cascade/i);
+  assert.match(contactNotes, /body text not null/i);
+  assert.match(contactNotes, /created_by uuid references public\.profiles \(id\)/i);
+
+  // Zero seed rows
+  assert.ok(
+    !/\binsert\s+into\b/i.test(cleaned004),
+    'migration 004 must contain zero INSERT statements',
+  );
+  assert.ok(!/^\s*insert\b/im.test(migration004), 'migration 004 must not start any line with INSERT');
 });

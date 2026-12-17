@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildInteractionPath, SarvamError, sarvamRequest } from './sarvam.ts';
+import { maskPhoneForLog, redactPii, safeLog } from './log.ts';
 
 const FIXTURE_KEY = 'sarvam-fixture-key-do-not-commit-001';
 const FIXTURE_PHONE = '+91 98765 43210';
@@ -290,4 +291,382 @@ test('sarvam.ts log output never contains the key, a fixture phone number or fix
 
 test('buildInteractionPath URL-encodes the interaction_id path segment', () => {
   assert.equal(buildInteractionPath('20261217/abc-123'), '20261217%2Fabc-123');
+});
+
+// --- Task 2: hardened transport contract behaviour cases ---
+
+test('behaviour 1: GET 500, 500, 200 resolves with the 200 body after exactly 3 fetch calls and 2 recorded sleeps', async () => {
+  const { calls, fetchImpl } = createFetch([
+    { status: 500, body: { error: 'first' } },
+    { status: 500, body: { error: 'second' } },
+    { status: 200, body: { ok: true, attempt: 3 } },
+  ]);
+  const { delays, sleep } = createSleep();
+
+  await withCapturedLogs(async (lines) => {
+    const result = await sarvamRequest(
+      'GET',
+      '/api/v1/retry-after-two',
+      null,
+      FIXTURE_KEY,
+      { fetchImpl, sleep },
+    );
+    assert.deepEqual(result, { ok: true, attempt: 3 });
+    assert.ok(lines.length >= 2);
+  });
+
+  assert.equal(calls.length, 3);
+  assert.equal(delays.length, 2);
+  assert.ok(delays.every((ms) => ms >= 0));
+});
+
+test('behaviour 2: POST create (idempotent false) makes exactly 1 fetch call on 500 or timeout and throws status/category only', async () => {
+  const fetch500 = createFetch([
+    { status: 500, body: { secret: FIXTURE_TRANSCRIPT, phone: FIXTURE_PHONE } },
+  ]);
+  const sleep500 = createSleep();
+  await withCapturedLogs(async () => {
+    await assert.rejects(
+      () =>
+        sarvamRequest(
+          'POST',
+          '/api/app-authoring/v1/orgs/o/workspaces/w/deployments',
+          { phone: FIXTURE_PHONE },
+          FIXTURE_KEY,
+          { fetchImpl: fetch500.fetchImpl, sleep: sleep500.sleep },
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof SarvamError);
+        assert.equal(err.category, 'http');
+        assert.equal(err.status, 500);
+        assert.equal(err.attempts, 1);
+        const serialized = `${err.name} ${err.message} ${JSON.stringify(err)} ${String(err.stack ?? '')}`;
+        assert.ok(!serialized.includes(FIXTURE_KEY));
+        assert.ok(!serialized.includes(FIXTURE_TRANSCRIPT));
+        assert.ok(!serialized.includes('9876543210'));
+        return true;
+      },
+    );
+  });
+  assert.equal(fetch500.calls.length, 1);
+  assert.deepEqual(sleep500.delays, []);
+
+  const signals: AbortSignal[] = [];
+  const hangingFetch = (_url: string, init: any) => {
+    signals.push(init.signal);
+    return new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  };
+  const sleepTimeout = createSleep();
+  await withCapturedLogs(async () => {
+    await assert.rejects(
+      () =>
+        sarvamRequest(
+          'POST',
+          '/api/outbounds/v1/orgs/o/workspaces/w/outbounds',
+          { phone: FIXTURE_PHONE },
+          FIXTURE_KEY,
+          { fetchImpl: hangingFetch, sleep: sleepTimeout.sleep, timeoutMs: 10 },
+        ),
+      (err: unknown) =>
+        err instanceof SarvamError &&
+        err.category === 'timeout' &&
+        err.status === null &&
+        err.attempts === 1,
+    );
+  });
+  assert.equal(signals.length, 1);
+  assert.deepEqual(sleepTimeout.delays, []);
+});
+
+test('behaviour 3: POST explicitly flagged idempotent retries on 429 up to the same 3-attempt ceiling', async () => {
+  const { calls, fetchImpl } = createFetch([
+    { status: 429 },
+    { status: 429 },
+    { status: 200, body: { ok: true } },
+  ]);
+  const { delays, sleep } = createSleep();
+  await withCapturedLogs(async () => {
+    const result = await sarvamRequest(
+      'POST',
+      '/api/v1/idempotent',
+      { a: 1 },
+      FIXTURE_KEY,
+      { fetchImpl, sleep, idempotent: true },
+    );
+    assert.deepEqual(result, { ok: true });
+  });
+  assert.equal(calls.length, 3);
+  assert.equal(delays.length, 2);
+
+  const exhausted = createFetch([
+    { status: 429 },
+    { status: 429 },
+    { status: 429 },
+    { status: 429 },
+  ]);
+  const sleep2 = createSleep();
+  await withCapturedLogs(async () => {
+    await assert.rejects(
+      () =>
+        sarvamRequest('POST', '/api/v1/idempotent', { a: 1 }, FIXTURE_KEY, {
+          fetchImpl: exhausted.fetchImpl,
+          sleep: sleep2.sleep,
+          idempotent: true,
+        }),
+      (err: unknown) =>
+        err instanceof SarvamError &&
+        err.category === 'rate_limited' &&
+        err.status === 429 &&
+        err.attempts === 3,
+    );
+  });
+  assert.equal(exhausted.calls.length, 3);
+  assert.equal(sleep2.delays.length, 2);
+});
+
+test('behaviour 4: empty/null body is passed through unchanged and a transport throw becomes SarvamError', async () => {
+  const { calls, fetchImpl } = createFetch([{ status: 200, body: { ok: true } }]);
+  const { sleep } = createSleep();
+  await sarvamRequest('GET', '/api/v1/null-body', null, FIXTURE_KEY, {
+    fetchImpl,
+    sleep,
+  });
+  assert.equal(calls[0].init.body, null);
+
+  const empty = createFetch([{ status: 200, body: { ok: true } }]);
+  await sarvamRequest('GET', '/api/v1/empty-body', '', FIXTURE_KEY, {
+    fetchImpl: empty.fetchImpl,
+    sleep,
+  });
+  assert.equal(empty.calls[0].init.body, '');
+
+  const noBody = createFetch([{ status: 200, body: { ok: true } }]);
+  await sarvamRequest('GET', '/api/v1/undefined-body', undefined, FIXTURE_KEY, {
+    fetchImpl: noBody.fetchImpl,
+    sleep,
+  });
+  assert.equal('body' in noBody.calls[0].init, false);
+  assert.equal(noBody.calls[0].init.body, undefined);
+
+  const transportError = new Error('socket closed');
+  const failing = createFetch([transportError]);
+  await withCapturedLogs(async () => {
+    await assert.rejects(
+      () =>
+        sarvamRequest('GET', '/api/v1/network-down', null, FIXTURE_KEY, {
+          fetchImpl: failing.fetchImpl,
+          sleep,
+        }),
+      (err: unknown) =>
+        err instanceof SarvamError &&
+        err.category === 'network' &&
+        err.status === null &&
+        err.attempts === 1,
+    );
+  });
+  assert.equal(failing.calls.length, 1);
+});
+
+test('behaviour 5: two concurrent sarvamRequest calls keep independent attempt counters and abort signals', async () => {
+  const delaysA: number[] = [];
+  const delaysB: number[] = [];
+  const callsA: Array<{ init: any }> = [];
+  const callsB: Array<{ init: any }> = [];
+  const signalsA: AbortSignal[] = [];
+  const signalsB: AbortSignal[] = [];
+
+  const fetchA = async (_url: string, init: any) => {
+    callsA.push({ init });
+    signalsA.push(init.signal);
+    if (callsA.length < 3) return makeResponse(500, { which: 'A' });
+    return makeResponse(200, { which: 'A', done: true });
+  };
+  const fetchB = async (_url: string, init: any) => {
+    callsB.push({ init });
+    signalsB.push(init.signal);
+    return makeResponse(500, { which: 'B' });
+  };
+
+  await withCapturedLogs(async () => {
+    const results = await Promise.allSettled([
+      sarvamRequest('GET', '/api/v1/concurrent-a', null, FIXTURE_KEY, {
+        fetchImpl: fetchA,
+        sleep: async (ms: number) => {
+          delaysA.push(ms);
+        },
+      }),
+      sarvamRequest('POST', '/api/v1/concurrent-b', { a: 1 }, FIXTURE_KEY, {
+        fetchImpl: fetchB,
+        sleep: async (ms: number) => {
+          delaysB.push(ms);
+        },
+      }),
+    ]);
+    assert.equal(results[0].status, 'fulfilled');
+    if (results[0].status === 'fulfilled') {
+      assert.deepEqual(results[0].value, { which: 'A', done: true });
+    }
+    assert.equal(results[1].status, 'rejected');
+    if (results[1].status === 'rejected') {
+      const err = results[1].reason;
+      assert.ok(err instanceof SarvamError);
+      assert.equal(err.attempts, 1);
+      assert.equal(err.status, 500);
+    }
+  });
+
+  assert.equal(callsA.length, 3);
+  assert.equal(delaysA.length, 2);
+  assert.equal(callsB.length, 1);
+  assert.equal(delaysB.length, 0);
+  const allSignals = [...signalsA, ...signalsB];
+  assert.equal(new Set(allSignals).size, allSignals.length);
+  for (const signal of allSignals) assert.equal(signal.aborted, false);
+});
+
+test('behaviour 6: redactPii strips phone-like and transcript-keyed values at any nesting depth while leaving counts, ids and statuses intact', () => {
+  const fixture = {
+    id: 'interaction-xyz-001',
+    count: 3,
+    status: 'ok',
+    meta: {
+      caller: { phoneNumber: '+91 98765 43210', mobile: '9032510011' },
+      transcript: 'fixture transcript words that must never be logged',
+      en_text: 'english utterance secret',
+      indic_text: 'indic utterance secret',
+      note: 'call +919032510011 now',
+      batches: [
+        { status: 'queued', count: 2, phone: '9876543210' },
+        [{ transcript: 'deep transcript secret', id: 'call-9' }],
+      ],
+    },
+  };
+  const redacted = redactPii(fixture) as any;
+  const serialized = JSON.stringify(redacted);
+
+  assert.equal(redacted.id, 'interaction-xyz-001');
+  assert.equal(redacted.count, 3);
+  assert.equal(redacted.status, 'ok');
+  assert.equal(redacted.meta.caller.phoneNumber, '****3210');
+  assert.equal(redacted.meta.caller.mobile, '****0011');
+  assert.equal(redacted.meta.transcript, '[redacted]');
+  assert.equal(redacted.meta.en_text, '[redacted]');
+  assert.equal(redacted.meta.indic_text, '[redacted]');
+  assert.equal(redacted.meta.batches[0].status, 'queued');
+  assert.equal(redacted.meta.batches[0].count, 2);
+  assert.equal(redacted.meta.batches[0].phone, '****3210');
+  assert.equal(redacted.meta.batches[1][0].transcript, '[redacted]');
+  assert.equal(redacted.meta.batches[1][0].id, 'call-9');
+  assert.equal(redacted.meta.note, 'call ****0011 now');
+
+  for (const forbidden of [
+    '9876543210',
+    '98765',
+    '43210',
+    '9032510011',
+    'fixture transcript',
+    'english utterance',
+    'indic utterance',
+    'deep transcript',
+  ]) {
+    assert.ok(!serialized.includes(forbidden), `redacted payload leaked ${forbidden}`);
+  }
+
+  assert.equal(maskPhoneForLog('+91 98765 43210'), '****3210');
+  assert.equal(maskPhoneForLog('9032510011'), '****0011');
+  assert.ok(!maskPhoneForLog('+91 98765 43210').includes('98765'));
+});
+
+test('behaviour 7: every attempt carries X-API-Key with the caller-supplied key and error/retry logs contain neither key nor fixture PII', async () => {
+  const { calls, fetchImpl } = createFetch([
+    { status: 500, body: { phone: FIXTURE_PHONE, transcript: FIXTURE_TRANSCRIPT } },
+    { status: 429, body: { phone: FIXTURE_PHONE, transcript: FIXTURE_TRANSCRIPT } },
+    { status: 200, body: { ok: true } },
+  ]);
+  const { sleep } = createSleep();
+
+  await withCapturedLogs(async (lines) => {
+    const result = await sarvamRequest(
+      'GET',
+      '/api/v1/logs?user_phone=%2B919876543210',
+      { phone: FIXTURE_PHONE, transcript: FIXTURE_TRANSCRIPT },
+      FIXTURE_KEY,
+      { fetchImpl, sleep },
+    );
+    assert.deepEqual(result, { ok: true });
+
+    safeLog('error', 'direct_safe_log_check', {
+      apiKey: FIXTURE_KEY,
+      nested: {
+        phone: FIXTURE_PHONE,
+        transcript: FIXTURE_TRANSCRIPT,
+        count: 5,
+        status: 'ok',
+      },
+    });
+
+    assert.ok(lines.length >= 3);
+    let sawRetry = false;
+    for (const line of lines) {
+      const parsed = JSON.parse(line);
+      assert.equal(typeof parsed.level, 'string');
+      if (parsed.msg === 'sarvam_request_retry') sawRetry = true;
+      assert.ok(!line.includes(FIXTURE_KEY));
+      assert.ok(!line.includes('9876543210'));
+      assert.ok(!line.includes('98765'));
+      assert.ok(!line.includes('43210'));
+      assert.ok(!line.includes(FIXTURE_TRANSCRIPT));
+      assert.ok(!line.includes('fixture transcript'));
+    }
+    assert.equal(sawRetry, true);
+  });
+
+  assert.equal(calls.length, 3);
+  for (const call of calls) {
+    assert.equal(call.init.headers['X-API-Key'], FIXTURE_KEY);
+  }
+});
+
+test('429 honours a parseable Retry-After header capped by the timeout budget, and falls back to exponential backoff otherwise', async () => {
+  const capped = createFetch([
+    { status: 429, headers: { 'Retry-After': '2' } },
+    { status: 200, body: { ok: true } },
+  ]);
+  const cappedSleep = createSleep();
+  await withCapturedLogs(async () => {
+    await sarvamRequest('GET', '/api/v1/ra-capped', null, FIXTURE_KEY, {
+      fetchImpl: capped.fetchImpl,
+      sleep: cappedSleep.sleep,
+      timeoutMs: 1500,
+    });
+  });
+  assert.equal(capped.calls.length, 2);
+  assert.deepEqual(cappedSleep.delays, [1500]);
+
+  const invalid = createFetch([
+    { status: 429, headers: { 'Retry-After': 'not-a-delay' } },
+    { status: 200, body: { ok: true } },
+  ]);
+  const invalidSleep = createSleep();
+  await withCapturedLogs(async () => {
+    await sarvamRequest('GET', '/api/v1/ra-invalid', null, FIXTURE_KEY, {
+      fetchImpl: invalid.fetchImpl,
+      sleep: invalidSleep.sleep,
+      timeoutMs: 1500,
+    });
+  });
+  assert.deepEqual(invalidSleep.delays, [250]);
+
+  const absent = createFetch([{ status: 429 }, { status: 200, body: { ok: true } }]);
+  const absentSleep = createSleep();
+  await withCapturedLogs(async () => {
+    await sarvamRequest('GET', '/api/v1/ra-absent', null, FIXTURE_KEY, {
+      fetchImpl: absent.fetchImpl,
+      sleep: absentSleep.sleep,
+      timeoutMs: 1500,
+    });
+  });
+  assert.deepEqual(absentSleep.delays, [250]);
 });

@@ -1,12 +1,24 @@
 /**
- * Shared Sarvam API transport (Phase 1 tracer slice).
+ * Shared Sarvam API transport (Phase 1 hardened contract, D-14 / AGENT-16).
  *
  * Policy (plan section 14, AGENT-16, D-14):
  *   - one module for every Sarvam REST call;
- *   - 15 second default timeout enforced with AbortController;
- *   - two retries with exponential backoff on 429/5xx for safe calls
- *     (non-POST methods, or POST calls explicitly flagged `idempotent: true`);
- *   - no blind retry of a create-style POST (default: exactly one attempt);
+ *   - 15 second default timeout per attempt, enforced with AbortController;
+ *     the timeout is injectable so tests stay fast;
+ *   - two retries with deterministic, jitter-free exponential backoff on
+ *     429/5xx for safe calls (initial attempt + 2 retries = max 3 attempts).
+ *     A 429 honours a Retry-After header (numeric seconds or HTTP-date) only
+ *     when present and parseable, capped at the caller's timeout budget;
+ *     absent/unparseable values fall back to exponential backoff. Timeouts
+ *     and network throws are never retried;
+ *   - explicit `idempotent` contract: non-POST methods are treated as safe to
+ *     retry. POST defaults to `idempotent: false` and gets exactly one
+ *     attempt (a duplicate create is worse than a surfaced error). A caller
+ *     may pass `idempotent: true` only when re-issuing the POST is safe, in
+ *     which case it gets the same 3-attempt ceiling;
+ *   - concurrency: every attempt counter, timer and AbortController is local
+ *     to one invocation — there is no module-level mutable state, so
+ *     concurrent calls share nothing;
  *   - the API key is a caller-supplied parameter, sent as the `X-API-Key`
  *     header on every attempt; this module never reads env vars or hardcodes
  *     a key, and never places the key in a log line, error or return value;
@@ -14,6 +26,9 @@
  *     `./log.ts`; raw response bodies, headers, phone numbers and transcript
  *     text are never logged;
  *   - SarvamError carries status, category and attempt count only.
+ *
+ * Endpoint-specific wrappers (deployments, analytics, outbound, webhook
+ * delivery APIs) are deliberately NOT added in Phase 1 — see COVERAGE.md.
  *
  * Erasable TypeScript only (interfaces/annotations, no enums/namespaces) and
  * global fetch/AbortController so `node --test` runs it today and Deno runs it
@@ -97,6 +112,47 @@ function resolveUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   if (path.startsWith('/')) return `${SARVAM_BASE_URL}${path}`;
   return `${SARVAM_BASE_URL}/${path}`;
+}
+
+function getResponseHeader(res: SarvamResponseLike, name: string): string | null {
+  const headers = res.headers;
+  if (headers === null || headers === undefined) return null;
+  if (typeof (headers as { get?: unknown }).get === 'function') {
+    const value = (headers as { get: (n: string) => string | null }).get(name);
+    return value === undefined || value === null ? null : String(value);
+  }
+  if (typeof headers === 'object') {
+    const lower = name.toLowerCase();
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+      if (key.toLowerCase() === lower && value !== undefined && value !== null) {
+        return String(value);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Retry-After honouring for 429 responses only: numeric seconds or an HTTP-date.
+ * Absent/unparseable values return null (caller falls back to exponential
+ * backoff); parseable values are capped at the caller's timeout budget so a
+ * single wait cannot exceed timeoutMs.
+ */
+function parseRetryAfterMs(res: SarvamResponseLike, timeoutMs: number): number | null {
+  const raw = getResponseHeader(res, 'retry-after');
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(seconds)) return null;
+    return Math.min(seconds * 1000, timeoutMs);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isNaN(dateMs)) return null;
+  const delta = dateMs - Date.now();
+  if (!Number.isFinite(delta)) return null;
+  return Math.min(Math.max(delta, 0), timeoutMs);
 }
 
 async function readResponseBody(res: SarvamResponseLike): Promise<unknown> {
@@ -209,7 +265,9 @@ export async function sarvamRequest<T = unknown>(
     }
 
     if ((status === 429 || status >= 500) && canRetry && attempt < maxAttempts) {
-      const delayMs = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+      const exponentialDelayMs = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+      const retryAfterMs = status === 429 ? parseRetryAfterMs(res, timeoutMs) : null;
+      const delayMs = retryAfterMs !== null ? retryAfterMs : exponentialDelayMs;
       safeLog(
         'warn',
         'sarvam_request_retry',

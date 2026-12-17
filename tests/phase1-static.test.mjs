@@ -1119,3 +1119,106 @@ test('migration 007 defines mask_phone_e164, mask_viewer_jsonb and owner-privile
     );
   }
 });
+
+test('verification SQL appends attacker-shaped RLS/masking proofs with expected outputs for anon, inactive, raw viewer, masked views, manager, no-recursion, agent and the profiles guard', () => {
+  const sql = verificationSql;
+  const finalRollback = sql.lastIndexOf('rollback;');
+  assert.ok(finalRollback > 0, 'verification file must keep its final rollback;');
+
+  const headings = [
+    [/--\s*15\.\s+Anon denied/i, 'anon denied'],
+    [/--\s*16\.\s+Inactive profile denied/i, 'inactive denied'],
+    [
+      /--\s*17\.\s+Raw viewer base-table SELECT denied \(contacts\/calls\/followups\/webhook_events\/tool_requests\)/i,
+      'raw viewer base-table denied (incl. webhook_events/tool_requests)',
+    ],
+    [/--\s*18\.\s+Viewer masked via views \(dialed_number \+ variables/i, 'viewer masked dialed_number/variables'],
+    [/--\s*19\.\s+Role-simulated profiles read without recursion/i, 'no-recursion profiles read'],
+    [/--\s*20\.\s+Agent assigned-only ticket update/i, 'agent assigned-only ticket update'],
+    [/--\s*21\.\s+Authenticated INSERT into service-role-only tables denied/i, 'service-role-only write denied'],
+    [/--\s*22\.\s+Profiles role guard/i, 'profiles role guard'],
+  ];
+  for (const [re, label] of headings) {
+    const match = sql.match(re);
+    assert.ok(match, `verification SQL must include expected-output heading: ${label}`);
+    assert.ok(match.index < finalRollback, `heading ${label} must sit before the final rollback`);
+  }
+
+  // Every attacker-shaped proof prints a PASS notice whose expected output is documented
+  const requiredTokens = [
+    // 15 anon denied
+    'PASS: anon SELECT on contacts denied',
+    'PASS: anon SELECT on calls denied',
+    'PASS: anon SELECT on v_wallet denied',
+    'PASS: anon SELECT on v_contacts_masked denied',
+    // 16 inactive denied
+    'PASS: inactive profile read zero rows from contacts base table',
+    'PASS: inactive profile read zero rows from v_contacts_masked',
+    // 17 raw viewer base-table SELECT denied + manager raw read
+    'PASS: raw viewer base-table SELECT denied on contacts',
+    'PASS: raw viewer base-table SELECT denied on calls',
+    'PASS: raw viewer base-table SELECT denied on followups',
+    'PASS: raw viewer base-table SELECT denied on webhook_events',
+    'PASS: raw viewer base-table SELECT denied on tool_requests',
+    'PASS: manager base read of contacts succeeded',
+    'PASS: manager raw read of webhook_events succeeded',
+    'PASS: manager raw read of tool_requests succeeded',
+    // 18 viewer masked via views incl. dialed_number + variables + manager full
+    'PASS: viewer masked phone via v_contacts_masked',
+    'PASS: viewer masked custom via mask_viewer_jsonb in v_contacts_masked',
+    'PASS: viewer masked score_breakdown via mask_viewer_jsonb in v_contacts_masked',
+    'PASS: viewer masked phone via v_calls_masked',
+    'PASS: viewer masked dialed_number via v_calls_masked',
+    'PASS: viewer masked variables via mask_viewer_jsonb in v_calls_masked',
+    'PASS: viewer masked phone via v_followups_masked',
+    'PASS: manager sees full contacts phone and custom via v_contacts_masked',
+    'PASS: manager sees full phone, dialed_number and variables via v_calls_masked',
+    'PASS: manager sees full phone via v_followups_masked',
+    // 19 no-recursion reads
+    'PASS: no-recursion profiles read succeeded as active manager',
+    'PASS: no-recursion contacts read succeeded as active manager',
+    // 20 agent assigned-only
+    'PASS: agent update of unassigned ticket affected zero rows',
+    'PASS: agent update of assigned ticket affected one row',
+    // 21 service-role-only writes denied
+    'PASS: authenticated INSERT into calls denied',
+    'PASS: authenticated INSERT into wallet_entries denied',
+    'PASS: authenticated INSERT into webhook_events denied',
+    'PASS: authenticated INSERT into tool_requests denied',
+    // 22 profiles role guard
+    'PASS: viewer self-update of profiles.role rejected',
+    'PASS: viewer self-update of profiles.active rejected',
+    'PASS: viewer self-update of own full_name succeeded',
+  ];
+  for (const token of requiredTokens) {
+    const index = sql.indexOf(token);
+    assert.ok(index >= 0, `verification SQL must contain expected-output token: ${token}`);
+    assert.ok(index < finalRollback, `expected-output token must sit before the final rollback: ${token}`);
+  }
+
+  // Role-simulated sessions + throwaway auth users/profiles created inside the transaction
+  for (const token of [
+    'set local role anon',
+    'set local role authenticated',
+    'reset role',
+    "set_config('request.jwt.claims'",
+    "insert into auth.users",
+    'probe-rls-viewer@example.invalid',
+    'probe-rls-inactive@example.invalid',
+    'probe-rls-manager@example.invalid',
+    'probe-rls-agent@example.invalid',
+    'auth.uid()',
+  ]) {
+    const index = sql.indexOf(token);
+    assert.ok(index >= 0, `verification SQL must contain ${token}`);
+    assert.ok(index < finalRollback, `${token} must sit before the final rollback`);
+  }
+  const fixtureIndex = sql.indexOf('PASS: RLS fixtures created');
+  const section15Index = sql.search(/--\s*15\.\s+Anon denied/i);
+  assert.ok(fixtureIndex >= 0 && fixtureIndex < section15Index, 'RLS fixtures must be created before section 15');
+  assert.match(sql, /no infinite-recursion/i, 'verification SQL must document the no infinite-recursion expectation');
+  assert.ok(
+    (sql.match(/Expected output:/g) || []).length >= 20,
+    'verification SQL must state expected output for the appended RLS/masking snippets',
+  );
+});

@@ -315,4 +315,516 @@ begin
 end
 $$;
 
+-- ============================================================================
+-- RLS / MASKING ATTACKER-SHAPED PROOFS (Plan 01-03; SEC-01, SEC-02, D-13)
+--
+-- Sections 15-22 run inside the same BEGIN ... ROLLBACK transaction as
+-- sections 1-14. The fixture block below creates throwaway auth users and
+-- profiles (active viewer, inactive, manager, agent) plus a contact, call,
+-- follow-up, two tickets, a webhook_events row and a tool_requests row; all of
+-- it is discarded by the final ROLLBACK so the run leaves no residue (D-03).
+--
+-- Role simulation: RESET ROLE -> SELECT set_config('request.jwt.claims', ...,
+-- true) -> SET LOCAL ROLE authenticated (or anon) -> DO block -> RESET ROLE.
+-- The set_config SELECT lines are setup only (each returns one row); every
+-- assertion prints a PASS notice or raises FAIL. The real SQL Editor session
+-- bypasses RLS only while the fixtures are created.
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- RLS fixture setup (inside the transaction; discarded by the final ROLLBACK)
+-- Expected output: NOTICE:  PASS: RLS fixtures created (profiles viewer,
+-- inactive, manager, agent + contact/call/followup/tickets/webhook/tool rows)
+-- ----------------------------------------------------------------------------
+do $$
+begin
+  execute $q$insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000101', 'probe-rls-viewer@example.invalid')$q$;
+  execute $q$insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000102', 'probe-rls-inactive@example.invalid')$q$;
+  execute $q$insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000103', 'probe-rls-manager@example.invalid')$q$;
+  execute $q$insert into auth.users (id, email) values ('00000000-0000-4000-8000-000000000104', 'probe-rls-agent@example.invalid')$q$;
+
+  execute $q$insert into public.profiles (id, full_name, role, active) values ('00000000-0000-4000-8000-000000000101', 'RLS Probe Viewer', 'viewer', true)$q$;
+  execute $q$insert into public.profiles (id, full_name, role, active) values ('00000000-0000-4000-8000-000000000102', 'RLS Probe Inactive', 'viewer', false)$q$;
+  execute $q$insert into public.profiles (id, full_name, role, active) values ('00000000-0000-4000-8000-000000000103', 'RLS Probe Manager', 'manager', true)$q$;
+  execute $q$insert into public.profiles (id, full_name, role, active) values ('00000000-0000-4000-8000-000000000104', 'RLS Probe Agent', 'agent', true)$q$;
+
+  execute $q$insert into public.contacts (id, phone_e164, name, custom, score_breakdown) values ('00000000-0000-4000-8000-000000000201', '+919876543210', 'RLS Probe Contact', '{"phone":"+919876543210","note":"keep"}'::jsonb, '{"callback_number":"+919876543210","points":45}'::jsonb)$q$;
+  execute $q$insert into public.calls (id, direction, interaction_id, contact_id, phone_e164, dialed_number, variables) values ('00000000-0000-4000-8000-000000000202', 'outbound', 'probe-rls-call-1', '00000000-0000-4000-8000-000000000201', '+919876543210', '+919800001234', '{"callback_number":"+919876543210","phone":"+919800001234","note":"keep-me","nested":{"mobile":"+919876543210","count":3}}'::jsonb)$q$;
+  execute $q$insert into public.followups (id, contact_id, kind, status, mode, phone_e164) values ('00000000-0000-4000-8000-000000000203', '00000000-0000-4000-8000-000000000201', 'manual', 'scheduled', 'manual', '+919876543210')$q$;
+
+  execute $q$insert into public.tickets (id, type, summary, source, assigned_to) values ('00000000-0000-4000-8000-000000000204', 'other', 'RLS probe assigned ticket', 'manual', '00000000-0000-4000-8000-000000000104')$q$;
+  execute $q$insert into public.tickets (id, type, summary, source, assigned_to) values ('00000000-0000-4000-8000-000000000205', 'other', 'RLS probe unassigned ticket', 'manual', null)$q$;
+
+  execute $q$insert into public.webhook_events (source, interaction_id, payload) values ('probe-rls', 'probe-rls-webhook-1', '{"phone":"+919876543210","transcript":"probe"}'::jsonb)$q$;
+  execute $q$insert into public.tool_requests (tool, interaction_id, args_digest, request, response) values ('probe_tool', 'probe-rls-tool-1', 'probe-rls-digest-1', '{"callback_number":"+919876543210"}'::jsonb, '{"ok":true}'::jsonb)$q$;
+
+  raise notice 'PASS: RLS fixtures created (profiles viewer, inactive, manager, agent + contact/call/followup/tickets/webhook/tool rows)';
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 15. Anon denied: SELECT on contacts, calls, v_wallet and masked views
+-- requires privileges anon does not hold
+-- Expected output: NOTICEs -
+--   PASS: anon SELECT on contacts denied (permission denied ...)
+--   PASS: anon SELECT on calls denied (permission denied ...)
+--   PASS: anon SELECT on v_wallet denied (permission denied ...)
+--   PASS: anon SELECT on v_contacts_masked denied (permission denied ...)
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+set local role anon;
+do $$
+begin
+  begin
+    perform count(*) from public.contacts;
+    raise exception 'FAIL: anon SELECT on contacts unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon SELECT on contacts denied (%)', sqlerrm;
+  end;
+  begin
+    perform count(*) from public.calls;
+    raise exception 'FAIL: anon SELECT on calls unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon SELECT on calls denied (%)', sqlerrm;
+  end;
+  begin
+    perform count(*) from public.v_wallet;
+    raise exception 'FAIL: anon SELECT on v_wallet unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon SELECT on v_wallet denied (%)', sqlerrm;
+  end;
+  begin
+    perform count(*) from public.v_contacts_masked;
+    raise exception 'FAIL: anon SELECT on v_contacts_masked unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon SELECT on v_contacts_masked denied (%)', sqlerrm;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 16. Inactive profile denied: rolled-back inactive profile reads zero rows
+-- from the contacts base table and from v_contacts_masked (no grace window)
+-- Expected output: NOTICEs -
+--   PASS: inactive profile read zero rows from contacts base table
+--   PASS: inactive profile read zero rows from v_contacts_masked
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000102","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_count bigint;
+begin
+  select count(*) into v_count from public.contacts;
+  if v_count = 0 then
+    raise notice 'PASS: inactive profile read zero rows from contacts base table';
+  else
+    raise exception 'FAIL: inactive profile read % contacts rows', v_count;
+  end if;
+
+  select count(*) into v_count from public.v_contacts_masked;
+  if v_count = 0 then
+    raise notice 'PASS: inactive profile read zero rows from v_contacts_masked';
+  else
+    raise exception 'FAIL: inactive profile read % v_contacts_masked rows', v_count;
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 17. Raw viewer base-table SELECT denied (contacts/calls/followups/webhook_events/tool_requests):
+-- zero rows each, while a manager reads the raw payload tables
+-- Expected output: viewer session NOTICEs -
+--   contacts: 0 rows; calls: 0 rows; followups: 0 rows;
+--   webhook_events: 0 rows; tool_requests: 0 rows
+--   PASS: raw viewer base-table SELECT denied on contacts (0 rows)
+--   PASS: raw viewer base-table SELECT denied on calls (0 rows)
+--   PASS: raw viewer base-table SELECT denied on followups (0 rows)
+--   PASS: raw viewer base-table SELECT denied on webhook_events (0 rows)
+--   PASS: raw viewer base-table SELECT denied on tool_requests (0 rows)
+-- manager session NOTICEs -
+--   PASS: manager base read of contacts succeeded
+--   PASS: manager raw read of webhook_events succeeded
+--   PASS: manager raw read of tool_requests succeeded
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000101","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_rows bigint;
+begin
+  select count(*) into v_rows from (select phone_e164 from public.contacts) q;
+  if v_rows = 0 then
+    raise notice 'PASS: raw viewer base-table SELECT denied on contacts (0 rows)';
+  else
+    raise exception 'FAIL: raw viewer received % contacts phone_e164 rows', v_rows;
+  end if;
+
+  select count(*) into v_rows from (select phone_e164 from public.calls) q;
+  if v_rows = 0 then
+    raise notice 'PASS: raw viewer base-table SELECT denied on calls (0 rows)';
+  else
+    raise exception 'FAIL: raw viewer received % calls phone_e164 rows', v_rows;
+  end if;
+
+  select count(*) into v_rows from (select phone_e164 from public.followups) q;
+  if v_rows = 0 then
+    raise notice 'PASS: raw viewer base-table SELECT denied on followups (0 rows)';
+  else
+    raise exception 'FAIL: raw viewer received % followups phone_e164 rows', v_rows;
+  end if;
+
+  select count(*) into v_rows from (select payload from public.webhook_events) q;
+  if v_rows = 0 then
+    raise notice 'PASS: raw viewer base-table SELECT denied on webhook_events (0 rows)';
+  else
+    raise exception 'FAIL: raw viewer received % webhook_events payload rows', v_rows;
+  end if;
+
+  select count(*) into v_rows from (select request, response from public.tool_requests) q;
+  if v_rows = 0 then
+    raise notice 'PASS: raw viewer base-table SELECT denied on tool_requests (0 rows)';
+  else
+    raise exception 'FAIL: raw viewer received % tool_requests request rows', v_rows;
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000103","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_contacts bigint;
+  v_webhooks bigint;
+  v_tools bigint;
+begin
+  select count(*) into v_contacts from public.contacts;
+  if v_contacts > 0 then
+    raise notice 'PASS: manager base read of contacts succeeded';
+  else
+    raise exception 'FAIL: manager read zero contacts rows';
+  end if;
+
+  select count(*) into v_webhooks from public.webhook_events;
+  if v_webhooks > 0 then
+    raise notice 'PASS: manager raw read of webhook_events succeeded';
+  else
+    raise exception 'FAIL: manager read zero webhook_events rows';
+  end if;
+
+  select count(*) into v_tools from public.tool_requests;
+  if v_tools > 0 then
+    raise notice 'PASS: manager raw read of tool_requests succeeded';
+  else
+    raise exception 'FAIL: manager read zero tool_requests rows';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 18. Viewer masked via views (dialed_number + variables via mask_viewer_jsonb)
+-- and manager full via views: '+919876543210' -> 9 asterisks + 3210,
+-- '+919800001234' -> 9 asterisks + 1234; phone-like jsonb keys are masked,
+-- non-phone-like keys pass through unchanged.
+-- Expected output: viewer session NOTICEs -
+--   PASS: viewer masked phone via v_contacts_masked
+--   PASS: viewer masked custom via mask_viewer_jsonb in v_contacts_masked
+--   PASS: viewer masked score_breakdown via mask_viewer_jsonb in v_contacts_masked
+--   PASS: viewer masked phone via v_calls_masked
+--   PASS: viewer masked dialed_number via v_calls_masked
+--   PASS: viewer masked variables via mask_viewer_jsonb in v_calls_masked
+--   PASS: viewer masked phone via v_followups_masked
+-- manager session NOTICEs -
+--   PASS: manager sees full contacts phone and custom via v_contacts_masked
+--   PASS: manager sees full phone, dialed_number and variables via v_calls_masked
+--   PASS: manager sees full phone via v_followups_masked
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000101","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_phone text;
+  v_dialed text;
+  v_custom jsonb;
+  v_breakdown jsonb;
+  v_variables jsonb;
+begin
+  select phone_e164, custom, score_breakdown
+    into v_phone, v_custom, v_breakdown
+    from public.v_contacts_masked
+   where id = '00000000-0000-4000-8000-000000000201';
+  if v_phone = (repeat('*', 9) || '3210') then
+    raise notice 'PASS: viewer masked phone via v_contacts_masked';
+  else
+    raise exception 'FAIL: viewer phone via v_contacts_masked was %', v_phone;
+  end if;
+  if (v_custom ->> 'phone') = (repeat('*', 9) || '3210')
+     and (v_custom ->> 'note') = 'keep' then
+    raise notice 'PASS: viewer masked custom via mask_viewer_jsonb in v_contacts_masked';
+  else
+    raise exception 'FAIL: viewer custom masking mismatch: %', v_custom;
+  end if;
+  if (v_breakdown ->> 'callback_number') = (repeat('*', 9) || '3210')
+     and (v_breakdown ->> 'points') = '45' then
+    raise notice 'PASS: viewer masked score_breakdown via mask_viewer_jsonb in v_contacts_masked';
+  else
+    raise exception 'FAIL: viewer score_breakdown masking mismatch: %', v_breakdown;
+  end if;
+
+  select phone_e164, dialed_number, variables
+    into v_phone, v_dialed, v_variables
+    from public.v_calls_masked
+   where id = '00000000-0000-4000-8000-000000000202';
+  if v_phone = (repeat('*', 9) || '3210') then
+    raise notice 'PASS: viewer masked phone via v_calls_masked';
+  else
+    raise exception 'FAIL: viewer phone via v_calls_masked was %', v_phone;
+  end if;
+  if v_dialed = (repeat('*', 9) || '1234') then
+    raise notice 'PASS: viewer masked dialed_number via v_calls_masked';
+  else
+    raise exception 'FAIL: viewer dialed_number via v_calls_masked was %', v_dialed;
+  end if;
+  if (v_variables ->> 'callback_number') = (repeat('*', 9) || '3210')
+     and (v_variables ->> 'phone') = (repeat('*', 9) || '1234')
+     and (v_variables ->> 'note') = 'keep-me'
+     and (v_variables -> 'nested' ->> 'mobile') = (repeat('*', 9) || '3210')
+     and (v_variables -> 'nested' ->> 'count') = '3' then
+    raise notice 'PASS: viewer masked variables via mask_viewer_jsonb in v_calls_masked';
+  else
+    raise exception 'FAIL: viewer variables masking mismatch: %', v_variables;
+  end if;
+
+  select phone_e164
+    into v_phone
+    from public.v_followups_masked
+   where id = '00000000-0000-4000-8000-000000000203';
+  if v_phone = (repeat('*', 9) || '3210') then
+    raise notice 'PASS: viewer masked phone via v_followups_masked';
+  else
+    raise exception 'FAIL: viewer phone via v_followups_masked was %', v_phone;
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000103","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_phone text;
+  v_dialed text;
+  v_custom jsonb;
+  v_variables jsonb;
+begin
+  select phone_e164, custom
+    into v_phone, v_custom
+    from public.v_contacts_masked
+   where id = '00000000-0000-4000-8000-000000000201';
+  if v_phone = '+919876543210' and (v_custom ->> 'phone') = '+919876543210' then
+    raise notice 'PASS: manager sees full contacts phone and custom via v_contacts_masked';
+  else
+    raise exception 'FAIL: manager contacts view mismatch: phone %, custom %', v_phone, v_custom;
+  end if;
+
+  select phone_e164, dialed_number, variables
+    into v_phone, v_dialed, v_variables
+    from public.v_calls_masked
+   where id = '00000000-0000-4000-8000-000000000202';
+  if v_phone = '+919876543210'
+     and v_dialed = '+919800001234'
+     and (v_variables ->> 'callback_number') = '+919876543210'
+     and (v_variables -> 'nested' ->> 'mobile') = '+919876543210' then
+    raise notice 'PASS: manager sees full phone, dialed_number and variables via v_calls_masked';
+  else
+    raise exception 'FAIL: manager calls view mismatch: phone %, dialed %, variables %',
+      v_phone, v_dialed, v_variables;
+  end if;
+
+  select phone_e164
+    into v_phone
+    from public.v_followups_masked
+   where id = '00000000-0000-4000-8000-000000000203';
+  if v_phone = '+919876543210' then
+    raise notice 'PASS: manager sees full phone via v_followups_masked';
+  else
+    raise exception 'FAIL: manager followups view mismatch: phone %', v_phone;
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 19. Role-simulated profiles read without recursion (no infinite-recursion
+-- error from SECURITY DEFINER helpers evaluating inside policies)
+-- Expected output: NOTICEs (and no "infinite recursion detected in policy"
+-- error) -
+--   PASS: no-recursion profiles read succeeded as active manager (own row = 1)
+--   PASS: no-recursion contacts read succeeded as active manager
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000103","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_own bigint;
+  v_all bigint;
+  v_contacts bigint;
+begin
+  select count(*) into v_own from public.profiles where id = auth.uid();
+  select count(*) into v_all from public.profiles;
+  if v_own = 1 and v_all >= 1 then
+    raise notice 'PASS: no-recursion profiles read succeeded as active manager (own row = 1)';
+  else
+    raise exception 'FAIL: profiles read mismatch (own=%, all=%)', v_own, v_all;
+  end if;
+
+  select count(*) into v_contacts from public.contacts;
+  if v_contacts > 0 then
+    raise notice 'PASS: no-recursion contacts read succeeded as active manager';
+  else
+    raise exception 'FAIL: active manager read zero contacts rows';
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 20. Agent assigned-only ticket update: an unassigned ticket update affects
+-- zero rows; the assigned ticket updates normally
+-- Expected output: NOTICEs -
+--   PASS: agent update of unassigned ticket affected zero rows
+--   PASS: agent update of assigned ticket affected one row
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000104","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_rows bigint;
+begin
+  execute $q$update public.tickets set status = 'in_progress' where id = '00000000-0000-4000-8000-000000000205'$q$;
+  get diagnostics v_rows = row_count;
+  if v_rows = 0 then
+    raise notice 'PASS: agent update of unassigned ticket affected zero rows';
+  else
+    raise exception 'FAIL: agent update of unassigned ticket affected % rows', v_rows;
+  end if;
+
+  execute $q$update public.tickets set status = 'in_progress' where id = '00000000-0000-4000-8000-000000000204'$q$;
+  get diagnostics v_rows = row_count;
+  if v_rows = 1 then
+    raise notice 'PASS: agent update of assigned ticket affected one row';
+  else
+    raise exception 'FAIL: agent update of assigned ticket affected % rows', v_rows;
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 21. Authenticated INSERT into service-role-only tables denied (calls/
+-- wallet_entries/webhook_events/tool_requests): fails with a permission error
+-- even with a valid manager JWT
+-- Expected output: NOTICEs -
+--   PASS: authenticated INSERT into calls denied (permission denied ...)
+--   PASS: authenticated INSERT into wallet_entries denied (permission denied ...)
+--   PASS: authenticated INSERT into webhook_events denied (permission denied ...)
+--   PASS: authenticated INSERT into tool_requests denied (permission denied ...)
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000103","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+begin
+  begin
+    execute $q$insert into public.calls (direction) values ('inbound')$q$;
+    raise exception 'FAIL: authenticated INSERT into calls unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: authenticated INSERT into calls denied (%)', sqlerrm;
+  end;
+  begin
+    execute $q$insert into public.wallet_entries (kind, amount) values ('topup', 1.00)$q$;
+    raise exception 'FAIL: authenticated INSERT into wallet_entries unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: authenticated INSERT into wallet_entries denied (%)', sqlerrm;
+  end;
+  begin
+    execute $q$insert into public.webhook_events (source, interaction_id, payload) values ('probe-rls', 'probe-rls-denied-write', '{}'::jsonb)$q$;
+    raise exception 'FAIL: authenticated INSERT into webhook_events unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: authenticated INSERT into webhook_events denied (%)', sqlerrm;
+  end;
+  begin
+    execute $q$insert into public.tool_requests (tool, interaction_id, args_digest) values ('probe_tool', 'probe-rls-denied-write', 'probe-rls-denied-digest')$q$;
+    raise exception 'FAIL: authenticated INSERT into tool_requests unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: authenticated INSERT into tool_requests denied (%)', sqlerrm;
+  end;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+-- ----------------------------------------------------------------------------
+-- 22. Profiles role guard: viewer self-update of role/active rejected while
+-- own full_name update succeeds
+-- Expected output: NOTICEs -
+--   PASS: viewer self-update of profiles.role rejected (guard_profiles_privileged_columns: profiles privileged columns ...)
+--   PASS: viewer self-update of profiles.active rejected (guard_profiles_privileged_columns: profiles privileged columns ...)
+--   PASS: viewer self-update of own full_name succeeded
+--   PASS: viewer own full_name persisted in profile row
+-- ----------------------------------------------------------------------------
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000101","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare
+  v_rows bigint;
+  v_name text;
+begin
+  begin
+    execute $q$update public.profiles set role = 'admin' where id = '00000000-0000-4000-8000-000000000101'$q$;
+    raise exception 'FAIL: viewer self-update of profiles.role unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: viewer self-update of profiles.role rejected (guard_profiles_privileged_columns: %)', sqlerrm;
+  end;
+  begin
+    execute $q$update public.profiles set active = false where id = '00000000-0000-4000-8000-000000000101'$q$;
+    raise exception 'FAIL: viewer self-update of profiles.active unexpectedly succeeded';
+  exception when insufficient_privilege then
+    raise notice 'PASS: viewer self-update of profiles.active rejected (guard_profiles_privileged_columns: %)', sqlerrm;
+  end;
+
+  execute $q$update public.profiles set full_name = 'RLS Probe Viewer Renamed' where id = '00000000-0000-4000-8000-000000000101'$q$;
+  get diagnostics v_rows = row_count;
+  if v_rows = 1 then
+    raise notice 'PASS: viewer self-update of own full_name succeeded';
+  else
+    raise exception 'FAIL: viewer own full_name update affected % rows', v_rows;
+  end if;
+
+  select full_name into v_name from public.profiles where id = '00000000-0000-4000-8000-000000000101';
+  if v_name = 'RLS Probe Viewer Renamed' then
+    raise notice 'PASS: viewer own full_name persisted in profile row';
+  else
+    raise exception 'FAIL: viewer own full_name remained %', v_name;
+  end if;
+end
+$$;
+reset role;
+select set_config('request.jwt.claims', '', true);
+
 rollback;

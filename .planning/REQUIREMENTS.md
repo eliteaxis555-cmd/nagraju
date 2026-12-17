@@ -28,7 +28,7 @@
 
 ### Tickets (TICKET)
 
-- [ ] **TICKET-01**: Tickets carry their own number (`T-0001`), type, priority, status, summary, details JSON, source (`tool`/`post_call`/`manual`), assignee, due time, first-response/resolved timestamps, outcome, resolution note and repeat count.
+- [x] **TICKET-01**: Tickets carry their own number (`T-0001`), type, priority, status, summary, details JSON, source (`tool`/`post_call`/`manual`), assignee, due time, first-response/resolved timestamps, outcome, resolution note and repeat count.
 - [ ] **TICKET-02**: Priority rules: `estimate_request` and `complaint` are high; urgency high or negative sentiment on a complaint raises one level; everything else normal.
 - [ ] **TICKET-03**: A due time is set only when `settings.sla_hours` is configured for that priority; otherwise there is no due time and no overdue alert.
 - [ ] **TICKET-04**: A new estimate request or complaint always raises an alert; near/past-due alerts fire only when due times are set.
@@ -37,13 +37,13 @@
 - [ ] **TICKET-07**: A resolved ticket reopens when the caller rings about it inside the merge window.
 - [ ] **TICKET-08**: If an assignee is deactivated, their tickets return to the unassigned queue and a manager is alerted.
 - [ ] **TICKET-09**: Ticket creation is convergent and idempotent: one ticket per (call, type) even when the live tool and the post-call pipeline both run; a tool-created ticket is linked; otherwise a ticket is created with source `post_call` when `ticket_needed=yes` or the outcome is `ticket_created`/`message_taken`.
-- [ ] **TICKET-10**: Schema idempotency guards are in place: partial unique index handling NULL `source_call_id`, a unique key on `tool_requests` (interaction, tool, normalised arguments) and race-safe ticket creation.
+- [x] **TICKET-10**: Schema idempotency guards are in place: partial unique index handling NULL `source_call_id`, a unique key on `tool_requests` (interaction, tool, normalised arguments) and race-safe ticket creation.
 
 ### Callers & Scoring (CALLER)
 
 - [ ] **CALLER-01**: A caller contact is created on first contact keyed by E.164 number; a withheld number gets one anonymous contact per call; caller identity comes from the call context, never from what the caller says.
 - [ ] **CALLER-02**: A spoken name fills the record only when none is known; a different spoken name is stored as an alias and never overwrites; shared numbers keep multiple aliases.
-- [ ] **CALLER-03**: Contact records hold phone, name, email, language, aliases, tags, custom JSON, VIP, blocked + reason, do-not-call, call count, last call time/summary, lead status, score, band, score lock and score breakdown.
+- [x] **CALLER-03**: Contact records hold phone, name, email, language, aliases, tags, custom JSON, VIP, blocked + reason, do-not-call, call count, last call time/summary, lead status, score, band, score lock and score breakdown.
 - [ ] **CALLER-04**: Blocked callers are never helped: with hook full `is_blocked=yes` makes the agent end the call politely (still logged); with hook off, blocking is done at the phone provider when supported; review list suggests blocking numbers calling >10 times/day.
 - [ ] **CALLER-05**: Enquiry score 0-100 is computed after every connected call from `settings.scoring` (section 6 weights seeded for the client to adjust); bands hot >=70, warm 40-69, cold 1-39, closed 0; spam/do_not_call scores 0 closed; breakdown and history are stored.
 - [ ] **CALLER-06**: A person can correct a call's outcome or lock a score with a reason; both are audit-logged.
@@ -80,7 +80,7 @@
 
 - [ ] **FOLLOW-01**: Transfers stay off until the client supplies a destination number and transfer hours; with hook off the destination is one fixed agent setting and the knowledge text states allowed hours; outside hours or with no number the agent takes a message, creates a ticket and promises no time.
 - [ ] **FOLLOW-02**: Transfer outcome is recorded; the call page has a one-click "Transfer answered? yes/no"; a caller who rings again within 30 minutes of a transfer is flagged as a possible failed transfer; ring-out or voicemail counts as failed.
-- [ ] **FOLLOW-03**: Follow-up records cover kinds callback/message/missed_call/manual with statuses scheduled/dialing/done/missed/needs_review/superseded/cancelled, mode auto/manual, requested text/time, attempts and note; one open callback per caller, a newer one supersedes the old.
+- [x] **FOLLOW-03**: Follow-up records cover kinds callback/message/missed_call/manual with statuses scheduled/dialing/done/missed/needs_review/superseded/cancelled, mode auto/manual, requested text/time, attempts and note; one open callback per caller, a newer one supersedes the old.
 - [ ] **FOLLOW-04**: Manual callbacks are the default: when auto is off or callback hours/days are unset every callback is a manual staff task showing the caller's requested time; the agent promises no time and nobody is dialled automatically.
 - [ ] **FOLLOW-05**: Staff can Call now, snooze, set a time, reassign or close a follow-up from Today and Follow-ups.
 - [ ] **FOLLOW-06**: Automatic callbacks (OFF-gated, needs callback_auto_enabled + hours/days/gap/max attempts/max-days-ahead): resolve time as callback_datetime, else parse callback_time_text relative to call start IST, else manual needs-a-time; require >=5 minutes ahead and within max days ahead; move outside-hours requests to the next open slot marked adjusted while keeping the requested time.
@@ -243,7 +243,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | AGENT-14 | Phase 2 | Pending |
 | AGENT-15 | Phase 2 | Pending |
 | AGENT-16 | Phase 1 | Complete |
-| TICKET-01 | Phase 1 | Pending |
+| TICKET-01 | Phase 1 | Complete |
 | TICKET-02 | Phase 3 | Pending |
 | TICKET-03 | Phase 3 | Pending |
 | TICKET-04 | Phase 8 | Pending |
@@ -252,10 +252,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | TICKET-07 | Phase 3 | Pending |
 | TICKET-08 | Phase 5 | Pending |
 | TICKET-09 | Phase 3 | Pending |
-| TICKET-10 | Phase 1 | Pending |
+| TICKET-10 | Phase 1 | Complete |
 | CALLER-01 | Phase 3 | Pending |
 | CALLER-02 | Phase 3 | Pending |
-| CALLER-03 | Phase 1 | Pending |
+| CALLER-03 | Phase 1 | Complete |
 | CALLER-04 | Phase 4 | Pending |
 | CALLER-05 | Phase 3 | Pending |
 | CALLER-06 | Phase 5 | Pending |
@@ -283,7 +283,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PIPE-15 | Phase 8 | Pending |
 | FOLLOW-01 | Phase 7 | Pending |
 | FOLLOW-02 | Phase 7 | Pending |
-| FOLLOW-03 | Phase 1 | Pending |
+| FOLLOW-03 | Phase 1 | Complete |
 | FOLLOW-04 | Phase 7 | Pending |
 | FOLLOW-05 | Phase 7 | Pending |
 | FOLLOW-06 | Phase 7 | Pending |

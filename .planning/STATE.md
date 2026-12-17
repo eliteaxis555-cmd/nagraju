@@ -3,15 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Day-0 Setup, Secure Schema & Seed Foundation
 status: executing
-stopped_at: Completed 01-01-PLAN.md
-last_updated: "2026-12-17T16:24:07.816Z"
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-12-17T16:40:55.801Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 01 execution started
+state_head: bab0efedb6fb4481cc7e6de238099a3cdaefc727
 progress:
   total_phases: 9
   completed_phases: 0
   total_plans: 4
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -27,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-17)
 ## Current Position
 
 Phase: 01 (Day-0 Setup, Secure Schema & Seed Foundation) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 01 execution started
 
@@ -56,6 +57,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 01 P01 | 12 min | 3 tasks | 9 files |
+| Phase 01 P02 | 6 min | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -78,6 +80,11 @@ Recent research corrections affecting current work (.planning/research/SUMMARY.m
 - [Phase 01]: 429 Retry-After (numeric seconds or HTTP-date) is honoured only when present and parseable and capped at the caller timeout budget; otherwise deterministic 250 ms then 500 ms exponential backoff applies
 - [Phase 01]: log.ts redacts phone-like keys to last-4 mask, replaces transcript keys with [redacted], scrubs embedded phone-like digit runs, and redacts secret/header keys while leaving counts/ids/statuses intact
 - [Phase 01]: Migration 002 helpers are SECURITY DEFINER with SET search_path = empty and fully-qualified references; RLS enabled on profiles/settings/contacts with public, anon and authenticated privileges revoked pending Plan 01-03
+- [Phase 01]: Migrations 003-004 keep price_unit nullable, seed no rows and revoke public/anon/authenticated privileges on every new table (including v_wallet) until Plan 01-03; rates holds the client rate only
+- [Phase 01]: webhook_events.interaction_id and tool_requests.tool/interaction_id/args_digest are NOT NULL in 004 so no NULL defeats the 005 composite guards; args_digest is always the digest of normalised arguments (normalised empty object for empty args, trimmed enum values, normalised E.164 number, stable key order)
+- [Phase 01]: v_wallet is created WITH (security_invoker = true) over wallet_entries and stays the security-invoker contrast case; calls stores starred_for_archive, nullable transfer_answered, visit_planned and last_event_at explicitly (D-12)
+- [Phase 01]: Monotonic guard is row-keep: enforce_monotonic_last_event_at() BEFORE UPDATE triggers on calls and contacts raise NOTICE and RETURN OLD when NEW.last_event_at < OLD.last_event_at
+- [Phase 01]: Verification snippets 9-14 use DO blocks with dynamic EXECUTE and exception when unique_violation so duplicate probes stay in the rolled-back transaction while keeping zero bare DDL/DML lines
 
 ### Pending Todos
 
@@ -99,6 +106,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-17T16:23:55.040Z
-Stopped at: Completed 01-01-PLAN.md
+Last session: 2026-12-17T16:40:55.626Z
+Stopped at: Completed 01-02-PLAN.md
 Resume file: None

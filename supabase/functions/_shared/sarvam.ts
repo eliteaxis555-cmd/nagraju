@@ -1,0 +1,251 @@
+/**
+ * Shared Sarvam API transport (Phase 1 tracer slice).
+ *
+ * Policy (plan section 14, AGENT-16, D-14):
+ *   - one module for every Sarvam REST call;
+ *   - 15 second default timeout enforced with AbortController;
+ *   - two retries with exponential backoff on 429/5xx for safe calls
+ *     (non-POST methods, or POST calls explicitly flagged `idempotent: true`);
+ *   - no blind retry of a create-style POST (default: exactly one attempt);
+ *   - the API key is a caller-supplied parameter, sent as the `X-API-Key`
+ *     header on every attempt; this module never reads env vars or hardcodes
+ *     a key, and never places the key in a log line, error or return value;
+ *   - every error/retry/timeout log goes through safeLog + redactPii from
+ *     `./log.ts`; raw response bodies, headers, phone numbers and transcript
+ *     text are never logged;
+ *   - SarvamError carries status, category and attempt count only.
+ *
+ * Erasable TypeScript only (interfaces/annotations, no enums/namespaces) and
+ * global fetch/AbortController so `node --test` runs it today and Deno runs it
+ * later.
+ */
+
+import { redactPii, safeLog } from './log.ts';
+
+export const DEFAULT_TIMEOUT_MS = 15000;
+const SARVAM_BASE_URL = 'https://apps.sarvam.ai';
+const MAX_ATTEMPTS = 3; // initial attempt + 2 retries
+const BASE_BACKOFF_MS = 250;
+const MAX_BACKOFF_MS = 2000;
+
+export type SarvamErrorCategory = 'timeout' | 'network' | 'http' | 'rate_limited' | 'config';
+
+export interface SarvamResponseLike {
+  status: number;
+  ok?: boolean;
+  headers?: unknown;
+  text?: () => Promise<string>;
+  json?: () => Promise<unknown>;
+  body?: unknown;
+}
+
+export interface SarvamFetchInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+export type SarvamFetchLike = (url: string, init: SarvamFetchInit) => Promise<SarvamResponseLike>;
+
+export interface SarvamRequestOptions {
+  fetchImpl?: SarvamFetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  timeoutMs?: number;
+  idempotent?: boolean;
+}
+
+/**
+ * Typed transport error. Never carries a response body, headers, the API key
+ * value, or any phone/transcript content — status, category and attempt count
+ * only.
+ */
+export class SarvamError extends Error {
+  name: string;
+  status: number | null;
+  category: SarvamErrorCategory;
+  attempts: number;
+
+  constructor(
+    category: SarvamErrorCategory,
+    message: string,
+    status: number | null = null,
+    attempts: number = 1,
+  ) {
+    super(message);
+    this.name = 'SarvamError';
+    this.status = status;
+    this.category = category;
+    this.attempts = attempts;
+  }
+}
+
+/**
+ * URL-encode an interaction_id for use as a path segment.
+ * Sarvam interaction ids are opaque and may contain a slash (`<YYYYMMDD>/<id>`),
+ * so the whole id is encoded (`%2F`).
+ */
+export function buildInteractionPath(interactionId: string): string {
+  return encodeURIComponent(interactionId);
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function resolveUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (path.startsWith('/')) return `${SARVAM_BASE_URL}${path}`;
+  return `${SARVAM_BASE_URL}/${path}`;
+}
+
+async function readResponseBody(res: SarvamResponseLike): Promise<unknown> {
+  if (typeof res.text === 'function') {
+    const raw = await res.text();
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== 'string') return raw;
+    if (raw.length === 0) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return raw;
+    }
+  }
+  if (typeof res.json === 'function') {
+    return await res.json();
+  }
+  if (res.body !== undefined) return res.body;
+  return null;
+}
+
+/**
+ * Send one Sarvam REST request through the shared transport.
+ *
+ * `apiKey` is always supplied by the caller (Edge Function secrets in later
+ * phases) and is sent as `X-API-Key` on every attempt including retries.
+ */
+export async function sarvamRequest<T = unknown>(
+  method: string,
+  path: string,
+  body: unknown,
+  apiKey: string,
+  options: SarvamRequestOptions = {},
+): Promise<T> {
+  const upperMethod = String(method || 'GET').toUpperCase();
+  if (typeof apiKey !== 'string' || apiKey.length === 0) {
+    throw new SarvamError('config', 'Sarvam API key must be supplied by the caller', null, 0);
+  }
+  const fetchImpl =
+    options.fetchImpl ?? (globalThis.fetch as unknown as SarvamFetchLike | undefined);
+  if (typeof fetchImpl !== 'function') {
+    throw new SarvamError('config', 'No fetch implementation is available', null, 1);
+  }
+  const sleep = options.sleep ?? defaultSleep;
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
+
+  const isPost = upperMethod === 'POST';
+  const canRetry = !isPost || options.idempotent === true;
+  const maxAttempts = canRetry ? MAX_ATTEMPTS : 1;
+  const url = resolveUrl(String(path));
+  const safePath = String(path);
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const headers: Record<string, string> = { 'X-API-Key': apiKey };
+    const init: SarvamFetchInit = {
+      method: upperMethod,
+      headers,
+      signal: controller.signal,
+    };
+    if (body !== undefined) {
+      if (body === null || typeof body === 'string') {
+        init.body = body;
+        if (typeof body === 'string' && body.length > 0) {
+          headers['Content-Type'] = 'application/json';
+        }
+      } else {
+        init.body = JSON.stringify(body);
+        headers['Content-Type'] = 'application/json';
+      }
+    }
+
+    let res: SarvamResponseLike;
+    try {
+      res = await fetchImpl(url, init);
+    } catch {
+      clearTimeout(timer);
+      const aborted = controller.signal.aborted;
+      const category: SarvamErrorCategory = aborted ? 'timeout' : 'network';
+      const message = aborted
+        ? `Sarvam request timed out after ${timeoutMs}ms`
+        : 'Sarvam request failed before a response was received';
+      safeLog(
+        aborted ? 'warn' : 'error',
+        aborted ? 'sarvam_request_timeout' : 'sarvam_request_network_error',
+        redactPii({
+          method: upperMethod,
+          path: safePath,
+          category,
+          attempt,
+          maxAttempts,
+          timeoutMs,
+        }),
+      );
+      throw new SarvamError(category, message, null, attempt);
+    }
+    clearTimeout(timer);
+
+    const status =
+      typeof res.status === 'number' ? res.status : res.ok === true ? 200 : 0;
+
+    if (status >= 200 && status < 300) {
+      return (await readResponseBody(res)) as T;
+    }
+
+    if ((status === 429 || status >= 500) && canRetry && attempt < maxAttempts) {
+      const delayMs = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+      safeLog(
+        'warn',
+        'sarvam_request_retry',
+        redactPii({
+          method: upperMethod,
+          path: safePath,
+          status,
+          attempt,
+          maxAttempts,
+          delayMs,
+        }),
+      );
+      await sleep(delayMs);
+      continue;
+    }
+
+    const category: SarvamErrorCategory = status === 429 ? 'rate_limited' : 'http';
+    safeLog(
+      'error',
+      'sarvam_request_failed',
+      redactPii({
+        method: upperMethod,
+        path: safePath,
+        status,
+        category,
+        attempt,
+        maxAttempts,
+      }),
+    );
+    throw new SarvamError(
+      category,
+      `Sarvam request failed with status ${status}`,
+      status,
+      attempt,
+    );
+  }
+
+  throw new SarvamError('http', 'Sarvam request failed after exhausting attempts', null, maxAttempts);
+}

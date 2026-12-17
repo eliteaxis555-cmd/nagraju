@@ -27,6 +27,7 @@ const migration004 = read('supabase/migrations/004_operational_tables.sql');
 const migration005 = read('supabase/migrations/005_idempotency_and_triggers.sql');
 const migration006 = read('supabase/migrations/006_rls_and_grants.sql');
 const migration007 = read('supabase/migrations/007_masked_views.sql');
+const migration008 = read('supabase/migrations/008_seed.sql');
 const sarvamTs = read('supabase/functions/_shared/sarvam.ts');
 const logTs = read('supabase/functions/_shared/log.ts');
 const runbook = read('docs/runbook-phase1.md');
@@ -1221,4 +1222,282 @@ test('verification SQL appends attacker-shaped RLS/masking proofs with expected 
     (sql.match(/Expected output:/g) || []).length >= 20,
     'verification SQL must state expected output for the appended RLS/masking snippets',
   );
+});
+
+const splitTopLevelCommas = (text) => {
+  const parts = [];
+  let current = '';
+  let inQuote = false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "'") {
+      if (inQuote && text[i + 1] === "'") {
+        current += "''";
+        i += 1;
+        continue;
+      }
+      inQuote = !inQuote;
+      current += ch;
+      continue;
+    }
+    if (!inQuote) {
+      if (ch === '[' || ch === '(') depth += 1;
+      if (ch === ']' || ch === ')') depth -= 1;
+      if (ch === ',' && depth === 0) {
+        parts.push(current.trim());
+        current = '';
+        continue;
+      }
+    }
+    current += ch;
+  }
+  if (current.trim().length > 0) parts.push(current.trim());
+  return parts;
+};
+
+const parse008InsertStatements = (cleaned, table) =>
+  cleaned
+    .split(';')
+    .map((statement) => statement.trim())
+    .filter((statement) =>
+      new RegExp(`^insert\\s+into\\s+public\\.${table}\\b`, 'i').test(statement),
+    );
+
+const parse008InsertRow = (statement) => {
+  const match = statement.match(
+    /insert\s+into\s+public\.[a-z_]+\s*\(([\s\S]*?)\)\s*(values|select)\s*([\s\S]*?)(?:\s+on\s+conflict\b|\s+where\s+not\s+exists\b|$)/i,
+  );
+  assert.ok(match, `could not parse 008 insert statement: ${statement.slice(0, 80)}`);
+  const columns = match[1].split(',').map((column) => column.trim());
+  let valuesText = match[3].trim();
+  if (valuesText.startsWith('(') && valuesText.endsWith(')')) {
+    valuesText = valuesText.slice(1, -1);
+  }
+  const values = splitTopLevelCommas(valuesText).map((value) => value.trim());
+  assert.equal(values.length, columns.length, '008 insert column/value count mismatch');
+  const row = {};
+  columns.forEach((column, index) => {
+    row[column] = values[index];
+  });
+  return row;
+};
+
+const sqlLiteralText = (value) => {
+  assert.match(value, /^'.*'$/s, `expected a single-quoted SQL literal, got: ${value}`);
+  return value.slice(1, -1).replace(/''/g, "'");
+};
+
+test('migration 008 seeds 4 branches and 18 catalog rows exactly as written with needs_confirmation true and price_unit null, plus one settings row with scoring (D-09, D-10, D-11)', () => {
+  const cleaned008 = stripSqlComments(migration008);
+
+  // Header comments state D-09/D-10/D-11 and the empty tables (never INSERT targets)
+  for (const marker of [
+    'D-09', 'D-10', 'D-11', 'needs_confirmation', 'price_unit',
+    'business_hours', 'holidays', 'staff_directory', 'rates',
+  ]) {
+    assert.ok(migration008.includes(marker), `008 header must mention ${marker}`);
+  }
+
+  // Only branches, catalog_items and settings receive rows; the four empty tables do not.
+  const insertTargets = [
+    ...cleaned008.matchAll(/insert\s+into\s+public\.([a-z_]+)/gi),
+  ].map((match) => match[1].toLowerCase());
+  assert.deepEqual(
+    [...new Set(insertTargets)].sort(),
+    ['branches', 'catalog_items', 'settings'],
+    '008 must only insert into branches, catalog_items and settings',
+  );
+  for (const emptyTable of ['business_hours', 'holidays', 'staff_directory', 'rates']) {
+    assert.ok(
+      !new RegExp(`insert\\s+into\\s+(public\\.)?${emptyTable}\\b`, 'i').test(cleaned008),
+      `008 must not insert into ${emptyTable}`,
+    );
+  }
+
+  // Branches: exactly 4 rows, ON CONFLICT (code) DO NOTHING, needs_confirmation = true on every row.
+  const branchStatements = parse008InsertStatements(cleaned008, 'branches');
+  assert.equal(branchStatements.length, 4, '008 must seed exactly 4 branches');
+  const branches = {};
+  for (const statement of branchStatements) {
+    assert.match(
+      statement,
+      /on\s+conflict\s*\(\s*code\s*\)\s+do\s+nothing/i,
+      'every branch insert must use ON CONFLICT (code) DO NOTHING',
+    );
+    const row = parse008InsertRow(statement);
+    assert.equal(row.needs_confirmation, 'true', 'every branch row must set needs_confirmation = true');
+    assert.ok(!('price_unit' in row), 'branches have no price_unit column');
+    branches[sqlLiteralText(row.code)] = row;
+  }
+  assert.deepEqual(
+    Object.keys(branches).sort(),
+    ['head_office', 'jaguar', 'lighting', 'sanitary_plumbing'],
+    '008 must seed exactly the four branch codes',
+  );
+
+  const headOffice = branches.head_office;
+  assert.equal(sqlLiteralText(headOffice.name), 'Head office');
+  assert.equal(headOffice.sells, "array['Electrical goods']");
+  assert.equal(headOffice.phone_e164, 'null', 'head-office phone is not written - stays NULL');
+  assert.equal(headOffice.address, 'null', 'head-office address is illegible - stays NULL');
+  assert.equal(headOffice.landmark, 'null', 'head-office chowk/city is illegible - stays NULL');
+  assert.equal(headOffice.is_head_office, 'true');
+  assert.equal(headOffice.sort, '0');
+
+  const lighting = branches.lighting;
+  assert.equal(sqlLiteralText(lighting.name), 'Lighting branch');
+  assert.equal(lighting.sells, "array['Lighting']");
+  assert.equal(sqlLiteralText(lighting.phone_e164), '+919032510011');
+  assert.equal(lighting.address, 'null');
+  assert.equal(sqlLiteralText(lighting.landmark), 'Opposite the head office');
+  assert.equal(lighting.is_head_office, 'false');
+  assert.equal(lighting.sort, '1');
+
+  const sanitary = branches.sanitary_plumbing;
+  assert.equal(sqlLiteralText(sanitary.name), 'Sanitary and plumbing branch');
+  assert.equal(sanitary.sells, "array['Sanitary', 'Plumbing', 'Fans and appliances']");
+  assert.equal(sqlLiteralText(sanitary.phone_e164), '+919030510011');
+  assert.equal(sanitary.address, 'null');
+  assert.equal(sqlLiteralText(sanitary.landmark), 'Opposite the head office');
+  assert.equal(sanitary.is_head_office, 'false');
+  assert.equal(sanitary.sort, '2');
+
+  const jaguar = branches.jaguar;
+  assert.equal(sqlLiteralText(jaguar.name), 'Jaguar exclusive store');
+  assert.equal(jaguar.sells, "array['Jaguar products']");
+  assert.equal(sqlLiteralText(jaguar.phone_e164), '+919949281001');
+  assert.equal(jaguar.address, 'null');
+  assert.equal(sqlLiteralText(jaguar.landmark), 'Beside HDFC Bank');
+  assert.equal(jaguar.is_head_office, 'false');
+  assert.equal(jaguar.sort, '3');
+
+  // Catalog: exactly 18 rows, each NULL-safe NOT EXISTS guarded, needs_confirmation = true, price_unit = null.
+  const catalogStatements = parse008InsertStatements(cleaned008, 'catalog_items');
+  assert.equal(catalogStatements.length, 18, '008 must seed exactly 18 catalog rows');
+  const catalogRows = catalogStatements.map((statement) => {
+    assert.match(statement, /where\s+not\s+exists\s*\(/i, 'every catalog insert must be guarded by NOT EXISTS');
+    assert.match(statement, /category\s+is\s+not\s+distinct\s+from/i, 'catalog guard must compare category NULL-safely');
+    assert.match(statement, /brand\s+is\s+not\s+distinct\s+from/i, 'catalog guard must compare brand NULL-safely');
+    assert.match(statement, /series\s+is\s+not\s+distinct\s+from/i, 'catalog guard must compare series NULL-safely');
+    const row = parse008InsertRow(statement);
+    assert.equal(row.needs_confirmation, 'true', 'every catalog row must set needs_confirmation = true');
+    assert.equal(row.price_unit, 'null', 'every catalog row must set price_unit = null');
+    return row;
+  });
+
+  const catalogKey = (row) => {
+    const series = row.series === 'null' ? 'NULL' : sqlLiteralText(row.series);
+    return `${sqlLiteralText(row.category)}|${sqlLiteralText(row.brand)}|${series}`;
+  };
+  const catalogByKey = new Map();
+  for (const row of catalogRows) {
+    const key = catalogKey(row);
+    assert.ok(!catalogByKey.has(key), `duplicate catalog row seeded: ${key}`);
+    catalogByKey.set(key, row);
+  }
+
+  const expectedCatalog = [
+    ['wires', 'Finolex', 'NULL', 'null', 'false'],
+    ['wires', 'Polycab', 'Etira', 'null', 'false'],
+    ['wires', 'Polycab', 'Optima', 'null', 'false'],
+    ['wires', 'Polycab', 'Suprema', 'null', 'false'],
+    ['wires', 'Polycab', 'Greenplus', 'null', 'false'],
+    ['wires', 'Vijaya', 'NULL', 'null', 'false'],
+    ['switches', 'Legrand', 'Allzy', '23', 'false'],
+    ['switches', 'Legrand', 'Mylinc', '36', 'false'],
+    ['switches', 'Legrand', 'Lyncus', '40', 'false'],
+    ['switches', 'Legrand', 'Myrius', '65', 'false'],
+    ['switches', 'Legrand', 'Arteor', '85', 'false'],
+    ['switches', 'Anchor', 'Penta Zen', '27', 'false'],
+    ['switches', 'Anchor', 'Roma Urban', '50', 'false'],
+    ['switches', 'Anchor', 'Ziva', '16', 'false'],
+    ['switches', 'Schneider', 'Livia', '40', 'false'],
+    ['switches', 'Schneider', 'Unica Pure', '105', 'false'],
+    ['switches', 'Schneider', 'Zencelo', '220', 'true'],
+    ['switches', 'Panasonic', 'NULL', 'null', 'false'],
+  ];
+  for (const [category, brand, series, price, priceApprox] of expectedCatalog) {
+    const key = `${category}|${brand}|${series}`;
+    const row = catalogByKey.get(key);
+    assert.ok(row, `008 must seed catalog row ${key}`);
+    assert.equal(row.price, price, `catalog row ${key} price must be ${price} exactly as written`);
+    assert.equal(row.price_approx, priceApprox, `catalog row ${key} price_approx must be ${priceApprox}`);
+    assert.equal(row.price_unit, 'null', `catalog row ${key} price_unit must be null`);
+    assert.equal(row.needs_confirmation, 'true', `catalog row ${key} needs_confirmation must be true`);
+  }
+  const approxRows = catalogRows.filter((row) => row.price_approx === 'true');
+  assert.equal(approxRows.length, 1, 'Zencelo must be the only price_approx row');
+  assert.equal(catalogKey(approxRows[0]), 'switches|Schneider|Zencelo');
+
+  // Wire-specific details as written; unwritten wire rows stay NULL.
+  const finolex = catalogByKey.get('wires|Finolex|NULL');
+  assert.equal(finolex.pack_sizes, "array['90', '180', '300']");
+  assert.match(finolex.notes, /Coils of 90, 180 and 300 metres/);
+  assert.match(finolex.notes, /Gold \(premium\) is recommended/);
+  assert.match(finolex.notes, /Silver is not recommended but can be made if requested/);
+  for (const series of ['Etira', 'Optima', 'Suprema', 'Greenplus']) {
+    const polycab = catalogByKey.get(`wires|Polycab|${series}`);
+    assert.equal(polycab.pack_sizes, "array['90', '180']");
+    assert.match(polycab.notes, /Coils of 90 and 180 metres/);
+  }
+  const vijaya = catalogByKey.get('wires|Vijaya|NULL');
+  assert.equal(vijaya.series, 'null');
+  assert.equal(vijaya.price, 'null');
+  assert.equal(vijaya.pack_sizes, 'null');
+  assert.equal(vijaya.notes, 'null');
+
+  // Panasonic: named only, nothing written - series/price/pack_sizes/notes all NULL.
+  const panasonic = catalogByKey.get('switches|Panasonic|NULL');
+  assert.equal(panasonic.series, 'null');
+  assert.equal(panasonic.price, 'null');
+  assert.equal(panasonic.pack_sizes, 'null');
+  assert.equal(panasonic.notes, 'null');
+
+  // Switch rows carry no pack sizes or notes (nothing written).
+  for (const [category, brand, series, , priceApprox] of expectedCatalog) {
+    if (category !== 'switches' || brand === 'Panasonic') continue;
+    const row = catalogByKey.get(`switches|${brand}|${series}`);
+    assert.equal(row.pack_sizes, 'null', `switch row ${brand} ${series} pack_sizes must be NULL`);
+    assert.equal(row.notes, 'null', `switch row ${brand} ${series} notes must be NULL`);
+    assert.equal(row.price_approx, priceApprox);
+  }
+
+  // Settings: exactly one id = 1 insert carrying the scoring weights + bands JSON, relying on defaults.
+  const settingsStatements = parse008InsertStatements(cleaned008, 'settings');
+  assert.equal(settingsStatements.length, 1, '008 must seed exactly one settings row');
+  const settingsStatement = settingsStatements[0];
+  assert.match(
+    settingsStatement,
+    /on\s+conflict\s*\(\s*id\s*\)\s+do\s+update\s+set\s+scoring\s*=\s*excluded\.scoring/i,
+    'settings insert must refresh only scoring on conflict (id)',
+  );
+  const settingsRow = parse008InsertRow(settingsStatement);
+  assert.deepEqual(
+    Object.keys(settingsRow),
+    ['id', 'scoring'],
+    'settings insert must rely on section-5 defaults (only id and scoring supplied)',
+  );
+  assert.equal(settingsRow.id, '1');
+  const scoringMatch = settingsRow.scoring.match(/^'([\s\S]*)'::jsonb$/);
+  assert.ok(scoringMatch, 'settings.scoring must be a jsonb string literal');
+  const scoring = JSON.parse(scoringMatch[1]);
+  assert.deepEqual(scoring.weights, {
+    house_construction: 45,
+    purchase_visit: 50,
+    price_or_product_with_series: 30,
+    price_or_product_without_series: 20,
+    branch_info: 5,
+    estimate_required: 20,
+    visit_time_given: 15,
+    quantity_given: 10,
+    talk_time_ge_60s: 10,
+    repeat_caller_7d: 10,
+  });
+  assert.deepEqual(scoring.bands, {
+    hot_min: 70,
+    warm_min: 40,
+    cold_min: 1,
+    closed: 0,
+  });
 });

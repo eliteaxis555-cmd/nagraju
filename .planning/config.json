@@ -92,6 +92,13 @@
     "source_grounding_authority": "grep"
   },
   "resolve_model_ids": "omit",
+  "model_profile_overrides": {
+    "opencode": {
+      "opus": "opencode/muse-ember-1.1-free",
+      "sonnet": "opencode/muse-ember-1.1-free",
+      "haiku": "opencode/deepseek-v4.1-flash-free"
+    }
+  },
   "mode": "yolo",
   "granularity": "standard"
 }

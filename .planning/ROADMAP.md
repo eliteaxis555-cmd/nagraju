@@ -35,11 +35,11 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A signed-in active viewer querying contacts/calls sees phone numbers masked to the last 4 digits, an inactive user is denied access, and only the service role can write calls, wallet entries, webhook events and tool requests
   4. Seeded branch and catalog rows carry `needs_confirmation` flags, and database tests prove the ticket, contact, follow-up and tool-request constraints plus the NULL-safe idempotency unique guards reject duplicate inserts
   5. A smoke run of the shared Sarvam client module and logging setup shows no phone numbers or transcripts in logs
-**Plans:** 4 plans
+**Plans:** 1/4 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 01-01-PLAN.md — Tracer slice: extensions/core identity migrations, shared Sarvam client + safe logging (AGENT-16, PRIV-04, CALLER-03, SEC-03)
+- [x] 01-01-PLAN.md — Tracer slice: extensions/core identity migrations, shared Sarvam client + safe logging (AGENT-16, PRIV-04, CALLER-03, SEC-03)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 01-02-PLAN.md — Full section-5 schema plus D-12 idempotency guards and monotonic triggers (TICKET-01, TICKET-10, FOLLOW-03, CALLER-03)
@@ -164,7 +164,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Day-0 Setup, Secure Schema & Seed Foundation | 0/4 | Not started | - |
+| 1. Day-0 Setup, Secure Schema & Seed Foundation | 1/4 | In Progress | - |
 | 2. Staging Voice Agent & Test-Call Verification | 0/TBD | Not started | - |
 | 3. Atomic Post-Call Pipeline & Call Recording | 0/TBD | Not started | - |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 0/TBD | Not started | - |

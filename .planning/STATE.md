@@ -3,16 +3,15 @@ gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Day-0 Setup, Secure Schema & Seed Foundation
 status: executing
-stopped_at: Phase 1 context gathered
-last_updated: "2026-12-17T14:46:39.258Z"
+stopped_at: Completed 01-01-PLAN.md
+last_updated: "2026-12-17T16:24:07.816Z"
 last_activity: 2026-12-17
-last_activity_desc: Roadmap created (9 phases, 116/116 v1 requirements mapped)
-state_head: 9621631b7409714beaecef0ae696f65f86144747
+last_activity_desc: Phase 01 execution started
 progress:
   total_phases: 9
   completed_phases: 0
   total_plans: 4
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -23,14 +22,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-17)
 
 **Core value:** Every inbound call is answered, correctly understood, and turned into either a right answer or a staff action — with nothing invented, nothing lost, and no server to babysit.
-**Current focus:** Phase 1: Day-0 Setup, Secure Schema & Seed Foundation
+**Current focus:** Phase 01 — Day-0 Setup, Secure Schema & Seed Foundation
 
 ## Current Position
 
-Phase: 01 (Day-0 Setup, Secure Schema & Seed Foundation) — READY TO EXECUTE
-Plan: 0 of 0 in current phase
+Phase: 01 (Day-0 Setup, Secure Schema & Seed Foundation) — EXECUTING
+Plan: 2 of 4
 Status: Ready to execute
-Last activity: 2026-12-17 — Roadmap created (9 phases, 116/116 v1 requirements mapped)
+Last activity: 2026-12-17 — Phase 01 execution started
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -52,6 +51,11 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: -
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 12 min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -70,6 +74,10 @@ Recent research corrections affecting current work (.planning/research/SUMMARY.m
 - [Phase 1]: Schema idempotency hardening is mandatory: unique guard on `tool_requests (interaction_id, tool, normalised args)`, NULL-safe ticket uniqueness, monotonic upserts, explicit star/transfer-answered/visit-planned storage (TICKET-10, PIPE-02)
 - [Phase 8]: Email alerts/digest use Resend's HTTPS API (SMTP is blocked in Edge Functions); any WhatsApp sender is unverified and stays v2 (JOB-07)
 - [Phase 8]: Vobiz CDR API + CSV export are confirmed — `lost-call-check` polls the CDR API and correlates on number + time window (no shared ID with Sarvam); the weekly upload screen remains only as fallback (PIPE-14)
+- [Phase 01]: Shared Sarvam transport treats non-POST methods as retry-safe; POST defaults to one attempt and requires explicit idempotent:true for the 3-attempt ceiling; timeouts and network throws are never retried
+- [Phase 01]: 429 Retry-After (numeric seconds or HTTP-date) is honoured only when present and parseable and capped at the caller timeout budget; otherwise deterministic 250 ms then 500 ms exponential backoff applies
+- [Phase 01]: log.ts redacts phone-like keys to last-4 mask, replaces transcript keys with [redacted], scrubs embedded phone-like digit runs, and redacts secret/header keys while leaving counts/ids/statuses intact
+- [Phase 01]: Migration 002 helpers are SECURITY DEFINER with SET search_path = empty and fully-qualified references; RLS enabled on profiles/settings/contacts with public, anon and authenticated privileges revoked pending Plan 01-03
 
 ### Pending Todos
 
@@ -91,6 +99,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-17T13:29:09.305Z
-Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/01-day-0-setup-secure-schema-seed-foundation/01-CONTEXT.md
+Last session: 2026-12-17T16:23:55.040Z
+Stopped at: Completed 01-01-PLAN.md
+Resume file: None

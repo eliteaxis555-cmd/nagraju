@@ -24,7 +24,7 @@
 - [ ] **AGENT-13**: Agent extracts every output variable after each call with the specified enums/fields (`call_intent`, `call_outcome`, `product_category`, `brand`, `series`, `quantity_text`, `customer_name`, `site_place`, `site_in_vizag`, `estimate_required`, `requirements_text`, `visit_branch`, `visit_time_text`, `quoted_items`, `ticket_needed`, `ticket_type`, `ticket_summary`, `unanswered_question`, `sentiment`, `urgency`, `callback_requested`, `callback_time_text`, `callback_datetime`, `callback_number`, `do_not_call`, `call_summary`).
 - [ ] **AGENT-14**: Ticket-creation decision table is enforced at both the live tool and the post-call fallback: address-only / answered price / estimate-not-wanted / visit-only / spam -> no ticket; unlisted-or-unconfirmed price/brand/size/person-confirm -> `product_followup` normal; house-construction + estimate wanted -> `estimate_request` high; callback request -> `callback` normal; complaint about past purchase/delivery/bill -> `complaint` high; silent/abandoned -> no ticket; repeat same issue within merge window -> event on open ticket.
 - [ ] **AGENT-15**: Transfer decision table is enforced: caller asks for a person/owner/manager, complaint, billing/delivery/warranty, large/contractor order (client-confirm), or unable to answer after two tries -> transfer only if transfers are on and someone is available, otherwise message + ticket; branch-specific staff request and price/address/estimate/visit questions never transfer.
-- [ ] **AGENT-16**: All Sarvam API calls go through one module with a 15-second timeout, two retries with backoff on 5xx/429, and no blind retry of create calls.
+- [x] **AGENT-16**: All Sarvam API calls go through one module with a 15-second timeout, two retries with backoff on 5xx/429, and no blind retry of create calls.
 
 ### Tickets (TICKET)
 
@@ -242,7 +242,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | AGENT-13 | Phase 2 | Pending |
 | AGENT-14 | Phase 2 | Pending |
 | AGENT-15 | Phase 2 | Pending |
-| AGENT-16 | Phase 1 | Pending |
+| AGENT-16 | Phase 1 | Complete |
 | TICKET-01 | Phase 1 | Pending |
 | TICKET-02 | Phase 3 | Pending |
 | TICKET-03 | Phase 3 | Pending |

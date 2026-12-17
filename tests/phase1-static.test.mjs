@@ -26,6 +26,7 @@ const migration003 = read('supabase/migrations/003_catalog_and_branches.sql');
 const migration004 = read('supabase/migrations/004_operational_tables.sql');
 const migration005 = read('supabase/migrations/005_idempotency_and_triggers.sql');
 const migration006 = read('supabase/migrations/006_rls_and_grants.sql');
+const migration007 = read('supabase/migrations/007_masked_views.sql');
 const sarvamTs = read('supabase/functions/_shared/sarvam.ts');
 const logTs = read('supabase/functions/_shared/log.ts');
 const runbook = read('docs/runbook-phase1.md');
@@ -970,4 +971,151 @@ test('migration 006 covers every 002-004 table with active-gated RLS policies, v
   // No INSERT data rows in 006
   assert.ok(!/\binsert\s+into\b/i.test(cleaned006), '006 must contain zero INSERT data rows');
   assert.ok(!/^\s*insert\b/im.test(migration006), '006 must not start any line with INSERT');
+});
+
+test('migration 007 defines mask_phone_e164, mask_viewer_jsonb and owner-privileged masked views with embedded active gate, viewer CASE and SELECT-only grants', () => {
+  const cleaned007 = stripSqlComments(migration007);
+  const compact007 = cleaned007.replace(/\s+/g, '').toLowerCase();
+
+  // Views are deliberately owner-privileged (no security_invoker); header documents the contrast with v_wallet
+  assert.ok(!/security_invoker/i.test(cleaned007), '007 executable SQL must not use security_invoker on the masked views');
+  assert.match(migration007, /OWNER-PRIVILEGED ON PURPOSE/i, '007 header must document owner-privileged views');
+  assert.match(migration007, /WITHOUT[\s\S]{0,30}security_invoker/i, '007 header must state views are created WITHOUT security_invoker');
+  assert.match(migration007, /stays WITH \(security_invoker =/i, '007 header must note v_wallet stays security_invoker in 004');
+  assert.match(migration007, /ONLY viewer phone path/i, '007 header must state the masked views are the only viewer phone path');
+  assert.match(migration007, /business numbers, not[\s\S]{0,20}caller PII/i, '007 header must state branch phones stay unmasked as business numbers');
+  assert.match(migration007, /dialed_number is the customer's own callback number/i, '007 must document why dialed_number is masked');
+
+  // mask_phone_e164(text): NULL stays NULL, length <= 4 fully masked, > 4 keeps last 4 behind asterisks
+  assert.match(cleaned007, /create or replace function public\.mask_phone_e164\(p_value text\)\s+returns text/i);
+  const maskPhoneStart = compact007.indexOf('createorreplacefunctionpublic.mask_phone_e164(p_valuetext)');
+  assert.ok(maskPhoneStart >= 0, 'mask_phone_e164(text) must be CREATE OR REPLACE');
+  const maskPhoneStmt = compact007.slice(maskPhoneStart, compact007.indexOf('$$;', maskPhoneStart) + 3);
+  assert.ok(maskPhoneStmt.includes('whenp_valueisnullthennull'), 'mask_phone_e164 must return NULL for NULL input');
+  assert.ok(
+    maskPhoneStmt.includes('length(p_value)<=4') && maskPhoneStmt.includes("repeat('*',length(p_value))"),
+    'mask_phone_e164 must fully mask inputs of length 4 or less',
+  );
+  assert.ok(
+    maskPhoneStmt.includes("repeat('*',length(p_value)-4)||right(p_value,4)"),
+    'mask_phone_e164 must keep the last 4 characters behind asterisks for longer inputs',
+  );
+
+  // mask_viewer_jsonb(jsonb): recursive walk, phone-like key rule, NULL in -> NULL out
+  assert.match(cleaned007, /create or replace function public\.mask_viewer_jsonb\(p_value jsonb\)\s+returns jsonb/i);
+  const jsonbStart = compact007.indexOf('createorreplacefunctionpublic.mask_viewer_jsonb(p_valuejsonb)');
+  assert.ok(jsonbStart >= 0, 'mask_viewer_jsonb(jsonb) must be CREATE OR REPLACE');
+  const jsonbStmt = compact007.slice(jsonbStart, compact007.indexOf('$$;', jsonbStart) + 3);
+  assert.ok(jsonbStmt.includes('ifp_valueisnullthenreturnnull;'), 'mask_viewer_jsonb must return NULL for NULL input');
+  for (const token of [
+    'jsonb_typeof',
+    'jsonb_each',
+    'jsonb_array_elements',
+    'jsonb_build_object',
+    'jsonb_build_array',
+    'lower(v_key)',
+    "~'(phone|number|caller|callback|contact|mobile)'",
+    'public.mask_phone_e164',
+    'public.mask_viewer_jsonb',
+  ]) {
+    assert.ok(jsonbStmt.includes(token), `mask_viewer_jsonb must contain ${token}`);
+  }
+
+  // All three masked views present, owner-privileged, embedded is_active_user() gate + viewer CASE
+  const viewNames = ['v_contacts_masked', 'v_calls_masked', 'v_followups_masked'];
+  const viewBlocks = {};
+  for (const view of viewNames) {
+    const start = compact007.indexOf(`createorreplaceviewpublic.${view}as`);
+    assert.ok(start >= 0, `${view} must be CREATE OR REPLACE VIEW`);
+    const end = compact007.indexOf(';', start);
+    const block = compact007.slice(start, end + 1);
+    viewBlocks[view] = block;
+    assert.ok(block.includes('wherepublic.is_active_user()'), `${view} must embed WHERE public.is_active_user()`);
+    assert.ok(
+      block.includes("casewhenpublic.current_profile_role()='viewer'then"),
+      `${view} must switch on current_profile_role() = 'viewer'`,
+    );
+  }
+
+  // Per-view masking: phone_e164, dialed_number, variables and contacts jsonb
+  assert.ok(
+    viewBlocks.v_contacts_masked.includes(
+      "casewhenpublic.current_profile_role()='viewer'thenpublic.mask_phone_e164(c.phone_e164)elsec.phone_e164endasphone_e164",
+    ),
+    'v_contacts_masked must mask phone_e164 for viewers via mask_phone_e164',
+  );
+  assert.ok(
+    viewBlocks.v_contacts_masked.includes('public.mask_viewer_jsonb(c.custom)') &&
+      viewBlocks.v_contacts_masked.includes('public.mask_viewer_jsonb(c.score_breakdown)'),
+    'v_contacts_masked must pass custom and score_breakdown through mask_viewer_jsonb for viewers',
+  );
+  assert.ok(
+    viewBlocks.v_calls_masked.includes(
+      "casewhenpublic.current_profile_role()='viewer'thenpublic.mask_phone_e164(c.phone_e164)elsec.phone_e164endasphone_e164",
+    ),
+    'v_calls_masked must mask phone_e164 for viewers via mask_phone_e164',
+  );
+  assert.ok(
+    viewBlocks.v_calls_masked.includes(
+      "casewhenpublic.current_profile_role()='viewer'thenpublic.mask_phone_e164(c.dialed_number)elsec.dialed_numberendasdialed_number",
+    ),
+    'v_calls_masked must mask dialed_number with the identical viewer CASE/mask_phone_e164 treatment',
+  );
+  assert.ok(
+    viewBlocks.v_calls_masked.includes(
+      "casewhenpublic.current_profile_role()='viewer'thenpublic.mask_viewer_jsonb(c.variables)elsec.variablesendasvariables",
+    ),
+    'v_calls_masked must pass variables through mask_viewer_jsonb for viewers',
+  );
+  assert.ok(
+    viewBlocks.v_followups_masked.includes(
+      "casewhenpublic.current_profile_role()='viewer'thenpublic.mask_phone_e164(f.phone_e164)elsef.phone_e164endasphone_e164",
+    ),
+    'v_followups_masked must mask phone_e164 for viewers via mask_phone_e164',
+  );
+
+  // Grants per view: REVOKE ALL FROM anon, authenticated precedes GRANT SELECT to authenticated only;
+  // no anon grant and no authenticated INSERT/UPDATE/DELETE grant on any masked view.
+  for (const view of viewNames) {
+    const revokeRe = new RegExp(
+      `revoke\\s+all\\s+on\\s+table\\s+public\\.${view}\\s+from\\s+anon,\\s*authenticated;`,
+      'gi',
+    );
+    const grantRe = new RegExp(
+      `grant\\s+select\\s+on\\s+table\\s+public\\.${view}\\s+to\\s+authenticated;`,
+      'gi',
+    );
+    const revokeMatch = revokeRe.exec(cleaned007);
+    const grantMatch = grantRe.exec(cleaned007);
+    assert.ok(revokeMatch, `${view} must REVOKE ALL FROM anon, authenticated`);
+    assert.ok(grantMatch, `${view} must GRANT SELECT to authenticated`);
+    assert.ok(revokeMatch.index < grantMatch.index, `${view} REVOKE ALL must precede GRANT SELECT`);
+
+    assert.ok(
+      !new RegExp(`grant\\s+[^;]+on\\s+(table\\s+)?public\\.${view}\\s+to\\s+[^;]*\\banon\\b`, 'i').test(cleaned007),
+      `${view} must not grant any privilege to anon`,
+    );
+    const viewGrants = [
+      ...cleaned007.matchAll(
+        new RegExp(`grant\\s+([^;]+?)\\s+on\\s+(?:table\\s+)?public\\.${view}\\s+to\\s+([^;]+);`, 'gi'),
+      ),
+    ];
+    assert.equal(viewGrants.length, 1, `${view} must have exactly one GRANT statement`);
+    for (const [, privileges, grantee] of viewGrants) {
+      assert.match(grantee.trim().toLowerCase(), /^authenticated$/, `${view} grant must target authenticated only`);
+      assert.deepEqual(
+        privileges.toLowerCase().replace(/\s+/g, ' ').split(',').map((p) => p.trim()),
+        ['select'],
+        `${view} must grant SELECT only (no INSERT/UPDATE/DELETE) to authenticated`,
+      );
+    }
+    assert.ok(
+      !new RegExp(`grant\\s+[^;]*(insert|update|delete)[^;]*public\\.${view}`, 'i').test(cleaned007),
+      `${view} must have no authenticated INSERT/UPDATE/DELETE grant line`,
+    );
+    assert.ok(
+      !new RegExp(`grant\\s+[^;]*public\\.${view}[^;]*(insert|update|delete)`, 'i').test(cleaned007),
+      `${view} must have no authenticated INSERT/UPDATE/DELETE grant line`,
+    );
+  }
 });

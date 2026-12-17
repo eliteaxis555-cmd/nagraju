@@ -25,6 +25,7 @@ const migration002 = read('supabase/migrations/002_core_identity.sql');
 const migration003 = read('supabase/migrations/003_catalog_and_branches.sql');
 const migration004 = read('supabase/migrations/004_operational_tables.sql');
 const migration005 = read('supabase/migrations/005_idempotency_and_triggers.sql');
+const migration006 = read('supabase/migrations/006_rls_and_grants.sql');
 const sarvamTs = read('supabase/functions/_shared/sarvam.ts');
 const logTs = read('supabase/functions/_shared/log.ts');
 const runbook = read('docs/runbook-phase1.md');
@@ -734,4 +735,239 @@ test('verification SQL appends rolled-back proof snippets for every idempotency 
     !/^\s*(create|alter|drop|insert|update|delete)\s+/im.test(sql),
     'verification SQL must not contain bare DDL/DML lines',
   );
+});
+
+test('migration 006 covers every 002-004 table with active-gated RLS policies, viewer-excluding phone/raw-table SELECTs, the profiles guard trigger and least-privilege grants', () => {
+  const cleaned006 = stripSqlComments(migration006);
+  const compact006 = cleaned006.replace(/\s+/g, '').toLowerCase();
+
+  const tables = [
+    // 002_core_identity.sql
+    'profiles', 'settings', 'contacts',
+    // 003_catalog_and_branches.sql
+    'rates', 'agents', 'agent_versions', 'business_hours', 'holidays',
+    'branches', 'catalog_items', 'catalog_changes', 'staff_directory',
+    // 004_operational_tables.sql
+    'tickets', 'ticket_events', 'followups', 'calls', 'wallet_entries',
+    'webhook_events', 'tool_requests', 'job_runs', 'notifications',
+    'audit_log', 'contact_notes',
+  ];
+
+  // Every table named + policy-protected; every policy is dropped IF EXISTS first (re-runnable, D-02)
+  for (const table of tables) {
+    assert.match(
+      cleaned006,
+      new RegExp(`public\\.${table}\\b`),
+      `006 must name table ${table}`,
+    );
+    assert.match(
+      compact006,
+      new RegExp(`createpolicy[a-z0-9_]+onpublic\\.${table}for(select|insert|update|delete)toauthenticated`),
+      `006 must create at least one policy on ${table}`,
+    );
+    assert.match(
+      cleaned006,
+      new RegExp(`revoke all on table public\\.${table} from public, anon, authenticated;`, 'i'),
+      `${table} must revoke ALL from public/anon/authenticated`,
+    );
+    assert.match(
+      cleaned006,
+      new RegExp(`grant [^;]+ on table public\\.${table} to authenticated;`, 'i'),
+      `${table} must grant least-privilege privileges to authenticated`,
+    );
+  }
+  const policyDrops = (compact006.match(/droppolicyifexists/g) || []).length;
+  const policyCreates = (compact006.match(/createpolicy/g) || []).length;
+  assert.ok(policyCreates >= tables.length, '006 must create policies for every table');
+  assert.equal(policyDrops, policyCreates, 'every CREATE POLICY must be guarded by DROP POLICY IF EXISTS');
+
+  // Every SELECT policy is gated on is_active_user() (one read policy per table)
+  const selectPolicies = [
+    ...compact006.matchAll(/createpolicy[a-z0-9_]+onpublic\.[a-z_]+forselecttoauthenticatedusing\(([^;]+)\);/g),
+  ];
+  assert.equal(selectPolicies.length, tables.length, '006 must define exactly one SELECT policy per table');
+  for (const match of selectPolicies) {
+    assert.ok(
+      match[1].includes('public.is_active_user()'),
+      `SELECT policy (${match[0].slice(0, 64)}...) must be gated on public.is_active_user()`,
+    );
+  }
+
+  // Base-table SELECT policies on the three phone-bearing tables AND the two raw-payload
+  // tables exclude the viewer role entirely (active non-viewer roles only): a viewer raw
+  // Select returns zero rows (SEC-02).
+  for (const table of ['contacts', 'calls', 'followups', 'webhook_events', 'tool_requests']) {
+    assert.ok(
+      new RegExp(
+        `createpolicy[a-z0-9_]+onpublic\\.${table}forselecttoauthenticatedusing\\(public\\.is_active_user\\(\\)andpublic\\.current_profile_role\\(\\)in\\('admin','manager','agent'\\)\\);`,
+      ).test(compact006),
+      `${table} base SELECT policy must exclude the viewer role (admin/manager/agent only)`,
+    );
+    assert.ok(
+      !new RegExp(
+        `createpolicy[a-z0-9_]+onpublic\\.${table}forselecttoauthenticatedusing\\([^;]*'viewer'`,
+      ).test(compact006),
+      `${table} base SELECT policy must never include the viewer role`,
+    );
+  }
+
+  // profiles guard trigger: BEFORE UPDATE on profiles, admin/manager check, service_role bypass
+  assert.match(
+    cleaned006,
+    /create or replace function public\.guard_profiles_privileged_columns\(\)\s+returns trigger/i,
+    'guard_profiles_privileged_columns trigger function must be defined',
+  );
+  assert.ok(
+    compact006.includes('beforeupdateonpublic.profiles'),
+    'guard_profiles_privileged_columns must fire BEFORE UPDATE on public.profiles',
+  );
+  assert.ok(
+    compact006.includes('executefunctionpublic.guard_profiles_privileged_columns()'),
+    'profiles_guard_privileged_columns trigger must execute the guard function',
+  );
+  assert.ok(
+    compact006.includes("auth.role()='service_role'"),
+    'guard trigger must keep the service_role bypass via auth.role() = service_role',
+  );
+  assert.ok(
+    compact006.includes('new.idisdistinctfromold.id') &&
+      compact006.includes('new.roleisdistinctfromold.role') &&
+      compact006.includes('new.activeisdistinctfromold.active'),
+    'guard trigger must compare OLD vs NEW for id, role and active',
+  );
+  assert.ok(
+    compact006.includes("public.current_profile_role()notin('admin','manager')"),
+    'guard trigger must reject privileged-column changes unless current_profile_role() is admin/manager',
+  );
+  assert.ok(
+    compact006.includes('droptriggerifexistsprofiles_guard_privileged_columns'),
+    'profiles guard trigger must be dropped IF EXISTS for re-runnability',
+  );
+
+  // Own-row profiles update policy allows safe full_name edit; managers/admins update role/active
+  const ownUpdateStart = compact006.indexOf('createpolicyprofiles_update_ownonpublic.profiles');
+  assert.ok(ownUpdateStart >= 0, 'profiles_update_own policy must exist');
+  const ownUpdateStmt = compact006.slice(ownUpdateStart, compact006.indexOf(';', ownUpdateStart) + 1);
+  assert.ok(
+    ownUpdateStmt.includes('id=auth.uid()') && ownUpdateStmt.includes('public.is_active_user()'),
+    'profiles_update_own must be an own-row (id = auth.uid()) active-user policy',
+  );
+  assert.ok(
+    compact006.includes(
+      'createpolicyprofiles_update_managersonpublic.profilesforupdatetoauthenticatedusing(public.is_active_user()andpublic.current_profile_role()in(\'admin\',\'manager\'))',
+    ),
+    'profiles_update_managers must let active admin/manager update profiles',
+  );
+
+  // Manager/admin write scope matches the D-13 list (contact_notes INSERT also allows agents)
+  for (const table of ['settings', 'branches', 'catalog_items', 'contacts', 'tickets', 'followups']) {
+    for (const op of ['insert', 'update', 'delete']) {
+      assert.match(
+        compact006,
+        new RegExp(
+          `createpolicy[a-z0-9_]+onpublic\\.${table}for${op}toauthenticated[^;]*current_profile_role\\(\\)in\\('admin','manager'\\)`,
+        ),
+        `${table} must carry a manager/admin ${op} policy`,
+      );
+    }
+  }
+  for (const op of ['update', 'delete']) {
+    assert.match(
+      compact006,
+      new RegExp(
+        `createpolicy[a-z0-9_]+onpublic\\.contact_notesfor${op}toauthenticated[^;]*current_profile_role\\(\\)in\\('admin','manager'\\)`,
+      ),
+      `contact_notes must carry a manager/admin ${op} policy`,
+    );
+  }
+
+  // Agents: assigned-ticket updates only; contact_notes note inserts; no followups write
+  const agentTicketStart = compact006.indexOf('createpolicytickets_update_assigned_agentonpublic.tickets');
+  assert.ok(agentTicketStart >= 0, 'tickets_update_assigned_agent policy must exist');
+  const agentTicketStmt = compact006.slice(agentTicketStart, compact006.indexOf(';', agentTicketStart) + 1);
+  assert.ok(
+    agentTicketStmt.includes("public.current_profile_role()='agent'") &&
+      agentTicketStmt.includes('assigned_to=auth.uid()') &&
+      agentTicketStmt.includes('withcheck'),
+    'agents must UPDATE only tickets where assigned_to = auth.uid() (USING + WITH CHECK)',
+  );
+  assert.ok(
+    !/createpolicy[a-z0-9_]+onpublic\.ticketsforinserttoauthenticated[^;]*'agent'/.test(compact006),
+    'agents must have no ticket INSERT policy (creation is service-role/tool only)',
+  );
+  assert.ok(
+    compact006.includes(
+      "createpolicycontact_notes_insert_staffonpublic.contact_notesforinserttoauthenticatedwithcheck(public.is_active_user()andpublic.current_profile_role()in('admin','manager','agent'))",
+    ),
+    'contact_notes insert policy must let active agents (and managers/admins) add notes',
+  );
+  assert.ok(
+    !/createpolicy[a-z0-9_]+onpublic\.followupsfor(insert|update|delete)toauthenticated[^;]*'agent'/.test(compact006),
+    'agents must hold no write policy on followups',
+  );
+
+  // ticket_events: managers/admins + agents on tickets they may update
+  const ticketEventsStart = compact006.indexOf('createpolicyticket_events_insert_staffonpublic.ticket_events');
+  assert.ok(ticketEventsStart >= 0, 'ticket_events_insert_staff policy must exist');
+  const ticketEventsStmt = compact006.slice(ticketEventsStart, compact006.indexOf(';', ticketEventsStart) + 1);
+  assert.ok(
+    ticketEventsStmt.includes("public.current_profile_role()in('admin','manager')") &&
+      ticketEventsStmt.includes("public.current_profile_role()='agent'") &&
+      ticketEventsStmt.includes('frompublic.ticketst') &&
+      ticketEventsStmt.includes('t.assigned_to=auth.uid()'),
+    'ticket_events insert policy must allow managers/admins and agents on their assigned tickets',
+  );
+
+  // Service-role-only write tables: SELECT-only grants, zero authenticated write grants or policies
+  for (const table of ['calls', 'wallet_entries', 'webhook_events', 'tool_requests']) {
+    const grants = [
+      ...cleaned006.matchAll(
+        new RegExp(`grant\\s+([^;]+?)\\s+on\\s+table\\s+public\\.${table}\\s+to\\s+([^;]+);`, 'gi'),
+      ),
+    ];
+    assert.ok(grants.length >= 1, `${table} must carry an explicit authenticated SELECT grant`);
+    for (const [, privileges, grantee] of grants) {
+      assert.match(grantee.trim().toLowerCase(), /^authenticated$/, `${table} grant must target authenticated only`);
+      assert.deepEqual(
+        privileges.toLowerCase().replace(/\s+/g, ' ').split(',').map((p) => p.trim()),
+        ['select'],
+        `${table} must grant SELECT only to authenticated (service-role-only writes)`,
+      );
+    }
+    assert.ok(
+      !new RegExp(
+        `(insert|update|delete)[^;]*\\bon\\s+(table\\s+)?public\\.${table}\\b[^;]*to\\s+(anon|authenticated)`,
+        'i',
+      ).test(cleaned006),
+      `${table} must have no authenticated/anon INSERT/UPDATE/DELETE grant line`,
+    );
+    assert.ok(
+      !new RegExp(`create policy [a-z0-9_]+ on public\\.${table}\\s+for (insert|update|delete)`, 'i').test(cleaned006),
+      `${table} must have no insert/update/delete policy (service-role-only writes)`,
+    );
+  }
+
+  // anon holds no grant anywhere in 006
+  assert.ok(!/\bgrant\b[^;]*\banon\b/i.test(cleaned006), '006 must not grant any privilege to anon');
+
+  // v_wallet: authenticated SELECT only, anon revoked, security_invoker definition from 004 untouched
+  assert.match(
+    cleaned006,
+    /revoke all on table public\.v_wallet from public, anon, authenticated;/i,
+    'v_wallet must revoke all from public/anon/authenticated before granting SELECT',
+  );
+  assert.match(
+    cleaned006,
+    /grant select on table public\.v_wallet to authenticated;/i,
+    'v_wallet must grant authenticated SELECT so wallet_entries RLS gates the balance',
+  );
+  assert.match(migration006, /security_invoker/i, '006 must document v_wallet stays security_invoker from 004');
+  assert.ok(
+    !/create\s+(or\s+replace\s+)?view\s+public\.v_wallet/i.test(cleaned006),
+    '006 must not recreate v_wallet (security_invoker definition lives in 004)',
+  );
+
+  // No INSERT data rows in 006
+  assert.ok(!/\binsert\s+into\b/i.test(cleaned006), '006 must contain zero INSERT data rows');
+  assert.ok(!/^\s*insert\b/im.test(migration006), '006 must not start any line with INSERT');
 });

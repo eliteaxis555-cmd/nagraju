@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Day-0 Setup, Secure Schema & Seed Foundation
 status: executing
-stopped_at: Completed 01-02-PLAN.md
-last_updated: "2026-12-17T16:40:55.801Z"
+stopped_at: Completed 01-03-PLAN.md
+last_updated: "2026-12-17T17:06:25.483Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 01 execution started
-state_head: bab0efedb6fb4481cc7e6de238099a3cdaefc727
+state_head: f8eec711821ecbc5bceff4cf72115bf6dc39c743
 progress:
   total_phases: 9
   completed_phases: 0
   total_plans: 4
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-17)
 ## Current Position
 
 Phase: 01 (Day-0 Setup, Secure Schema & Seed Foundation) — EXECUTING
-Plan: 3 of 4
+Plan: 4 of 4
 Status: Ready to execute
 Last activity: 2026-12-17 — Phase 01 execution started
 
@@ -58,6 +58,7 @@ Progress: [░░░░░░░░░░] 0%
 |------|----------|-------|-------|
 | Phase 01 P01 | 12 min | 3 tasks | 9 files |
 | Phase 01 P02 | 6 min | 3 tasks | 5 files |
+| Phase 01 P03 | 11 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -85,6 +86,11 @@ Recent research corrections affecting current work (.planning/research/SUMMARY.m
 - [Phase 01]: v_wallet is created WITH (security_invoker = true) over wallet_entries and stays the security-invoker contrast case; calls stores starred_for_archive, nullable transfer_answered, visit_planned and last_event_at explicitly (D-12)
 - [Phase 01]: Monotonic guard is row-keep: enforce_monotonic_last_event_at() BEFORE UPDATE triggers on calls and contacts raise NOTICE and RETURN OLD when NEW.last_event_at < OLD.last_event_at
 - [Phase 01]: Verification snippets 9-14 use DO blocks with dynamic EXECUTE and exception when unique_violation so duplicate probes stay in the rolled-back transaction while keeping zero bare DDL/DML lines
+- [Phase 01]: Viewer denial is layered: 006 base SELECT policies exclude the viewer role on contacts/calls/followups and raw payload tables webhook_events/tool_requests; 007 owner-privileged masked views embed WHERE is_active_user() and a current_profile_role() CASE and are the only viewer phone path (never React masking)
+- [Phase 01]: profiles privileged columns (id, role, active) are guarded by the guard_profiles_privileged_columns() BEFORE UPDATE trigger (own full_name update stays allowed; service_role bypass via auth.role() = 'service_role')
+- [Phase 01]: calls, wallet_entries, webhook_events and tool_requests are service-role-only writes: SELECT-only authenticated grants and zero write policies/grants; v_wallet keeps its 004 security_invoker definition and gets authenticated SELECT with anon revoked
+- [Phase 01]: Masking rule: mask_phone_e164 maps NULL to NULL, fully asterisk-masks inputs of length 4 or less, and keeps the last 4 characters behind per-character asterisks for longer inputs; dialed_number is masked identically; mask_viewer_jsonb recursively masks strings under case-insensitive phone-like keys (phone|number|caller|callback|contact|mobile); branch phones stay unmasked as business numbers
+- [Phase 01]: RLS verification snippets 15-22 create rolled-back auth.users/profiles fixtures and simulate roles via RESET ROLE + set_config(request.jwt.claims) + SET LOCAL ROLE authenticated/anon with dynamic EXECUTE keeping zero bare DML lines
 
 ### Pending Todos
 
@@ -106,6 +112,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-17T16:40:55.626Z
-Stopped at: Completed 01-02-PLAN.md
+Last session: 2026-12-17T17:06:04.970Z
+Stopped at: Completed 01-03-PLAN.md
 Resume file: None

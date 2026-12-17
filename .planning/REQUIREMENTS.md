@@ -154,9 +154,9 @@
 
 ### Security, Compliance & Audit (SEC)
 
-- [ ] **SEC-01**: Row security is on for every table: signed-in active users read; managers/admins write contacts, tickets, follow-ups, branches, price list and settings; agents update assigned tickets and add notes; only the service role writes calls, wallet entries, webhook events and tool requests.
-- [ ] **SEC-02**: Viewers see phone numbers masked to the last 4 digits, enforced at the query layer.
-- [ ] **SEC-03**: Secrets (SARVAM_API_KEY, webhook signing secret, tool secret, CRON_SECRET) live in Edge Function secrets only, never in the browser or git; every function checks its auth (JWT + role for user functions, CRON_SECRET for cron, tool secret for live routes, signature for webhooks); all endpoints are idempotent.
+- [x] **SEC-01**: Row security is on for every table: signed-in active users read; managers/admins write contacts, tickets, follow-ups, branches, price list and settings; agents update assigned tickets and add notes; only the service role writes calls, wallet entries, webhook events and tool requests.
+- [x] **SEC-02**: Viewers see phone numbers masked to the last 4 digits, enforced at the query layer.
+- [x] **SEC-03**: Secrets (SARVAM_API_KEY, webhook signing secret, tool secret, CRON_SECRET) live in Edge Function secrets only, never in the browser or git; every function checks its auth (JWT + role for user functions, CRON_SECRET for cron, tool secret for live routes, signature for webhooks); all endpoints are idempotent.
 - [ ] **SEC-04**: Audit log records score overrides, wallet entries, settings changes, releases, exports and erasures; price and branch changes are logged to `catalog_changes`/`audit_log`.
 - [ ] **SEC-05**: India DPDP obligations are met: recording notice in the greeting, honour `do_not_call`, keep to callback hours, delete personal data on request, never request card/OTP/password.
 - [ ] **SEC-06**: The client-owned project trust boundary is mitigated: contract clause, a Sarvam workspace used only for this client, Sarvam usage alerts, and key rotation if the relationship ends.
@@ -336,9 +336,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | UI-12 | Phase 8 | Pending |
 | UI-13 | Phase 6 | Pending |
 | UI-14 | Phase 5 | Pending |
-| SEC-01 | Phase 1 | Pending |
-| SEC-02 | Phase 1 | Pending |
-| SEC-03 | Phase 1 | Pending |
+| SEC-01 | Phase 1 | Complete |
+| SEC-02 | Phase 1 | Complete |
+| SEC-03 | Phase 1 | Complete |
 | SEC-04 | Phase 9 | Pending |
 | SEC-05 | Phase 9 | Pending |
 | SEC-06 | Phase 1 | Pending |

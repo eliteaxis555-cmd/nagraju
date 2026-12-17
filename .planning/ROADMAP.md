@@ -35,7 +35,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A signed-in active viewer querying contacts/calls sees phone numbers masked to the last 4 digits, an inactive user is denied access, and only the service role can write calls, wallet entries, webhook events and tool requests
   4. Seeded branch and catalog rows carry `needs_confirmation` flags, and database tests prove the ticket, contact, follow-up and tool-request constraints plus the NULL-safe idempotency unique guards reject duplicate inserts
   5. A smoke run of the shared Sarvam client module and logging setup shows no phone numbers or transcripts in logs
-**Plans:** 2/4 plans executed
+**Plans:** 3/4 plans executed
 
 Plans:
 **Wave 1**
@@ -45,7 +45,7 @@ Plans:
 - [x] 01-02-PLAN.md — Full section-5 schema plus D-12 idempotency guards and monotonic triggers (TICKET-01, TICKET-10, FOLLOW-03, CALLER-03)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 01-03-PLAN.md — RLS policies, least-privilege grants and query-layer viewer masking views (SEC-01, SEC-02, SEC-03, SEC-06)
+- [x] 01-03-PLAN.md — RLS policies, least-privilege grants and query-layer viewer masking views (SEC-01, SEC-02, SEC-03, SEC-06)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 01-04-PLAN.md — Section-4 seed, final runbook/Day-0 checklist, [BLOCKING] manual SQL Editor apply (SEC-06, OPS-06, OPS-07, PRIV-04)
@@ -164,7 +164,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Day-0 Setup, Secure Schema & Seed Foundation | 2/4 | In Progress | - |
+| 1. Day-0 Setup, Secure Schema & Seed Foundation | 3/4 | In Progress | - |
 | 2. Staging Voice Agent & Test-Call Verification | 0/TBD | Not started | - |
 | 3. Atomic Post-Call Pipeline & Call Recording | 0/TBD | Not started | - |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 0/TBD | Not started | - |

@@ -3,19 +3,24 @@
  *
  * Policy (plan section 14, AGENT-16, D-14):
  *   - one module for every Sarvam REST call;
- *   - 15 second default timeout per attempt, enforced with AbortController;
- *     the timeout is injectable so tests stay fast;
+ *   - 15 second default timeout per attempt, enforced with AbortController
+ *     for both the request and the response body read; the timeout is
+ *     injectable so tests stay fast;
  *   - two retries with deterministic, jitter-free exponential backoff on
  *     429/5xx for safe calls (initial attempt + 2 retries = max 3 attempts).
  *     A 429 honours a Retry-After header (numeric seconds or HTTP-date) only
  *     when present and parseable, capped at the caller's timeout budget;
  *     absent/unparseable values fall back to exponential backoff. Timeouts
  *     and network throws are never retried;
- *   - explicit `idempotent` contract: non-POST methods are treated as safe to
- *     retry. POST defaults to `idempotent: false` and gets exactly one
- *     attempt (a duplicate create is worse than a surfaced error). A caller
- *     may pass `idempotent: true` only when re-issuing the POST is safe, in
- *     which case it gets the same 3-attempt ceiling;
+ *   - explicit `idempotent` contract: only the safe/idempotent methods GET,
+ *     HEAD, OPTIONS, PUT and DELETE are treated as safe to retry by default.
+ *     PATCH and POST are NOT retried unless the caller passes
+ *     `idempotent: true` (a duplicate create or replayed partial update is
+ *     worse than a surfaced error); a flagged call gets the same 3-attempt
+ *     ceiling;
+ *   - paths must be relative to https://apps.sarvam.ai: absolute URLs,
+ *     scheme-prefixed paths and protocol-relative paths are rejected before
+ *     any fetch so the API key can never be sent to another host;
  *   - concurrency: every attempt counter, timer and AbortController is local
  *     to one invocation — there is no module-level mutable state, so
  *     concurrent calls share nothing;
@@ -109,9 +114,30 @@ function defaultSleep(ms: number): Promise<void> {
 }
 
 function resolveUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) return path;
-  if (path.startsWith('/')) return `${SARVAM_BASE_URL}${path}`;
-  return `${SARVAM_BASE_URL}/${path}`;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('//')) {
+    throw new SarvamError(
+      'config',
+      'Sarvam path must be relative to https://apps.sarvam.ai',
+      null,
+      0,
+    );
+  }
+  return `${SARVAM_BASE_URL}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
+async function drainResponseBody(res: SarvamResponseLike): Promise<void> {
+  try {
+    if (typeof res.text === 'function') {
+      await res.text();
+      return;
+    }
+    const body = res.body as { cancel?: () => Promise<void> } | undefined;
+    if (body !== null && body !== undefined && typeof body.cancel === 'function') {
+      await body.cancel();
+    }
+  } catch {
+    // Best-effort drain: a failed body read must not mask the HTTP error.
+  }
 }
 
 function getResponseHeader(res: SarvamResponseLike, name: string): string | null {
@@ -204,10 +230,24 @@ export async function sarvamRequest<T = unknown>(
       ? options.timeoutMs
       : DEFAULT_TIMEOUT_MS;
 
-  const isPost = upperMethod === 'POST';
-  const canRetry = !isPost || options.idempotent === true;
+  const SAFE_TO_RETRY = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+  const canRetry = SAFE_TO_RETRY.has(upperMethod) || options.idempotent === true;
   const maxAttempts = canRetry ? MAX_ATTEMPTS : 1;
   const url = resolveUrl(String(path));
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new SarvamError('config', 'Sarvam URL could not be resolved', null, 0);
+  }
+  if (parsedUrl.origin !== SARVAM_BASE_URL) {
+    throw new SarvamError(
+      'config',
+      'Sarvam path must resolve to https://apps.sarvam.ai',
+      null,
+      0,
+    );
+  }
   const safePath = String(path);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -255,14 +295,43 @@ export async function sarvamRequest<T = unknown>(
       );
       throw new SarvamError(category, message, null, attempt);
     }
-    clearTimeout(timer);
 
     const status =
       typeof res.status === 'number' ? res.status : res.ok === true ? 200 : 0;
 
     if (status >= 200 && status < 300) {
-      return (await readResponseBody(res)) as T;
+      try {
+        return (await readResponseBody(res)) as T;
+      } catch {
+        const aborted = controller.signal.aborted;
+        safeLog(
+          aborted ? 'warn' : 'error',
+          aborted ? 'sarvam_request_timeout' : 'sarvam_request_network_error',
+          redactPii({
+            method: upperMethod,
+            path: safePath,
+            attempt,
+            maxAttempts,
+            timeoutMs,
+          }),
+        );
+        throw new SarvamError(
+          aborted ? 'timeout' : 'network',
+          aborted
+            ? `Sarvam request timed out after ${timeoutMs}ms`
+            : 'Sarvam request failed while reading the response body',
+          null,
+          attempt,
+        );
+      } finally {
+        clearTimeout(timer);
+      }
     }
+
+    // Non-2xx: drain/cancel the failed response body while the attempt timer
+    // still bounds it so sockets/streams are not left open on retry or throw.
+    await drainResponseBody(res);
+    clearTimeout(timer);
 
     if ((status === 429 || status >= 500) && canRetry && attempt < maxAttempts) {
       const exponentialDelayMs = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);

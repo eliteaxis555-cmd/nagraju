@@ -6,7 +6,8 @@
  *   - masks phone-keyed values with `maskPhoneForLog` (last 4 digits only),
  *   - replaces transcript-keyed values with `[redacted]`,
  *   - scrubs phone-like digit runs embedded in any string,
- *   - redacts secret/header-shaped keys.
+ *   - redacts secret/header-shaped keys, matching secret key substrings
+ *     (e.g. api_key, signing_secret, cron_secret, token, password).
  * Plain counts, ids and statuses are left intact.
  *
  * Erasable TypeScript only: no enums or namespaces, global console only.
@@ -18,7 +19,7 @@ const PHONE_KEY_RE =
   /(phone|mobile|msisdn|whatsapp|caller_number|contact_number|callback_number|dialed_number|destination_number|user_number|from_number|to_number|number)/i;
 const TRANSCRIPT_KEY_RE = /(transcript|en_text|indic_text|utterance|conversation)/i;
 const SECRET_KEY_RE =
-  /^(x-api-key|api[_-]?key|apikey|authorization|token|secret|password|credential)$/i;
+  /(secret|api[_-]?key|apikey|token|password|passwd|authorization|cookie|credential)/i;
 const HEADERS_KEY_RE = /^headers?$/i;
 
 /**
@@ -73,23 +74,32 @@ export function redactPii(value: unknown, seen: WeakSet<object> = new WeakSet())
   seen.add(value);
 
   if (Array.isArray(value)) {
-    return value.map((item) => redactPii(item, seen));
+    try {
+      return value.map((item) => redactPii(item, seen));
+    } finally {
+      seen.delete(value);
+    }
   }
 
   if (value instanceof Error) {
+    seen.delete(value);
     return { name: value.name, message: scrubString(value.message) };
   }
 
   const out: Record<string, unknown> = {};
-  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
-    const direct = redactKeyValue(key, raw);
-    if (direct !== undefined) {
-      out[key] = direct;
-    } else {
-      out[key] = redactPii(raw, seen);
+  try {
+    for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+      const direct = redactKeyValue(key, raw);
+      if (direct !== undefined) {
+        out[key] = direct;
+      } else {
+        out[key] = redactPii(raw, seen);
+      }
     }
+    return out;
+  } finally {
+    seen.delete(value);
   }
-  return out;
 }
 
 /**

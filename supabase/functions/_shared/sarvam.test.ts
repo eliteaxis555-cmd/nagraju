@@ -783,3 +783,282 @@ test('successful analytics-shaped responses carrying phone/transcript data are r
     }
   });
 });
+
+// --- Code-review hardening regression tests (WR-01, WR-02, WR-03, WR-08, IN-05) ---
+
+test('WR-01: timeout stays active through a stalled 2xx body read and yields a typed timeout SarvamError with redacted log', async () => {
+  const calls: Array<{ url: string; init: any }> = [];
+  const fetchImpl = (url: string, init: any) => {
+    calls.push({ url, init });
+    return Promise.resolve({
+      status: 200,
+      ok: true,
+      headers: {},
+      text: () =>
+        new Promise<string>((_resolve, reject) => {
+          init.signal.addEventListener('abort', () =>
+            reject(new Error(`aborted during body read ${FIXTURE_KEY} ${FIXTURE_PHONE}`)),
+          );
+        }),
+    });
+  };
+  const { delays, sleep } = createSleep();
+
+  await withCapturedLogs(async (lines) => {
+    await assert.rejects(
+      () =>
+        sarvamRequest('GET', '/api/v1/body-stall', null, FIXTURE_KEY, {
+          fetchImpl,
+          sleep,
+          timeoutMs: 15,
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof SarvamError);
+        assert.equal(err.category, 'timeout');
+        assert.equal(err.status, null);
+        assert.equal(err.attempts, 1);
+        const serialized = `${err.name} ${err.message} ${JSON.stringify(err)} ${String(err.stack ?? '')}`;
+        assert.ok(!serialized.includes(FIXTURE_KEY));
+        assert.ok(!serialized.includes('9876543210'));
+        return true;
+      },
+    );
+    assert.ok(lines.length >= 1);
+    assert.ok(lines.some((line) => line.includes('sarvam_request_timeout')));
+    for (const line of lines) {
+      assert.ok(!line.includes(FIXTURE_KEY));
+      assert.ok(!line.includes('9876543210'));
+      assert.ok(!line.includes('98765'));
+      assert.ok(!line.includes('43210'));
+    }
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.signal.aborted, true);
+  assert.deepEqual(delays, []);
+});
+
+test('WR-01: a 2xx body read rejection without abort becomes a typed network SarvamError with redacted log', async () => {
+  const calls: Array<{ url: string; init: any }> = [];
+  const fetchImpl = async (url: string, init: any) => {
+    calls.push({ url, init });
+    return {
+      status: 200,
+      ok: true,
+      headers: {},
+      text: async () => {
+        throw new Error(`socket closed mid-body ${FIXTURE_KEY} ${FIXTURE_PHONE}`);
+      },
+    };
+  };
+  const { delays, sleep } = createSleep();
+
+  await withCapturedLogs(async (lines) => {
+    await assert.rejects(
+      () =>
+        sarvamRequest('GET', '/api/v1/body-reject', null, FIXTURE_KEY, {
+          fetchImpl,
+          sleep,
+          timeoutMs: 1000,
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof SarvamError);
+        assert.equal(err.category, 'network');
+        assert.equal(err.status, null);
+        assert.equal(err.attempts, 1);
+        const serialized = `${err.name} ${err.message} ${JSON.stringify(err)} ${String(err.stack ?? '')}`;
+        assert.ok(!serialized.includes(FIXTURE_KEY));
+        assert.ok(!serialized.includes('9876543210'));
+        return true;
+      },
+    );
+    assert.ok(lines.length >= 1);
+    assert.ok(lines.some((line) => line.includes('sarvam_request_network_error')));
+    for (const line of lines) {
+      assert.ok(!line.includes(FIXTURE_KEY));
+      assert.ok(!line.includes('9876543210'));
+      assert.ok(!line.includes('98765'));
+      assert.ok(!line.includes('43210'));
+    }
+  });
+
+  assert.equal(calls.length, 1);
+  assert.deepEqual(delays, []);
+});
+
+test('WR-02: PATCH 500 is not retried by default (1 fetch) and retries only with idempotent: true; PUT stays retry-safe', async () => {
+  const patchDefault = createFetch([
+    { status: 500 },
+    { status: 200, body: { ok: true } },
+  ]);
+  const sleepDefault = createSleep();
+  await withCapturedLogs(async () => {
+    await assert.rejects(
+      () =>
+        sarvamRequest(
+          'PATCH',
+          '/api/app-authoring/v1/orgs/o/workspaces/w/deployments/dep-1',
+          { app_version: 2 },
+          FIXTURE_KEY,
+          { fetchImpl: patchDefault.fetchImpl, sleep: sleepDefault.sleep },
+        ),
+      (err: unknown) =>
+        err instanceof SarvamError &&
+        err.category === 'http' &&
+        err.status === 500 &&
+        err.attempts === 1,
+    );
+  });
+  assert.equal(patchDefault.calls.length, 1);
+  assert.deepEqual(sleepDefault.delays, []);
+
+  const patchIdempotent = createFetch([
+    { status: 500 },
+    { status: 500 },
+    { status: 200, body: { ok: true, version: 2 } },
+  ]);
+  const sleepIdempotent = createSleep();
+  await withCapturedLogs(async () => {
+    const result = await sarvamRequest(
+      'PATCH',
+      '/api/app-authoring/v1/orgs/o/workspaces/w/deployments/dep-1',
+      { app_version: 2 },
+      FIXTURE_KEY,
+      {
+        fetchImpl: patchIdempotent.fetchImpl,
+        sleep: sleepIdempotent.sleep,
+        idempotent: true,
+      },
+    );
+    assert.deepEqual(result, { ok: true, version: 2 });
+  });
+  assert.equal(patchIdempotent.calls.length, 3);
+  assert.equal(sleepIdempotent.delays.length, 2);
+
+  const putRetry = createFetch([
+    { status: 500 },
+    { status: 500 },
+    { status: 200, body: { ok: true } },
+  ]);
+  const sleepPut = createSleep();
+  await withCapturedLogs(async () => {
+    const result = await sarvamRequest('PUT', '/api/v1/resource', { a: 1 }, FIXTURE_KEY, {
+      fetchImpl: putRetry.fetchImpl,
+      sleep: sleepPut.sleep,
+    });
+    assert.deepEqual(result, { ok: true });
+  });
+  assert.equal(putRetry.calls.length, 3);
+  assert.equal(sleepPut.delays.length, 2);
+});
+
+test('WR-03: absolute URLs, scheme-prefixed paths and protocol-relative paths are rejected before any fetch; relative paths still work', async () => {
+  const badPaths = [
+    'https://evil.example/steal',
+    'http://evil.example/steal',
+    'HTTPS://evil.example/steal',
+    'javascript:alert(1)',
+    'ftp://evil.example/file',
+    '//evil.example/steal',
+  ];
+  for (const badPath of badPaths) {
+    let fetchCalled = false;
+    const fetchImpl = async () => {
+      fetchCalled = true;
+      return makeResponse(200, { ok: true });
+    };
+    const { sleep } = createSleep();
+    await assert.rejects(
+      () => sarvamRequest('GET', badPath, null, FIXTURE_KEY, { fetchImpl, sleep }),
+      (err: unknown) => {
+        assert.ok(err instanceof SarvamError);
+        assert.equal(err.category, 'config');
+        assert.equal(err.status, null);
+        const serialized = `${err.message} ${JSON.stringify(err)}`;
+        assert.ok(!serialized.includes(FIXTURE_KEY));
+        return true;
+      },
+    );
+    assert.equal(fetchCalled, false, `fetch must not be called for ${badPath}`);
+  }
+
+  const { calls, fetchImpl } = createFetch([{ status: 200, body: { ok: true } }]);
+  const { sleep } = createSleep();
+  const result = await sarvamRequest(
+    'GET',
+    'api/v1/relative-without-slash',
+    null,
+    FIXTURE_KEY,
+    { fetchImpl, sleep },
+  );
+  assert.deepEqual(result, { ok: true });
+  assert.equal(calls[0].url, 'https://apps.sarvam.ai/api/v1/relative-without-slash');
+});
+
+test('WR-08: redactPii and safeLog redact compound secret key names while non-secret keys stay intact', async () => {
+  const fixture = {
+    sarvam_api_key: 'sarvam-fixture-secret-001',
+    webhook_signing_secret: 'webhook-fixture-secret-002',
+    signing_secret: 'signing-fixture-secret-003',
+    tool_secret: 'tool-fixture-secret-004',
+    cron_secret: 'cron-fixture-secret-005',
+    x_api_key: 'xapi-fixture-secret-006',
+    passwd: 'passwd-fixture-secret-007',
+    cookie: 'cookie-fixture-secret-008',
+    matched_count: 4,
+    status: 'ok',
+    callback_requested: 'yes',
+  };
+  const redacted = redactPii(fixture) as any;
+  const serialized = JSON.stringify(redacted);
+  for (const key of [
+    'sarvam_api_key',
+    'webhook_signing_secret',
+    'signing_secret',
+    'tool_secret',
+    'cron_secret',
+    'x_api_key',
+    'passwd',
+    'cookie',
+  ]) {
+    assert.equal(redacted[key], '[redacted]', `${key} must be redacted`);
+  }
+  assert.equal(redacted.matched_count, 4);
+  assert.equal(redacted.status, 'ok');
+  assert.equal(redacted.callback_requested, 'yes');
+  assert.ok(!serialized.includes('fixture-secret'));
+
+  await withCapturedLogs(async (lines) => {
+    safeLog('info', 'secret_key_redaction_check', {
+      sarvam_api_key: 'sarvam-fixture-secret-001',
+      cron_secret: 'cron-fixture-secret-005',
+      matched_count: 4,
+      status: 'ok',
+    });
+    assert.equal(lines.length, 1);
+    const parsed = JSON.parse(lines[0]);
+    assert.equal(parsed.fields.sarvam_api_key, '[redacted]');
+    assert.equal(parsed.fields.cron_secret, '[redacted]');
+    assert.equal(parsed.fields.matched_count, 4);
+    assert.equal(parsed.fields.status, 'ok');
+    assert.ok(!lines[0].includes('fixture-secret'));
+  });
+});
+
+test('IN-05: redactPii redacts non-cyclic shared references normally and only marks true cycles as [Circular]', () => {
+  const shared = { phone: '+91 98765 43210', status: 'shared-ok' };
+  const cyclic: Record<string, unknown> = { phone: '+91 98765 43210', status: 'cycle-node' };
+  cyclic.self = cyclic;
+  const payload = { first: shared, second: shared, cyclic };
+  const redacted = redactPii(payload) as any;
+  assert.equal(redacted.first.status, 'shared-ok');
+  assert.equal(redacted.second.status, 'shared-ok');
+  assert.equal(redacted.first.phone, '****3210');
+  assert.equal(redacted.second.phone, '****3210');
+  assert.equal(redacted.cyclic.status, 'cycle-node');
+  assert.equal(redacted.cyclic.self, '[Circular]');
+  const serialized = JSON.stringify(redacted);
+  assert.ok(!serialized.includes('9876543210'));
+  assert.ok(!serialized.includes('98765'));
+  assert.ok(!serialized.includes('43210'));
+});

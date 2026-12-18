@@ -96,6 +96,26 @@ After pasting all eight files above, open `supabase/tests/phase1_verification.sq
 
 ---
 
+## Step 3 - Manual apply checkpoint response (recorded 2026-12-18)
+
+The user reported: **"done man i have pasted all the supabase tables and also verified"**. That is recorded here as a user-attested paste-and-verify only. No raw SQL Editor output was pasted back, so no value is invented and the Step 0 / Step 2 result cells above stay blank/pending until the outputs are supplied.
+
+| Item | Reported 2026-12-18 | Status |
+|---|---|---|
+| Migrations 001-008 pasted in order in Supabase SQL Editor | User-reported completed ("pasted all the supabase tables") | Attested - per-file success lines not supplied; expected result per file not independently confirmed |
+| `supabase/tests/phase1_verification.sql` run and passed (sections 1-27) | User-reported verified ("also verified") | Attested - verification outputs not pasted back (Step 2 result cells remain blank) |
+| Step 0 region `ap-south-1` confirmation | Not supplied | **OPEN** - confirm and record in Step 0 table |
+| Step 0 `server_version` and `pgcrypto` / `pg_cron` / `pg_net` `extversion` values | Not supplied | **OPEN** - record in Step 0 table |
+| D-06 / OPS-07 Sarvam plan tier | User-reported: **NOT Pro** - "normal" plan (PAYG, 4 concurrent calls) | **GAP OPEN (OPS-07)** - PAYG 4 concurrent is below the >=5-concurrent requirement. Action: upgrade to Sarvam Pro (10 concurrent) or higher before launch, or obtain explicit client acceptance of a lower volume. D-06 is NOT ticked as met. |
+| D-08 stored Sarvam webhook config referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets | Not reported | **OPEN** - create and confirm (confirm captured only; never paste the secret value) |
+| D-07 / OPS-06 hosting decision (Vercel Pro client-owned team vs free-commercial host; Hobby explicitly rejected) | Not reported | **OPEN** - record the decision |
+| D-05 Sarvam-side Vobiz connection wiring (Vobiz Auth ID/Token entered in Sarvam, voice application Answer/Hangup URLs, number on both sides, queuing disabled) + Vobiz KYC/number | Not reported | **OPEN** - complete and confirm |
+| SEC-06 usage alerts enabled on the client-only Sarvam workspace | Not reported | **OPEN** - enable and confirm |
+
+> Honest-resume note: the [BLOCKING] manual apply checkpoint was resumed on the user's verbal report only. The raw Step 0 outputs, verification outputs and the console confirmations above are still required to prove Phase 1 against the plan's acceptance criteria. Every open item stays open until explicitly confirmed - nothing is assumed or waved through.
+
+---
+
 ## Day-0 console checklist (user actions; D-05 to D-08, SEC-06)
 
 ### D-05 - Accounts, telephony and extensions
@@ -157,11 +177,11 @@ The client owns the Supabase project and can in principle reach functions and se
 
 | Item | Recorded value (fill in) |
 |---|---|
-| D-05 Vobiz KYC/number status + Sarvam-side Vobiz connection wiring (voice application URLs, Auth ID/Token entered in Sarvam, number on both sides, queuing disabled) | `__________________` |
-| D-06 Sarvam plan tier selected (must be Pro or higher, at least 5 concurrent) | `__________________` |
-| D-07 Hosting decision (`Vercel Pro client-owned team` or `free-commercial host`; Hobby rejected) | `__________________` |
-| D-08 Stored webhook config exists referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets (confirm captured only - never paste the value) | `__________________` |
-| SEC-06 Usage alerts enabled on the client-only Sarvam workspace | `__________________` |
+| D-05 Vobiz KYC/number status + Sarvam-side Vobiz connection wiring (voice application URLs, Auth ID/Token entered in Sarvam, number on both sides, queuing disabled) | **Not yet reported (OPEN)** - see Step 3 |
+| D-06 Sarvam plan tier selected (must be Pro or higher, at least 5 concurrent) | **User-reported 2026-12-18: NOT Pro - "normal" plan (PAYG, 4 concurrent) - OPS-07 GAP OPEN.** Upgrade to Pro (10 concurrent) or higher before launch, or obtain explicit client acceptance of lower volume (see Step 3) |
+| D-07 Hosting decision (`Vercel Pro client-owned team` or `free-commercial host`; Hobby rejected) | **Not yet reported (OPEN)** - decision not yet recorded; Hobby remains explicitly rejected (see Step 3) |
+| D-08 Stored webhook config exists referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets (confirm captured only - never paste the value) | **Not yet reported (OPEN)** - see Step 3 |
+| SEC-06 Usage alerts enabled on the client-only Sarvam workspace | **Not yet reported (OPEN)** - see Step 3 |
 
 ---
 

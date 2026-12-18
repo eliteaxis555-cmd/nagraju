@@ -1,14 +1,17 @@
 -- ============================================================================
--- Phase 1 verification snippets - core 001-002 objects only
+-- Phase 1 verification snippets - migrations 001-009 scope
 --
 -- NOT A MIGRATION. Run this file manually in Supabase Dashboard -> SQL Editor
--- AFTER pasting migrations 001 and 002 in the runbook order. Never add it to
--- the migration paste order.
+-- AFTER pasting all nine migrations 001-009 in the runbook order. Never add it
+-- to the migration paste order. All nine migrations are guarded and
+-- re-runnable; sections 1-27 below cover the 001-009 objects (extensions,
+-- enums, tables, helpers, idempotency guards, monotonic trigger, RLS/grants,
+-- masked views, profiles guard and seed rows).
 --
--- Everything runs inside BEGIN ... ROLLBACK; it is read-only and changes no
--- data. Each snippet is preceded by its expected output. Later plans append
--- their sections below (the role-simulated profiles/contacts read proving no
--- recursive-RLS error lands with the 006 policies in Plan 01-03).
+-- Everything runs inside one BEGIN ... ROLLBACK transaction; the final
+-- ROLLBACK discards the transaction so the run leaves no data behind. Probe
+-- rows and throwaway auth users/profiles created inside the transaction are
+-- rolled back too. Each snippet is preceded by its expected output.
 -- ============================================================================
 
 begin;
@@ -62,18 +65,37 @@ where n.nspname = 'public'
 order by c.relname;
 
 -- ----------------------------------------------------------------------------
--- 5. anon/authenticated privileges revoked on all three core tables (D-13)
--- Expected output: 6 rows (2 roles x 3 tables), every can_* column = false
+-- 5. anon has no privileges on the three core tables, and authenticated holds
+-- only the post-006 least-privilege grants (D-13)
+-- Expected output: two 3-row result sets -
+--   Result set 1 (anon): 3 rows (contacts, profiles, settings), every can_*
+--     column = false (can_select = false, can_insert = false,
+--     can_update = false, can_delete = false)
+--   Result set 2 (authenticated): 3 rows -
+--     profiles: can_select = true, can_insert = false, can_update = true,
+--       can_delete = false (SELECT + UPDATE only)
+--     settings: can_select = true, can_insert = true, can_update = true,
+--       can_delete = true
+--     contacts: can_select = true, can_insert = true, can_update = true,
+--       can_delete = true
 -- ----------------------------------------------------------------------------
 select t.table_name,
-       r.role_name,
-       has_table_privilege(r.role_name::name, 'public.' || t.table_name, 'SELECT') as can_select,
-       has_table_privilege(r.role_name::name, 'public.' || t.table_name, 'INSERT') as can_insert,
-       has_table_privilege(r.role_name::name, 'public.' || t.table_name, 'UPDATE') as can_update,
-       has_table_privilege(r.role_name::name, 'public.' || t.table_name, 'DELETE') as can_delete
+       'anon' as role_name,
+       has_table_privilege('anon', 'public.' || t.table_name, 'SELECT') as can_select,
+       has_table_privilege('anon', 'public.' || t.table_name, 'INSERT') as can_insert,
+       has_table_privilege('anon', 'public.' || t.table_name, 'UPDATE') as can_update,
+       has_table_privilege('anon', 'public.' || t.table_name, 'DELETE') as can_delete
 from unnest(array['profiles', 'settings', 'contacts']) as t(table_name)
-cross join unnest(array['anon', 'authenticated']) as r(role_name)
-order by t.table_name, r.role_name;
+order by t.table_name;
+
+select t.table_name,
+       'authenticated' as role_name,
+       has_table_privilege('authenticated', 'public.' || t.table_name, 'SELECT') as can_select,
+       has_table_privilege('authenticated', 'public.' || t.table_name, 'INSERT') as can_insert,
+       has_table_privilege('authenticated', 'public.' || t.table_name, 'UPDATE') as can_update,
+       has_table_privilege('authenticated', 'public.' || t.table_name, 'DELETE') as can_delete
+from unnest(array['profiles', 'settings', 'contacts']) as t(table_name)
+order by t.table_name;
 
 -- ----------------------------------------------------------------------------
 -- 6. contacts carries CALLER-03 shape plus D-12 visit_planned/last_event_at
@@ -348,7 +370,7 @@ begin
   execute $q$insert into public.profiles (id, full_name, role, active) values ('00000000-0000-4000-8000-000000000103', 'RLS Probe Manager', 'manager', true)$q$;
   execute $q$insert into public.profiles (id, full_name, role, active) values ('00000000-0000-4000-8000-000000000104', 'RLS Probe Agent', 'agent', true)$q$;
 
-  execute $q$insert into public.contacts (id, phone_e164, name, custom, score_breakdown) values ('00000000-0000-4000-8000-000000000201', '+919876543210', 'RLS Probe Contact', '{"phone":"+919876543210","note":"keep"}'::jsonb, '{"callback_number":"+919876543210","points":45}'::jsonb)$q$;
+  execute $q$insert into public.contacts (id, phone_e164, name, custom, score_breakdown) values ('00000000-0000-4000-8000-000000000201', '+919876543210', 'RLS Probe Contact', '{"phone":"+919876543210","note":"keep","phones":["+919876543210"],"callback_number":9876543210,"alternate_phone":"(040) 2755 1234","callback_requested":"yes","caller_name":"Ravi"}'::jsonb, '{"callback_number":"+919876543210","points":45}'::jsonb)$q$;
   execute $q$insert into public.calls (id, direction, interaction_id, contact_id, phone_e164, dialed_number, variables) values ('00000000-0000-4000-8000-000000000202', 'outbound', 'probe-rls-call-1', '00000000-0000-4000-8000-000000000201', '+919876543210', '+919800001234', '{"callback_number":"+919876543210","phone":"+919800001234","note":"keep-me","nested":{"mobile":"+919876543210","count":3}}'::jsonb)$q$;
   execute $q$insert into public.followups (id, contact_id, kind, status, mode, phone_e164) values ('00000000-0000-4000-8000-000000000203', '00000000-0000-4000-8000-000000000201', 'manual', 'scheduled', 'manual', '+919876543210')$q$;
 
@@ -533,11 +555,15 @@ select set_config('request.jwt.claims', '', true);
 -- ----------------------------------------------------------------------------
 -- 18. Viewer masked via views (dialed_number + variables via mask_viewer_jsonb)
 -- and manager full via views: '+919876543210' -> 9 asterisks + 3210,
--- '+919800001234' -> 9 asterisks + 1234; phone-like jsonb keys are masked,
--- non-phone-like keys pass through unchanged.
+-- '+919800001234' -> 9 asterisks + 1234; numeric phone 9876543210 ->
+-- 6 asterisks + 3210; '(040) 2755 1234' -> 11 asterisks + 1234. Phone-like
+-- jsonb keys mask strings, arrays, nested values and numbers; non-phone-like
+-- keys and non-phone-shaped text (callback_requested = 'yes',
+-- caller_name = 'Ravi') pass through unchanged.
 -- Expected output: viewer session NOTICEs -
 --   PASS: viewer masked phone via v_contacts_masked
 --   PASS: viewer masked custom via mask_viewer_jsonb in v_contacts_masked
+--   PASS: viewer JSON masking covers phone arrays, numeric phones and leading-( values while non-phone fields pass through
 --   PASS: viewer masked score_breakdown via mask_viewer_jsonb in v_contacts_masked
 --   PASS: viewer masked phone via v_calls_masked
 --   PASS: viewer masked dialed_number via v_calls_masked
@@ -569,8 +595,14 @@ begin
     raise exception 'FAIL: viewer phone via v_contacts_masked was %', v_phone;
   end if;
   if (v_custom ->> 'phone') = (repeat('*', 9) || '3210')
-     and (v_custom ->> 'note') = 'keep' then
+     and (v_custom ->> 'note') = 'keep'
+     and (v_custom -> 'phones' ->> 0) = (repeat('*', 9) || '3210')
+     and (v_custom ->> 'callback_number') = (repeat('*', 6) || '3210')
+     and (v_custom ->> 'alternate_phone') = (repeat('*', 11) || '1234')
+     and (v_custom ->> 'callback_requested') = 'yes'
+     and (v_custom ->> 'caller_name') = 'Ravi' then
     raise notice 'PASS: viewer masked custom via mask_viewer_jsonb in v_contacts_masked';
+    raise notice 'PASS: viewer JSON masking covers phone arrays, numeric phones and leading-( values while non-phone fields pass through';
   else
     raise exception 'FAIL: viewer custom masking mismatch: %', v_custom;
   end if;
@@ -630,7 +662,11 @@ begin
     into v_phone, v_custom
     from public.v_contacts_masked
    where id = '00000000-0000-4000-8000-000000000201';
-  if v_phone = '+919876543210' and (v_custom ->> 'phone') = '+919876543210' then
+  if v_phone = '+919876543210'
+     and (v_custom ->> 'phone') = '+919876543210'
+     and (v_custom -> 'phones' ->> 0) = '+919876543210'
+     and (v_custom ->> 'callback_number') = '9876543210'
+     and (v_custom ->> 'alternate_phone') = '(040) 2755 1234' then
     raise notice 'PASS: manager sees full contacts phone and custom via v_contacts_masked';
   else
     raise exception 'FAIL: manager contacts view mismatch: phone %, custom %', v_phone, v_custom;

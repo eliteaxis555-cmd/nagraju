@@ -43,7 +43,9 @@ order by extname;
 
 ## Step 1 - Paste order: migrations 001-009 (D-01, D-02)
 
-Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and run it. Do **one file at a time**: wait for its expected result before opening the next row. Each file is self-contained and re-runnable; **001 and 005 are safe to re-paste**, and **008 is idempotent by construction** (branch `ON CONFLICT (code) DO NOTHING`, catalog NULL-safe `NOT EXISTS`, settings `ON CONFLICT (id) DO UPDATE`), so re-pasting 008 leaves exactly 4 branches, 18 catalog rows and 1 settings row. **009 is also safe to re-paste** (`CREATE OR REPLACE FUNCTION`, `DROP TRIGGER IF EXISTS`, idempotent Finolex flag sync), and **007 is safe to re-paste** (`CREATE OR REPLACE FUNCTION` / `CREATE OR REPLACE VIEW`).
+Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and run it. Do **one file at a time**: wait for its expected result before opening the next row. Each file is self-contained and re-runnable: **001 and 005 are safe to re-paste**; **002/003/004/006** are guarded too (tables use `IF NOT EXISTS`, policies and triggers are dropped `IF EXISTS` first, functions use `CREATE OR REPLACE`); and **008 is idempotent by construction** (branch `ON CONFLICT (code) DO NOTHING`, catalog NULL-safe `NOT EXISTS`, settings `ON CONFLICT (id) DO UPDATE`), so re-pasting 008 leaves exactly 4 branches, 18 catalog rows and 1 settings row. **009 is also safe to re-paste** (`CREATE OR REPLACE FUNCTION`, `DROP TRIGGER IF EXISTS`, idempotent Finolex flag sync), and **007 is safe to re-paste** (`CREATE OR REPLACE FUNCTION` / `CREATE OR REPLACE VIEW`).
+
+> **Warning - 008 and 009 re-paste overwrite edits:** Because 008 refreshes settings through `ON CONFLICT (id) DO UPDATE SET scoring = excluded.scoring`, re-pasting `008_seed.sql` **overwrites any client-adjusted `settings.scoring`** back to the seed values. Re-pasting `009_catalog_audit_triggers.sql` **resets the Finolex `recommended` / `on_request` flags to `true`** (its Finolex sync UPDATE is unconditional). Do not re-paste 008 or 009 after the client adjusts scoring or Finolex flags unless you intend to reset them; take a backup first. Re-pasting 008 is **not** called harmless for that reason.
 
 | Order | Migration file | What it creates | Expected result |
 |---|---|---|---|
@@ -57,7 +59,11 @@ Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and
 | 8 | `supabase/migrations/008_seed.sql` | seed rows: 4 branches (`head_office`, `lighting`, `sanitary_plumbing`, `jaguar`), 18 catalog rows (6 wires + 12 switches), 1 settings row with scoring JSON; **zero** rows in `business_hours`, `holidays`, `staff_directory`, `rates` | `Success. No rows returned` — seed counts 4 branches / 18 catalog / 1 settings; empty tables stay empty |
 | 9 | `supabase/migrations/009_catalog_audit_triggers.sql` | catalog audit trigger (`catalog_items_audit_change` -> `public.catalog_changes`) and branch audit trigger (`branches_audit_change` -> `public.audit_log`), both bumping `settings.catalog_version`; idempotent Finolex `recommended` / `on_request` flag sync | `Success. No rows returned` — catalog/branch audit triggers + `catalog_version` bump created; Finolex flags synced |
 
-> **Alignment update (PDF audit):** `007_masked_views.sql` was updated so `mask_viewer_jsonb()` masks only phone-shaped values under phone-like keys (non-phone values such as `callback_requested = 'yes'` or `caller_name = 'Ravi'` now pass through unchanged for viewers). `CREATE OR REPLACE FUNCTION` makes re-pasting 007 safe: on an existing project, **re-paste 007**, then **paste the new 009** last. `008_seed.sql` also carries the Finolex `recommended = true, on_request = true` flags for fresh projects; on an existing database the same flags are synced by 009's idempotent UPDATE, so 008 does not need re-pasting there (re-pasting 008 is harmless).
+> **Alignment update (PDF audit):** `007_masked_views.sql` was updated so `mask_viewer_jsonb()` masks only phone-shaped values under phone-like keys (non-phone values such as `callback_requested = 'yes'` or `caller_name = 'Ravi'` now pass through unchanged for viewers). `CREATE OR REPLACE FUNCTION` makes re-pasting 007 safe: on an existing project, **re-paste 007**, then **paste the new 009** last. `008_seed.sql` also carries the Finolex `recommended = true, on_request = true` flags for fresh projects; on an existing database the same flags are synced by 009's idempotent UPDATE, so 008 does not need re-pasting there - but note re-pasting 008 would overwrite client-adjusted `settings.scoring` (`ON CONFLICT (id) DO UPDATE`), and re-pasting 009 resets Finolex `recommended`/`on_request` to `true`.
+
+> **Code-review alignment update (2026-12-18):** `006_rls_and_grants.sql` now adds a SQL-Editor owner bypass on the profiles privileged-column guard (`current_user in ('postgres', 'supabase_admin')`; PostgREST/API writers still hit the guard) plus explicit sequence hardening (sequences revoked from public/anon/authenticated; authenticated holds USAGE + SELECT only). `007_masked_views.sql` now masks phone-shaped values under phone-like keys through arrays, nested objects and JSON numbers (strings and numbers), trims values with a leading `(` allowed, and extends phone-like keys with `whatsapp`/`msisdn`/`tel` while non-phone values such as `callback_requested = 'yes'` or `caller_name = 'Ravi'` still pass through unchanged. All three are safe/idempotent: on an existing hosted database, **re-paste `006_rls_and_grants.sql`**, **re-paste `007_masked_views.sql`**, and **paste `009_catalog_audit_triggers.sql`**.
+>
+> **Profiles role/active changes (SQL Editor):** To promote/demote a user or change `profiles.active`, run the UPDATE in **SQL Editor** as the project owner (`postgres`); the guard trigger's owner bypass allows it. API writers (PostgREST roles `authenticated`/`anon`/`service_role`) never run as `postgres` and still hit the guard.
 
 > The verification SQL file in the next step is **not a migration** and must **never** be added to this paste order.
 
@@ -65,7 +71,7 @@ Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and
 
 ## Step 2 - Run the verification snippets (D-02, D-03)
 
-After pasting all nine files above, open `supabase/tests/phase1_verification.sql` in **SQL Editor**, paste the whole file and run it top to bottom. Everything is wrapped in `BEGIN ... ROLLBACK;` and changes no data. Each snippet is preceded by its expected output; compare every result, fill in the result column below, and paste any mismatch (or verbatim error) back before Phase 1 is treated as complete.
+After pasting all nine files above, open `supabase/tests/phase1_verification.sql` in **SQL Editor**, paste the whole file and run it top to bottom. Everything is wrapped in one `BEGIN ... ROLLBACK;` transaction; the final rollback discards the transaction so it changes no data, including the probe rows and throwaway auth users/profiles created inside the transaction. Each snippet is preceded by its expected output; compare every result, fill in the result column below, and paste any mismatch (or verbatim error) back before Phase 1 is treated as complete.
 
 | Verification snippet | Expected output | Your result (fill in) |
 |---|---|---|
@@ -73,7 +79,7 @@ After pasting all nine files above, open `supabase/tests/phase1_verification.sql
 | 2. Six section-5 enum types present in `public` | 6 rows with the section-5 labels | `__________` |
 | 3. Core tables present | 3 rows: `contacts`, `profiles`, `settings` | `__________` |
 | 4. RLS enabled on all three core tables | 3 rows, all `relrowsecurity = true` | `__________` |
-| 5. anon/authenticated privileges revoked (D-13) | 6 rows, every `can_*` column `false` | `__________` |
+| 5. anon no privileges / authenticated least-privilege grants (D-13) | 2 result sets (3 rows each): `anon` every `can_*` column `false` on `profiles`, `settings`, `contacts`; `authenticated` `SELECT` + `UPDATE` only on `profiles` (`can_insert = false`, `can_delete = false`) and `SELECT` + `INSERT` + `UPDATE` + `DELETE` on `settings` and `contacts` | `__________` |
 | 6. `contacts` carries CALLER-03 + `visit_planned`/`last_event_at` | 23 rows; `score` default `0`; `band` nullable; `visit_planned` NOT NULL default `false` | `__________` |
 | 7. Helpers are SECURITY DEFINER with pinned empty `search_path` | 2 rows, `prosecdef = true`, `proconfig` shows the pinned `search_path` | `__________` |
 | 8. Helper smoke with no profile (`auth.uid()` is NULL) | 1 row: `role = NULL`, `active = false`; no error raised | `__________` |
@@ -86,7 +92,7 @@ After pasting all nine files above, open `supabase/tests/phase1_verification.sql
 | 15. Anon denied | 4 NOTICEs: anon SELECT on `contacts`, `calls`, `v_wallet`, `v_contacts_masked` denied (`permission denied`) | `__________` |
 | 16. Inactive profile denied | 2 NOTICEs: inactive profile read zero rows from `contacts` base table and from `v_contacts_masked` | `__________` |
 | 17. Raw viewer base-table SELECT denied | Viewer: 5 NOTICEs (0 rows on `contacts`, `calls`, `followups`, `webhook_events`, `tool_requests`); manager: 3 NOTICEs (base read of `contacts`, raw read of `webhook_events`, raw read of `tool_requests` succeeded) | `__________` |
-| 18. Viewer masked via views | Viewer: 7 NOTICEs (masked phone/custom/score_breakdown via `v_contacts_masked`; phone/dialed_number/variables via `v_calls_masked`; phone via `v_followups_masked`); manager: 3 NOTICEs (full phone/custom; full phone/dialed_number/variables; full phone) | `__________` |
+| 18. Viewer masked via views | Viewer: 8 NOTICEs (masked phone/custom/score_breakdown via `v_contacts_masked`, including nested JSON phone arrays, numeric phones, leading-`(` values and non-phone passthrough; phone/dialed_number/variables via `v_calls_masked`; phone via `v_followups_masked`); manager: 3 NOTICEs (full phone/custom; full phone/dialed_number/variables; full phone) | `__________` |
 | 19. Role-simulated profiles read without recursion | 2 NOTICEs (own row = 1, contacts read succeeded) and **no** "infinite recursion detected in policy" error | `__________` |
 | 20. Agent assigned-only ticket update | 2 NOTICEs: unassigned update affects 0 rows; assigned update affects 1 row | `__________` |
 | 21. Authenticated INSERT into service-role-only tables denied | 4 NOTICEs: INSERT into `calls`, `wallet_entries`, `webhook_events`, `tool_requests` denied (`permission denied ...`) | `__________` |
@@ -105,13 +111,13 @@ The user reported: **"done man i have pasted all the supabase tables and also ve
 
 | Item | Reported 2026-12-18 | Status |
 |---|---|---|
-| Migrations 001-009 pasted in order in Supabase SQL Editor | User-reported completed for 001-008 ("pasted all the supabase tables"); updated 007 re-paste + new 009 still pending (see Step 1 alignment note) | Partially attested - per-file success lines not supplied; expected result per file not independently confirmed; 009 not yet run |
+| Migrations 001-009 pasted in order in Supabase SQL Editor | User-reported completed for 001-008 ("pasted all the supabase tables"); updated 007 re-paste + new 009 still pending (see Step 1 alignment note). Code-review follow-up (2026-12-18): existing hosted DB should re-paste `006_rls_and_grants.sql` (owner bypass + sequence grants), re-paste `007_masked_views.sql` (strengthened masking) and paste `009_catalog_audit_triggers.sql` - all safe/idempotent. | Partially attested - per-file success lines not supplied; expected result per file not independently confirmed; 006 re-paste, 007 re-paste and 009 still pending |
 | `supabase/tests/phase1_verification.sql` run and passed (sections 1-27) | User-reported verified ("also verified") | Attested - verification outputs not pasted back (Step 2 result cells remain blank) |
 | Step 0 region `ap-south-1` confirmation | Not supplied | **OPEN** - confirm and record in Step 0 table |
 | Step 0 `server_version` and `pgcrypto` / `pg_cron` / `pg_net` `extversion` values | Not supplied | **OPEN** - record in Step 0 table |
-| D-06 / OPS-07 Sarvam plan tier | User-reported: **NOT Pro** - "normal" plan (PAYG, 4 concurrent calls) | **GAP OPEN (OPS-07)** - PAYG 4 concurrent is below the >=5-concurrent requirement. Action: upgrade to Sarvam Pro (10 concurrent) or higher before launch, or obtain explicit client acceptance of a lower volume. D-06 is NOT ticked as met. |
-| D-08 stored Sarvam webhook config referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets | Not reported | **OPEN** - create and confirm (confirm captured only; never paste the secret value) |
-| D-07 / OPS-06 hosting decision (Vercel Pro client-owned team vs free-commercial host; Hobby explicitly rejected) | Not reported | **OPEN** - record the decision |
+| D-06 / OPS-07 Sarvam plan tier | User-reported 2026-12-18: **NOT Pro** - staying on "normal" PAYG and declined any upgrade ("no Pro nothing"). PAYG allows 4 concurrent calls, below the >=5-concurrent requirement; a 5th simultaneous caller is rejected. | **OPS-07 USER-ACCEPTED LIMITATION / DEVIATION - NOT MET.** No Pro upgrade will be purchased; recorded as a user-accepted deviation from the >=5-concurrent target. D-06 is NOT ticked as met. |
+| D-08 / T-1-13 stored Sarvam webhook config referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets | User replied 2026-12-18: **"Not yet — do it now"** - creating the stored webhook config now. | **OPEN / pending confirmation** - needs confirmation that a stored webhook config referenced by `webhook_id` exists and that the one-time signing secret was captured into Edge Function secrets (confirm captured only; never paste the secret value). |
+| D-07 / OPS-06 hosting decision (Vercel Pro client-owned team vs free-commercial host; Hobby explicitly rejected) | User replied 2026-12-18: everything must stay **free-tier** ($0 hosting); mentioned Vercel free tier (Hobby). | **OPEN (OPS-06)** - user requires $0 hosting; Vercel Hobby is licensed for non-commercial use only and is **NOT acceptable** for this client business per plan. OPS-06 remains OPEN until a free-commercial host at $0 (e.g. Cloudflare Pages free) is chosen; if user insists on Vercel free/Hobby, it is a known licence-risk deviation. Hobby remains explicitly rejected. |
 | D-05 Sarvam-side Vobiz connection wiring (Vobiz Auth ID/Token entered in Sarvam, voice application Answer/Hangup URLs, number on both sides, queuing disabled) + Vobiz KYC/number | Not reported | **OPEN** - complete and confirm |
 | SEC-06 usage alerts enabled on the client-only Sarvam workspace | Not reported | **OPEN** - enable and confirm |
 
@@ -139,6 +145,8 @@ The user reported: **"done man i have pasted all the supabase tables and also ve
 - [ ] Select **Sarvam Pro (10 concurrent calls) or higher** before launch. The plan targets at least 5 concurrent call lines; **PAYG (4 concurrent) is below target** and is not acceptable - the boundary is at least 5 concurrent: Pro (10) satisfies it, PAYG (4) fails it.
 - [ ] Selected tier (record): `__________________`
 
+> **User answer (2026-12-18):** "no Pro nothing" - declined any upgrade; staying on PAYG / "normal" (4 concurrent calls). Recorded as a **user-accepted limitation/deviation**: a 5th simultaneous caller is rejected; no Pro upgrade. **OPS-07 is NOT met and is not ticked.**
+
 ### D-07 - Commercial hosting decision (record only; no deployment this phase) (OPS-06)
 
 The static Next.js export stays **host-neutral** either way. Vercel Hobby is licensed for non-commercial use only and is **explicitly rejected**. Record one of:
@@ -152,6 +160,8 @@ The static Next.js export stays **host-neutral** either way. Vercel Hobby is lic
 | Hobby rejected (licence: non-commercial only) | `[x] Hobby explicitly rejected` |
 | Owner / date recorded | `__________________` |
 
+> **User answer (2026-12-18):** Everything must stay **free-tier ($0 hosting)**; user mentioned Vercel free tier (Hobby). The $0 requirement is recorded, but Vercel Hobby is licensed for **non-commercial use only** and is **NOT acceptable** for this client business per plan. **OPS-06 remains OPEN** until a free-commercial host at $0 (for example Cloudflare Pages free) is chosen; if the user insists on Vercel free/Hobby, record it as a known licence-risk deviation.
+
 No deployment happens in Phase 1; settle this before the client's number is forwarded (OPS-06). The identical static export must run unchanged on whichever host is recorded.
 
 ### D-08 - Stored Sarvam webhook config and one-time signing secret (secret names only)
@@ -164,6 +174,8 @@ No deployment happens in Phase 1; settle this before the client's number is forw
   - `CRON_SECRET` - generated by the developer for pg_cron job headers (Phase 8 jobs)
 - [ ] Record the webhook config id (not a secret) in project notes for Phase 3: `__________________`
 - [ ] Confirm the one-time signing secret was **captured only** - never paste or commit its value.
+
+> **User answer (2026-12-18):** "Not yet — do it now" - the user is creating the stored webhook config now. **Status remains OPEN / pending confirmation:** confirm that a stored config referenced by `webhook_id` exists and that the one-time signing secret was captured into Edge Function secrets (confirm captured only; never paste the secret value).
 
 The `webhook-sarvam` function itself arrives in Phase 3; do not test signed deliveries in Phase 1.
 
@@ -181,9 +193,9 @@ The client owns the Supabase project and can in principle reach functions and se
 | Item | Recorded value (fill in) |
 |---|---|
 | D-05 Vobiz KYC/number status + Sarvam-side Vobiz connection wiring (voice application URLs, Auth ID/Token entered in Sarvam, number on both sides, queuing disabled) | **Not yet reported (OPEN)** - see Step 3 |
-| D-06 Sarvam plan tier selected (must be Pro or higher, at least 5 concurrent) | **User-reported 2026-12-18: NOT Pro - "normal" plan (PAYG, 4 concurrent) - OPS-07 GAP OPEN.** Upgrade to Pro (10 concurrent) or higher before launch, or obtain explicit client acceptance of lower volume (see Step 3) |
-| D-07 Hosting decision (`Vercel Pro client-owned team` or `free-commercial host`; Hobby rejected) | **Not yet reported (OPEN)** - decision not yet recorded; Hobby remains explicitly rejected (see Step 3) |
-| D-08 Stored webhook config exists referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets (confirm captured only - never paste the value) | **Not yet reported (OPEN)** - see Step 3 |
+| D-06 Sarvam plan tier selected (must be Pro or higher, at least 5 concurrent) | **User-reported 2026-12-18: NOT Pro - staying on PAYG / "normal" (4 concurrent) and declined any upgrade ("no Pro nothing"). OPS-07 recorded as user-accepted limitation/deviation (NOT met): a 5th simultaneous caller is rejected; no Pro upgrade (see Step 3)** |
+| D-07 Hosting decision (`Vercel Pro client-owned team` or `free-commercial host`; Hobby rejected) | **User-reported 2026-12-18: requires $0 hosting (free-tier) and mentioned Vercel free tier (Hobby); Hobby is non-commercial-only and NOT acceptable for this business - OPS-06 OPEN until a free-commercial host at $0 (e.g. Cloudflare Pages free) is chosen; insisting on Vercel free is a known licence-risk deviation. Hobby remains explicitly rejected (see Step 3)** |
+| D-08 Stored webhook config exists referenced by `webhook_id` + one-time signing secret captured into Edge Function secrets (confirm captured only - never paste the value) | **User replied 2026-12-18: "Not yet — do it now" - creating now; OPEN pending confirmation that stored config referenced by `webhook_id` exists and one-time signing secret was captured (confirm captured only - never paste the value) (see Step 3)** |
 | SEC-06 Usage alerts enabled on the client-only Sarvam workspace | **Not yet reported (OPEN)** - see Step 3 |
 
 ---

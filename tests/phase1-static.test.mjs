@@ -1003,11 +1003,17 @@ test('migration 007 defines mask_phone_e164, mask_viewer_jsonb and owner-privile
     'mask_phone_e164 must keep the last 4 characters behind asterisks for longer inputs',
   );
 
-  // mask_viewer_jsonb(jsonb): recursive walk, phone-like key rule, NULL in -> NULL out
+  // mask_viewer_jsonb(jsonb) + internal phone-subtree helper: recursive walk,
+  // phone-like key context carried through arrays/nested objects and numbers, NULL in -> NULL out
   assert.match(cleaned007, /create or replace function public\.mask_viewer_jsonb\(p_value jsonb\)\s+returns jsonb/i);
+  assert.match(
+    cleaned007,
+    /create or replace function public\.mask_viewer_jsonb_phone_value\(p_value jsonb\)\s+returns jsonb/i,
+  );
   const jsonbStart = compact007.indexOf('createorreplacefunctionpublic.mask_viewer_jsonb(p_valuejsonb)');
   assert.ok(jsonbStart >= 0, 'mask_viewer_jsonb(jsonb) must be CREATE OR REPLACE');
-  const jsonbStmt = compact007.slice(jsonbStart, compact007.indexOf('$$;', jsonbStart) + 3);
+  const jsonbEnd = compact007.indexOf('$$;', jsonbStart) + 3;
+  const jsonbStmt = compact007.slice(jsonbStart, jsonbEnd);
   assert.ok(jsonbStmt.includes('ifp_valueisnullthenreturnnull;'), 'mask_viewer_jsonb must return NULL for NULL input');
   for (const token of [
     'jsonb_typeof',
@@ -1016,12 +1022,51 @@ test('migration 007 defines mask_phone_e164, mask_viewer_jsonb and owner-privile
     'jsonb_build_object',
     'jsonb_build_array',
     'lower(v_key)',
-    "~'(phone|number|caller|callback|contact|mobile)'",
-    'public.mask_phone_e164',
+    "~'(phone|number|caller|callback|contact|mobile|whatsapp|msisdn|tel)'",
+    'public.mask_viewer_jsonb_phone_value',
     'public.mask_viewer_jsonb',
   ]) {
     assert.ok(jsonbStmt.includes(token), `mask_viewer_jsonb must contain ${token}`);
   }
+
+  const subtreeStart = compact007.indexOf(
+    'createorreplacefunctionpublic.mask_viewer_jsonb_phone_value(p_valuejsonb)',
+  );
+  assert.ok(subtreeStart >= 0, 'mask_viewer_jsonb_phone_value(jsonb) must be CREATE OR REPLACE');
+  const subtreeStmt = compact007.slice(subtreeStart, compact007.indexOf('$$;', subtreeStart) + 3);
+  assert.ok(
+    subtreeStmt.includes('ifp_valueisnullthenreturnnull;'),
+    'mask_viewer_jsonb_phone_value must return NULL for NULL input',
+  );
+  for (const token of [
+    'jsonb_typeof',
+    'jsonb_each',
+    'jsonb_array_elements',
+    'jsonb_build_object',
+    'jsonb_build_array',
+    "btrim(p_value#>>'{}')",
+    "when'string'then",
+    "when'number'then",
+    'to_jsonb(public.mask_phone_e164(v_text))',
+    'public.mask_viewer_jsonb_phone_value',
+  ]) {
+    assert.ok(subtreeStmt.includes(token), `mask_viewer_jsonb_phone_value must contain ${token}`);
+  }
+  assert.match(
+    cleaned007,
+    /v_text ~ '\^\[\+\(0-9\]\[0-9\(\) \.\-\]\{4,\}\$'/,
+    'phone subtree helper must trim and allow a leading ( in the phone-shaped regex',
+  );
+  assert.match(
+    cleaned007,
+    /revoke all on function public\.mask_viewer_jsonb_phone_value\(jsonb\) from public;/i,
+    'phone subtree helper must revoke EXECUTE from public',
+  );
+  assert.match(
+    cleaned007,
+    /grant execute on function public\.mask_viewer_jsonb_phone_value\(jsonb\) to authenticated, anon, service_role;/i,
+    'phone subtree helper must grant EXECUTE to authenticated, anon and service_role',
+  );
 
   // All three masked views present, owner-privileged, embedded is_active_user() gate + viewer CASE
   const viewNames = ['v_contacts_masked', 'v_calls_masked', 'v_followups_masked'];
@@ -1681,22 +1726,58 @@ test('no migration, runbook, verification file or test file contains a secret-as
   }
 });
 
-test('migration 007 mask_viewer_jsonb masks only phone-shaped values under phone-like keys', () => {
-  const fnStart = migration007.indexOf('create or replace function public.mask_viewer_jsonb');
-  const fnEnd = migration007.indexOf('revoke all on function public.mask_viewer_jsonb');
-  assert.ok(fnStart >= 0 && fnEnd > fnStart, 'mask_viewer_jsonb function block must exist');
-  const fn = migration007.slice(fnStart, fnEnd);
+test('migration 007 mask_viewer_jsonb masks phone-shaped values under phone-like keys including arrays, nested objects and numbers', () => {
+  const mainStart = migration007.indexOf('create or replace function public.mask_viewer_jsonb(p_value jsonb)');
+  const helperStart = migration007.indexOf(
+    'create or replace function public.mask_viewer_jsonb_phone_value(p_value jsonb)',
+  );
+  const mainRevoke = migration007.indexOf('revoke all on function public.mask_viewer_jsonb(jsonb)');
+  const helperRevoke = migration007.indexOf(
+    'revoke all on function public.mask_viewer_jsonb_phone_value',
+  );
+  assert.ok(mainStart >= 0 && mainRevoke > mainStart, 'mask_viewer_jsonb function block must exist');
+  assert.ok(
+    helperStart >= 0 && helperRevoke > helperStart && helperRevoke < mainStart,
+    'mask_viewer_jsonb_phone_value helper must be defined before mask_viewer_jsonb',
+  );
+  const mainFn = migration007.slice(mainStart, mainRevoke);
+  const helperFn = migration007.slice(helperStart, helperRevoke);
+
   assert.match(
-    fn,
-    /\(v_elem #>> '\{\}'\)\s*~\s*'\^\[\+0-9\]\[0-9\(\) \.\-\]\{4,\}\$'/,
-    'mask_viewer_jsonb must guard masking on a phone-shaped value regex',
+    mainFn,
+    /lower\(v_key\) ~ '\(phone\|number\|caller\|callback\|contact\|mobile\|whatsapp\|msisdn\|tel\)'/,
+    'mask_viewer_jsonb must keep the extended phone-like key match',
   );
   assert.match(
-    fn,
-    /lower\(v_key\) ~ '\(phone\|number\|caller\|callback\|contact\|mobile\)'/,
-    'mask_viewer_jsonb must keep the phone-like key match',
+    mainFn,
+    /public\.mask_viewer_jsonb_phone_value\(v_elem\)/,
+    'phone-like keys must enter phone-context subtree masking',
   );
-  assert.match(fn, /public\.mask_viewer_jsonb\(v_elem\)/, 'non-phone-shaped values must recurse through unchanged');
+  assert.match(mainFn, /public\.mask_viewer_jsonb\(v_elem\)/, 'non-phone-like subtrees must recurse unchanged');
+
+  assert.match(
+    helperFn,
+    /btrim\(p_value #>> '\{\}'\)/,
+    'phone subtree helper must trim scalar values before the phone-shaped test',
+  );
+  assert.match(
+    helperFn,
+    /v_text ~ '\^\[\+\(0-9\]\[0-9\(\) \.\-\]\{4,\}\$'/,
+    'phone subtree helper must allow a leading ( in the phone-shaped value regex',
+  );
+  assert.match(helperFn, /when 'string' then/, 'phone subtree helper must mask phone-shaped strings');
+  assert.match(helperFn, /when 'number' then/, 'phone subtree helper must mask phone-shaped JSON numbers');
+  assert.match(
+    helperFn,
+    /to_jsonb\(public\.mask_phone_e164\(v_text\)\)/,
+    'phone subtree helper must mask through mask_phone_e164',
+  );
+  assert.match(
+    helperFn,
+    /public\.mask_viewer_jsonb_phone_value\(v_elem\)/,
+    'phone subtree helper must recurse through arrays and nested objects',
+  );
+
   assert.match(migration007, /phone-shaped/i, '007 header comment must document the phone-shaped-value rule');
   for (const example of ['callback_requested', 'caller_name', 'callback_time_text']) {
     assert.ok(migration007.includes(example), `007 header comment must document example ${example}`);
@@ -1977,4 +2058,34 @@ test('runbook rejects inline-URL webhook configs for signed delivery and forbids
   assert.match(runbook, /inline\s+`url`\s+deliveries are unsigned/i);
   assert.match(runbook, /do \*\*not\*\* satisfy signed delivery/i);
   assert.match(runbook, /No deployment happens in Phase 1/i);
+});
+
+test('code-review hardening: 006 owner bypass + sequence grants, snippet 5 anon/authenticated split, gitignore .env family, log.ts substring secret keys', () => {
+  assert.ok(
+    migration006.includes("current_user in ('postgres', 'supabase_admin')"),
+    '006 profiles guard must include the SQL-Editor owner bypass for postgres/supabase_admin',
+  );
+  assert.match(
+    stripSqlComments(migration006),
+    /revoke all on all sequences in schema public from public, anon, authenticated;/i,
+    '006 must revoke sequence privileges from public/anon/authenticated',
+  );
+  assert.match(
+    stripSqlComments(migration006),
+    /grant usage, select on all sequences in schema public to authenticated;/i,
+    '006 must grant USAGE + SELECT on sequences to authenticated only',
+  );
+  assert.ok(
+    verificationSql.includes("'anon' as role_name") &&
+      verificationSql.includes("'authenticated' as role_name"),
+    'verification snippet 5 must split anon (all false) from authenticated (least-privilege grants) expectations',
+  );
+  assert.match(gitignore, /^\.env\.\*$/m, '.gitignore must ignore all .env.* variants');
+  assert.match(gitignore, /^!\.env\.example$/m, '.gitignore must allow .env.example');
+  const secretDecl = logTs.match(/const SECRET_KEY_RE =[\s\S]*?;/);
+  assert.ok(secretDecl, 'SECRET_KEY_RE declaration must exist');
+  assert.ok(!/^\/\^/.test(secretDecl[0]), 'SECRET_KEY_RE must match key substrings, not be anchored');
+  for (const token of ['secret', 'api[_-]?key', 'token', 'password', 'cookie']) {
+    assert.ok(secretDecl[0].includes(token), `SECRET_KEY_RE must include ${token}`);
+  }
 });

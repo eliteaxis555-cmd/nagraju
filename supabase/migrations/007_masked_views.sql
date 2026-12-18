@@ -40,18 +40,21 @@
 --     destination number - on outbound callback calls that is the customer's
 --     own callback number - so it is never a safe pass-through.
 --   mask_viewer_jsonb(jsonb): NULL in gives NULL out; objects and arrays are
---     walked recursively at any depth; a string value is masked ONLY when
---     both conditions hold: (1) its object key is phone-like (key name
---     matching case-insensitively any of: phone, number, caller, callback,
---     contact, mobile - e.g. callback_number), and (2) the value itself is
---     phone-shaped (starts with + or a digit and contains only digits, +,
---     parentheses, spaces, dots and hyphens, at least 5 characters). Such a
---     value is replaced by mask_phone_e164(value). Non-phone-shaped values
---     under phone-like keys pass through unchanged, so callback_requested =
---     'yes', caller_name = 'Ravi' and callback_time_text = 'tomorrow 5pm'
---     are never mangled for viewers. All other values pass through
---     unchanged. Applied for viewers to calls.variables and to the contacts
---     jsonb columns custom and score_breakdown.
+--     walked recursively at any depth. A phone-like object key (case-
+--     insensitive substring match on any of: phone, number, caller, callback,
+--     contact, mobile, whatsapp, msisdn, tel - e.g. callback_number) switches
+--     its subtree into phone context: every string or numeric scalar inside
+--     that subtree (array elements and nested-object values included) is
+--     replaced by mask_phone_e164(value) when, after trimming, the value is
+--     phone-shaped (starts with +, a digit or a leading (, and contains only
+--     digits, +, parentheses, spaces, dots and hyphens, at least 5
+--     characters). JSON numbers are masked through their text form.
+--     Non-phone-shaped values under phone-like keys pass through unchanged,
+--     so callback_requested = 'yes', caller_name = 'Ravi' and
+--     callback_time_text = 'tomorrow 5pm' are never mangled for viewers. All
+--     values under non-phone-like keys pass through unchanged. Applied for
+--     viewers to calls.variables and to the contacts jsonb columns custom and
+--     score_breakdown.
 --
 -- Branch phone numbers in branches/staff_directory are business numbers, not
 -- caller PII, and stay unmasked.
@@ -92,14 +95,82 @@ revoke all on function public.mask_phone_e164(text) from public;
 grant execute on function public.mask_phone_e164(text) to authenticated, anon, service_role;
 
 -- ----------------------------------------------------------------------------
+-- mask_viewer_jsonb_phone_value(jsonb)
+--   Internal helper: walks an object/array subtree already known to sit under
+--   a phone-like key and masks every string/number scalar that is
+--   phone-shaped after trimming (leading +, digit or ( allowed; length >= 5).
+--   Non-phone-shaped text (e.g. 'yes', 'Ravi', 'tomorrow 5pm') passes through
+--   unchanged. JSON numbers are masked through their text form. NULL in ->
+--   NULL out.
+-- ----------------------------------------------------------------------------
+create or replace function public.mask_viewer_jsonb_phone_value(p_value jsonb)
+returns jsonb
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_result jsonb;
+  v_key text;
+  v_elem jsonb;
+  v_text text;
+begin
+  if p_value is null then
+    return null;
+  end if;
+
+  case jsonb_typeof(p_value)
+    when 'object' then
+      v_result := '{}'::jsonb;
+      for v_key, v_elem in
+        select key, value from jsonb_each(p_value)
+      loop
+        v_result := v_result || jsonb_build_object(
+          v_key,
+          public.mask_viewer_jsonb_phone_value(v_elem)
+        );
+      end loop;
+      return v_result;
+    when 'array' then
+      v_result := '[]'::jsonb;
+      for v_elem in
+        select value from jsonb_array_elements(p_value)
+      loop
+        v_result := v_result || jsonb_build_array(
+          public.mask_viewer_jsonb_phone_value(v_elem)
+        );
+      end loop;
+      return v_result;
+    when 'string' then
+      v_text := btrim(p_value #>> '{}');
+      if v_text ~ '^[+(0-9][0-9() .-]{4,}$' then
+        return to_jsonb(public.mask_phone_e164(v_text));
+      end if;
+      return p_value;
+    when 'number' then
+      v_text := btrim(p_value #>> '{}');
+      if v_text ~ '^[+(0-9][0-9() .-]{4,}$' then
+        return to_jsonb(public.mask_phone_e164(v_text));
+      end if;
+      return p_value;
+    else
+      return p_value;
+  end case;
+end;
+$$;
+
+revoke all on function public.mask_viewer_jsonb_phone_value(jsonb) from public;
+grant execute on function public.mask_viewer_jsonb_phone_value(jsonb) to authenticated, anon, service_role;
+
+-- ----------------------------------------------------------------------------
 -- mask_viewer_jsonb(jsonb)
---   Recursive walk of objects and arrays at any depth. A string value is
---   replaced by mask_phone_e164(value) only when its object key matches
+--   Recursive walk of objects and arrays at any depth. A key matching
 --   case-insensitively any of phone, number, caller, callback, contact,
---   mobile AND the value is phone-shaped (starts with + or a digit and uses
---   only digits, +, parentheses, spaces, dots and hyphens, length >= 5).
---   Non-phone-shaped strings under those keys pass through unchanged; every
---   other value passes through unchanged. NULL in -> NULL out.
+--   mobile, whatsapp, msisdn, tel switches its entire value subtree into
+--   phone context (mask_viewer_jsonb_phone_value), so arrays and nested
+--   objects under phone-like keys are masked too and JSON-number phone
+--   scalars are handled. Values under non-phone-like keys pass through
+--   unchanged (ISO dates in timestamps remain untouched). NULL in -> NULL out.
 -- ----------------------------------------------------------------------------
 create or replace function public.mask_viewer_jsonb(p_value jsonb)
 returns jsonb
@@ -122,12 +193,10 @@ begin
       for v_key, v_elem in
         select key, value from jsonb_each(p_value)
       loop
-        if jsonb_typeof(v_elem) = 'string'
-           and lower(v_key) ~ '(phone|number|caller|callback|contact|mobile)'
-           and (v_elem #>> '{}') ~ '^[+0-9][0-9() .-]{4,}$' then
+        if lower(v_key) ~ '(phone|number|caller|callback|contact|mobile|whatsapp|msisdn|tel)' then
           v_result := v_result || jsonb_build_object(
             v_key,
-            public.mask_phone_e164(v_elem #>> '{}')
+            public.mask_viewer_jsonb_phone_value(v_elem)
           );
         else
           v_result := v_result || jsonb_build_object(

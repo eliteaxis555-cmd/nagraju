@@ -15,6 +15,11 @@
 --                    UPDATE trigger rejects id/role/active changes by a
 --                    non-manager on any row (including their own), with a
 --                    service_role bypass via auth.role() = 'service_role'.
+--                    It also bypasses for current_user in ('postgres',
+--                    'supabase_admin') so the project owner can change
+--                    profiles.role/active in the SQL Editor; PostgREST runs
+--                    as authenticator then SETs ROLE authenticated/anon/
+--                    service_role, so API writers never reach that bypass.
 --   settings       - active users read; managers/admins write.
 --   rates, agents, agent_versions, business_hours, holidays, branches,
 --   catalog_items, staff_directory
@@ -57,7 +62,10 @@
 -- Every read policy is gated on public.is_active_user() so inactive or
 -- signed-out users match no rows (no grace window). A viewer receives caller
 -- phone numbers only through the masked views in 007 (query-layer masking,
--- never React). anon holds no privileges anywhere.
+-- never React). anon holds no privileges anywhere: tables, views and
+-- sequences are all revoked from public/anon/authenticated first, and
+-- sequences created by bigserial/serial columns grant only USAGE + SELECT to
+-- authenticated (so inserts into bigserial tables allowed by policy work).
 --
 -- Re-runnable: every policy is dropped IF EXISTS first and recreated; the
 -- trigger is dropped IF EXISTS first; REVOKE/GRANT statements are idempotent
@@ -93,14 +101,18 @@ create policy profiles_update_managers on public.profiles
 -- caller is an admin/manager. A plain own-row UPDATE policy plus the table
 -- UPDATE grant cannot separate own-row writers from managers, so this trigger
 -- (not column grants) carries the rule. service_role bypasses it so Edge
--- Functions keep working.
+-- Functions keep working, and current_user in ('postgres', 'supabase_admin')
+-- bypasses it so the project owner can promote/demote/deactivate profiles in
+-- the SQL Editor (PostgREST never runs as postgres, so API writers still hit
+-- the guard).
 create or replace function public.guard_profiles_privileged_columns()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
-  if auth.role() = 'service_role' then
+  if auth.role() = 'service_role'
+     or current_user in ('postgres', 'supabase_admin') then
     return new;
   end if;
   if new.id is distinct from old.id
@@ -620,6 +632,14 @@ grant select on table public.notifications to authenticated;
 
 revoke all on table public.audit_log from public, anon, authenticated;
 grant select on table public.audit_log to authenticated;
+
+-- Sequences created by bigserial/serial columns are separate grant objects.
+-- Revoke ALL from public/anon/authenticated and grant only USAGE + SELECT to
+-- authenticated so inserts into bigserial tables allowed by policy still work
+-- while anon holds no nextval privilege. service_role keeps platform defaults
+-- untouched. Re-runnable (REVOKE/GRANT are idempotent).
+revoke all on all sequences in schema public from public, anon, authenticated;
+grant usage, select on all sequences in schema public to authenticated;
 
 -- v_wallet keeps the WITH (security_invoker = true) definition from 004, so
 -- wallet_entries RLS (wallet_entries_select_active, is_active_user()) gates

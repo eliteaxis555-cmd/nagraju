@@ -1,0 +1,178 @@
+{
+  "phase": "02",
+  "knowledge_source": "supabase/staging/staging-data.example.json",
+  "config_source": "supabase/agent/staging/staging-config.json",
+  "catalog_version": 1,
+  "knowledge_warnings": [
+    "NO_CONFIRMED_BRANCHES",
+    "NO_CONFIRMED_PRICES",
+    "NO_WIRE_NOTES_CONFIRMED",
+    "HOURS_NOT_ENTERED",
+    "TRANSFER_OFF"
+  ],
+  "config_warnings": [
+    "GREETING_WORDING_PENDING_CLIENT",
+    "LANGUAGES_NOT_SET",
+    "START_LANGUAGE_NOT_SET",
+    "MAX_CALL_LENGTH_STAGING_VALUE",
+    "BUSINESS_NAME_NOT_SET",
+    "TRANSFERS_OFF"
+  ],
+  "config_errors": [],
+  "counts": {
+    "included_total": 0,
+    "included_branches": 0,
+    "included_catalog": 0,
+    "excluded_total": 22,
+    "excluded_branches": 4,
+    "excluded_catalog": 18
+  },
+  "included": [],
+  "excluded": [
+    {
+      "type": "branch",
+      "ref": "branch:head_office",
+      "label": "Head office",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "branch",
+      "ref": "branch:lighting",
+      "label": "Lighting branch",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "branch",
+      "ref": "branch:sanitary_plumbing",
+      "label": "Sanitary and plumbing branch",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "branch",
+      "ref": "branch:jaguar",
+      "label": "Jaguar exclusive store",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Anchor:Penta Zen",
+      "label": "Anchor Penta Zen",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Anchor:Roma Urban",
+      "label": "Anchor Roma Urban",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Anchor:Ziva",
+      "label": "Anchor Ziva",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Legrand:Allzy",
+      "label": "Legrand Allzy",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Legrand:Arteor",
+      "label": "Legrand Arteor",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Legrand:Lyncus",
+      "label": "Legrand Lyncus",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Legrand:Mylinc",
+      "label": "Legrand Mylinc",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Legrand:Myrius",
+      "label": "Legrand Myrius",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Panasonic:row-9",
+      "label": "Panasonic",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Schneider:Livia",
+      "label": "Schneider Livia",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Schneider:Unica Pure",
+      "label": "Schneider Unica Pure",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:switches:Schneider:Zencelo",
+      "label": "Schneider Zencelo",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:wires:Finolex:row-13",
+      "label": "Finolex",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:wires:Polycab:Etira",
+      "label": "Polycab Etira",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:wires:Polycab:Greenplus",
+      "label": "Polycab Greenplus",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:wires:Polycab:Optima",
+      "label": "Polycab Optima",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:wires:Polycab:Suprema",
+      "label": "Polycab Suprema",
+      "reason": "needs_confirmation"
+    },
+    {
+      "type": "catalog",
+      "ref": "catalog:wires:Vijaya:row-18",
+      "label": "Vijaya",
+      "reason": "needs_confirmation"
+    }
+  ],
+  "version_ids": [
+    "v1-hook-off",
+    "v2-hook-on"
+  ],
+  "generated_files": [
+    "knowledge-block-v1.md",
+    "knowledge-preview.md",
+    "knowledge-manifest.json",
+    "agent-instructions-v1-hook-off.md",
+    "agent-instructions-v2-hook-on.md",
+    "output-variables.json",
+    "package-manifest.json"
+  ]
+}

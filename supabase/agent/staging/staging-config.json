@@ -1,0 +1,15 @@
+{
+  "business_name": null,
+  "languages": [],
+  "start_language": null,
+  "greeting_wording": null,
+  "greeting_default": "Namaste, cheppandi. This is an AI assistant, and this call may be recorded. How can I help you?",
+  "max_call_length_min": 15,
+  "max_call_length_client_confirmed": false,
+  "ticket_tool": "not_installed",
+  "transfer": {
+    "enabled": false,
+    "number": null,
+    "hours": null
+  }
+}

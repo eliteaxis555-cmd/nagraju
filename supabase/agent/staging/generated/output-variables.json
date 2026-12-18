@@ -1,0 +1,213 @@
+{
+  "version": "phase2-v1",
+  "variables": [
+    {
+      "name": "call_intent",
+      "type": "enum",
+      "values": [
+        "branch_info",
+        "product_enquiry",
+        "price_enquiry",
+        "house_construction",
+        "purchase_visit",
+        "callback_request",
+        "complaint",
+        "other"
+      ],
+      "description": "Caller's primary reason for calling"
+    },
+    {
+      "name": "call_outcome",
+      "type": "enum",
+      "values": [
+        "info_given",
+        "ticket_created",
+        "callback_requested",
+        "visit_planned",
+        "transferred",
+        "message_taken",
+        "abandoned",
+        "spam",
+        "other"
+      ],
+      "description": "How the call ended from the agent point of view"
+    },
+    {
+      "name": "product_category",
+      "type": "enum",
+      "values": [
+        "wires",
+        "switches",
+        "lighting",
+        "sanitary_plumbing",
+        "fans_appliances",
+        "jaguar",
+        "other",
+        "none"
+      ],
+      "description": "Product category the caller asked about (none when not applicable)"
+    },
+    {
+      "name": "brand",
+      "type": "string",
+      "description": "Brand the caller asked about"
+    },
+    {
+      "name": "series",
+      "type": "string",
+      "description": "Series or model the caller asked about"
+    },
+    {
+      "name": "quantity_text",
+      "type": "string",
+      "description": "Quantity the caller mentioned, in the caller's words"
+    },
+    {
+      "name": "customer_name",
+      "type": "string",
+      "description": "Caller's name when supplied"
+    },
+    {
+      "name": "site_place",
+      "type": "string",
+      "description": "Place of construction for house-construction calls"
+    },
+    {
+      "name": "site_in_vizag",
+      "type": "enum",
+      "values": [
+        "yes",
+        "no",
+        "unknown"
+      ],
+      "description": "Whether the construction site is in Vizag (unknown when unsure or unasked)"
+    },
+    {
+      "name": "estimate_required",
+      "type": "enum",
+      "values": [
+        "yes",
+        "no",
+        "not_asked"
+      ],
+      "description": "Whether a cost estimate was wanted"
+    },
+    {
+      "name": "requirements_text",
+      "type": "string",
+      "description": "Product requirements for the construction"
+    },
+    {
+      "name": "visit_branch",
+      "type": "enum",
+      "values": [
+        "head_office",
+        "lighting",
+        "sanitary_fans_appliances",
+        "jaguar",
+        "unsure",
+        "none"
+      ],
+      "description": "Branch the caller plans to visit"
+    },
+    {
+      "name": "visit_time_text",
+      "type": "string",
+      "description": "Caller's words for when they plan to visit"
+    },
+    {
+      "name": "quoted_items",
+      "type": "string",
+      "description": "Every price the agent stated (series, price, unit)"
+    },
+    {
+      "name": "ticket_needed",
+      "type": "enum",
+      "values": [
+        "yes",
+        "no"
+      ],
+      "description": "Whether the decision table calls for a ticket"
+    },
+    {
+      "name": "ticket_type",
+      "type": "enum",
+      "values": [
+        "estimate_request",
+        "product_followup",
+        "complaint",
+        "callback",
+        "other"
+      ],
+      "description": "Type of ticket required"
+    },
+    {
+      "name": "ticket_summary",
+      "type": "string",
+      "description": "Short summary for the ticket"
+    },
+    {
+      "name": "unanswered_question",
+      "type": "string",
+      "description": "Anything the agent could not answer"
+    },
+    {
+      "name": "sentiment",
+      "type": "enum",
+      "values": [
+        "positive",
+        "neutral",
+        "negative"
+      ],
+      "description": "Caller sentiment"
+    },
+    {
+      "name": "urgency",
+      "type": "enum",
+      "values": [
+        "high",
+        "normal",
+        "low"
+      ],
+      "description": "Call urgency"
+    },
+    {
+      "name": "callback_requested",
+      "type": "enum",
+      "values": [
+        "yes",
+        "no"
+      ],
+      "description": "Whether the caller asked for a callback"
+    },
+    {
+      "name": "callback_time_text",
+      "type": "string",
+      "description": "Caller's words for the callback time, in English"
+    },
+    {
+      "name": "callback_datetime",
+      "type": "string",
+      "description": "Best-effort ISO 8601 IST callback time with a +05:30 offset"
+    },
+    {
+      "name": "callback_number",
+      "type": "string",
+      "description": "Callback number only if different from the calling number"
+    },
+    {
+      "name": "do_not_call",
+      "type": "enum",
+      "values": [
+        "yes",
+        "no"
+      ],
+      "description": "Whether the caller asked not to be called"
+    },
+    {
+      "name": "call_summary",
+      "type": "string",
+      "description": "One-sentence summary of the call"
+    }
+  ]
+}

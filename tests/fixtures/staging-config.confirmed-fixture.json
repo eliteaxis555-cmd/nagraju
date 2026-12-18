@@ -1,0 +1,17 @@
+{
+  "_fixture_only": true,
+  "_note": "SYNTHETIC TEST FIXTURE ONLY - not client data. Never used as a CLI default and never written into committed generated outputs. Proves config validation and instruction generation in tests/phase2-agent-package.test.mjs.",
+  "business_name": "Fixture Staging Business",
+  "languages": ["Telugu", "Hindi", "English"],
+  "start_language": "Telugu",
+  "greeting_wording": "Namaste, this is the AI assistant for Fixture Staging Business. This call may be recorded. Cheppandi, how can I help you?",
+  "greeting_default": "Namaste, cheppandi. This is an AI assistant, and this call may be recorded. How can I help you?",
+  "max_call_length_min": 20,
+  "max_call_length_client_confirmed": true,
+  "ticket_tool": "not_installed",
+  "transfer": {
+    "enabled": false,
+    "number": null,
+    "hours": null
+  }
+}

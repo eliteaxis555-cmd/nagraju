@@ -670,3 +670,41 @@ test('429 honours a parseable Retry-After header capped by the timeout budget, a
   });
   assert.deepEqual(absentSleep.delays, [250]);
 });
+
+test('behaviour 8: PHONE_KEY_RE masks callback_number and number keys in redactPii and safeLog while non-phone fields stay intact', async () => {
+  const fixture = {
+    callback_number: '+919032510011',
+    number: '9876543210',
+    callback_requested: 'yes',
+    caller_name: 'Ravi',
+    status: 'ok',
+    count: 2,
+  };
+  const redacted = redactPii(fixture) as any;
+  assert.equal(redacted.callback_number, '****0011');
+  assert.equal(redacted.number, '****3210');
+  assert.equal(redacted.callback_requested, 'yes');
+  assert.equal(redacted.caller_name, 'Ravi');
+  assert.equal(redacted.status, 'ok');
+  assert.equal(redacted.count, 2);
+  const serialized = JSON.stringify(redacted);
+  assert.ok(!serialized.includes('9032510011'));
+  assert.ok(!serialized.includes('9876543210'));
+
+  await withCapturedLogs(async (lines) => {
+    safeLog('info', 'callback_redaction_check', {
+      callback_number: '+919032510011',
+      number: '9876543210',
+      callback_requested: 'yes',
+      caller_name: 'Ravi',
+    });
+    assert.equal(lines.length, 1);
+    const parsed = JSON.parse(lines[0]);
+    assert.equal(parsed.fields.callback_number, '****0011');
+    assert.equal(parsed.fields.number, '****3210');
+    assert.equal(parsed.fields.callback_requested, 'yes');
+    assert.equal(parsed.fields.caller_name, 'Ravi');
+    assert.ok(!lines[0].includes('9032510011'));
+    assert.ok(!lines[0].includes('9876543210'));
+  });
+});

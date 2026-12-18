@@ -41,9 +41,9 @@ order by extname;
 
 ---
 
-## Step 1 - Paste order: migrations 001-008 (D-01, D-02)
+## Step 1 - Paste order: migrations 001-009 (D-01, D-02)
 
-Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and run it. Do **one file at a time**: wait for its expected result before opening the next row. Each file is self-contained and re-runnable; **001 and 005 are safe to re-paste**, and **008 is idempotent by construction** (branch `ON CONFLICT (code) DO NOTHING`, catalog NULL-safe `NOT EXISTS`, settings `ON CONFLICT (id) DO UPDATE`), so re-pasting 008 leaves exactly 4 branches, 18 catalog rows and 1 settings row.
+Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and run it. Do **one file at a time**: wait for its expected result before opening the next row. Each file is self-contained and re-runnable; **001 and 005 are safe to re-paste**, and **008 is idempotent by construction** (branch `ON CONFLICT (code) DO NOTHING`, catalog NULL-safe `NOT EXISTS`, settings `ON CONFLICT (id) DO UPDATE`), so re-pasting 008 leaves exactly 4 branches, 18 catalog rows and 1 settings row. **009 is also safe to re-paste** (`CREATE OR REPLACE FUNCTION`, `DROP TRIGGER IF EXISTS`, idempotent Finolex flag sync), and **007 is safe to re-paste** (`CREATE OR REPLACE FUNCTION` / `CREATE OR REPLACE VIEW`).
 
 | Order | Migration file | What it creates | Expected result |
 |---|---|---|---|
@@ -55,6 +55,9 @@ Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and
 | 6 | `supabase/migrations/006_rls_and_grants.sql` | RLS policies and least-privilege grants on all 23 tables, `profiles` privileged-column guard trigger, `v_wallet` authenticated SELECT | `Success. No rows returned` — policies/grants created |
 | 7 | `supabase/migrations/007_masked_views.sql` | `mask_phone_e164`, `mask_viewer_jsonb`; owner-privileged masked views `v_contacts_masked`, `v_calls_masked`, `v_followups_masked` with SELECT-only grants | `Success. No rows returned` — masked views created |
 | 8 | `supabase/migrations/008_seed.sql` | seed rows: 4 branches (`head_office`, `lighting`, `sanitary_plumbing`, `jaguar`), 18 catalog rows (6 wires + 12 switches), 1 settings row with scoring JSON; **zero** rows in `business_hours`, `holidays`, `staff_directory`, `rates` | `Success. No rows returned` — seed counts 4 branches / 18 catalog / 1 settings; empty tables stay empty |
+| 9 | `supabase/migrations/009_catalog_audit_triggers.sql` | catalog audit trigger (`catalog_items_audit_change` -> `public.catalog_changes`) and branch audit trigger (`branches_audit_change` -> `public.audit_log`), both bumping `settings.catalog_version`; idempotent Finolex `recommended` / `on_request` flag sync | `Success. No rows returned` — catalog/branch audit triggers + `catalog_version` bump created; Finolex flags synced |
+
+> **Alignment update (PDF audit):** `007_masked_views.sql` was updated so `mask_viewer_jsonb()` masks only phone-shaped values under phone-like keys (non-phone values such as `callback_requested = 'yes'` or `caller_name = 'Ravi'` now pass through unchanged for viewers). `CREATE OR REPLACE FUNCTION` makes re-pasting 007 safe: on an existing project, **re-paste 007**, then **paste the new 009** last. `008_seed.sql` also carries the Finolex `recommended = true, on_request = true` flags for fresh projects; on an existing database the same flags are synced by 009's idempotent UPDATE, so 008 does not need re-pasting there (re-pasting 008 is harmless).
 
 > The verification SQL file in the next step is **not a migration** and must **never** be added to this paste order.
 
@@ -62,7 +65,7 @@ Paste each file into **Supabase Dashboard -> SQL Editor** in the order below and
 
 ## Step 2 - Run the verification snippets (D-02, D-03)
 
-After pasting all eight files above, open `supabase/tests/phase1_verification.sql` in **SQL Editor**, paste the whole file and run it top to bottom. Everything is wrapped in `BEGIN ... ROLLBACK;` and changes no data. Each snippet is preceded by its expected output; compare every result, fill in the result column below, and paste any mismatch (or verbatim error) back before Phase 1 is treated as complete.
+After pasting all nine files above, open `supabase/tests/phase1_verification.sql` in **SQL Editor**, paste the whole file and run it top to bottom. Everything is wrapped in `BEGIN ... ROLLBACK;` and changes no data. Each snippet is preceded by its expected output; compare every result, fill in the result column below, and paste any mismatch (or verbatim error) back before Phase 1 is treated as complete.
 
 | Verification snippet | Expected output | Your result (fill in) |
 |---|---|---|
@@ -102,7 +105,7 @@ The user reported: **"done man i have pasted all the supabase tables and also ve
 
 | Item | Reported 2026-12-18 | Status |
 |---|---|---|
-| Migrations 001-008 pasted in order in Supabase SQL Editor | User-reported completed ("pasted all the supabase tables") | Attested - per-file success lines not supplied; expected result per file not independently confirmed |
+| Migrations 001-009 pasted in order in Supabase SQL Editor | User-reported completed for 001-008 ("pasted all the supabase tables"); updated 007 re-paste + new 009 still pending (see Step 1 alignment note) | Partially attested - per-file success lines not supplied; expected result per file not independently confirmed; 009 not yet run |
 | `supabase/tests/phase1_verification.sql` run and passed (sections 1-27) | User-reported verified ("also verified") | Attested - verification outputs not pasted back (Step 2 result cells remain blank) |
 | Step 0 region `ap-south-1` confirmation | Not supplied | **OPEN** - confirm and record in Step 0 table |
 | Step 0 `server_version` and `pgcrypto` / `pg_cron` / `pg_net` `extversion` values | Not supplied | **OPEN** - record in Step 0 table |
@@ -185,6 +188,31 @@ The client owns the Supabase project and can in principle reach functions and se
 
 ---
 
+## Client questions checklist (plan section 21 - "Questions for the client")
+
+These are the 16 open questions from the technical plan section 21 ("Questions for the client"). Confirm what was read from the handwritten script (questions 1-4), then collect the things the script does not say (questions 5-16). Every item stays **OPEN** until the client's answer is recorded in project notes; answers feed later phases (business hours, languages, pricing rules, transfer/callback rules, tickets, routing and digest settings).
+
+| # | Question | Status | Owner |
+|---|---|---|---|
+| 1 | The head office address (the chowk name, the city), its phone number, and which products it sells. | `[ ]` OPEN | Client - pending |
+| 2 | The phone numbers of the lighting branch, the sanitary and plumbing branch, and the Jaguar store, and the exact location of each (the note with the words after and beside). | `[ ]` OPEN | Client - pending |
+| 3 | The spelling of each switch series, and every price. | `[ ]` OPEN | Client - pending |
+| 4 | The boxed note about purchase and visit: what the agent should say and ask. | `[ ]` OPEN | Client - pending |
+| 5 | Opening hours of each branch, weekly closed days and holidays. | `[ ]` OPEN | Client - pending |
+| 6 | The languages callers use, and which one the agent should start with. | `[ ]` OPEN | Client - pending |
+| 7 | The unit of each price (per module, per piece, other) and whether prices include GST. How often prices change, and who updates them. | `[ ]` OPEN | Client - pending |
+| 8 | Wires: should the agent give any prices? What should it ask (size, number of coils)? What to say about Vijaya and Panasonic, and about other brands such as Havells? | `[ ]` OPEN | Client - pending |
+| 9 | House construction: what the note means by if Vizag, what to do for sites elsewhere, and how quickly an estimate request should be answered. | `[ ]` OPEN | Client - pending |
+| 10 | Transfers: who takes them, at what number, at what hours, and in which situations. | `[ ]` OPEN | Client - pending |
+| 11 | Callbacks: should the system call customers back automatically? If so, at what hours and on which days, how many tries, and how far ahead. | `[ ]` OPEN | Client - pending |
+| 12 | Tickets: who works each type, whether there is a due time for each, and where alerts go (email or WhatsApp numbers). | `[ ]` OPEN | Client - pending |
+| 13 | Should a hung-up call create a callback task? Should a repeat caller's issue be merged into the open ticket, and for how long? | `[ ]` OPEN | Client - pending |
+| 14 | Expected calls a day, the busiest hour, and how many callers may ring at once. | `[ ]` OPEN | Client - pending |
+| 15 | The existing business number to forward to the new line, and the greeting wording, for example Namaste, cheppandi, including a recording notice. | `[ ]` OPEN | Client - pending |
+| 16 | Whether a daily summary is wanted, at what time, and for whom. | `[ ]` OPEN | Client - pending |
+
+---
+
 ## Explicitly deferred - do NOT do in Phase 1
 
 The following are deferred ideas from `01-CONTEXT.md` and **must not be done in this phase**:
@@ -196,4 +224,4 @@ The following are deferred ideas from `01-CONTEXT.md` and **must not be done in 
 ---
 
 *Phase: 01-day-0-setup-secure-schema-seed-foundation*
-*Runbook skeleton created by Plan 01-01; finalised by Plan 01-04 (paste order 001-008, verification expectations, D-05..D-08 + SEC-06 checklist).*
+*Runbook skeleton created by Plan 01-01; finalised by Plan 01-04 (paste order 001-008, verification expectations, D-05..D-08 + SEC-06 checklist); extended to paste order 001-009 by the PDF alignment fix (007 phone-shaped masking fix + 009 audit triggers + section 21 client-questions checklist).*

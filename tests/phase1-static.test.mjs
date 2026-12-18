@@ -28,6 +28,7 @@ const migration005 = read('supabase/migrations/005_idempotency_and_triggers.sql'
 const migration006 = read('supabase/migrations/006_rls_and_grants.sql');
 const migration007 = read('supabase/migrations/007_masked_views.sql');
 const migration008 = read('supabase/migrations/008_seed.sql');
+const migration009 = read('supabase/migrations/009_catalog_audit_triggers.sql');
 const sarvamTs = read('supabase/functions/_shared/sarvam.ts');
 const logTs = read('supabase/functions/_shared/log.ts');
 const runbook = read('docs/runbook-phase1.md');
@@ -1658,6 +1659,7 @@ test('no migration, runbook, verification file or test file contains a secret-as
     ['supabase/migrations/006_rls_and_grants.sql', migration006],
     ['supabase/migrations/007_masked_views.sql', migration007],
     ['supabase/migrations/008_seed.sql', migration008],
+    ['supabase/migrations/009_catalog_audit_triggers.sql', migration009],
     ['docs/runbook-phase1.md', runbook],
     ['supabase/tests/phase1_verification.sql', verificationSql],
     ['tests/phase1-static.test.mjs', read('tests/phase1-static.test.mjs')],
@@ -1677,4 +1679,195 @@ test('no migration, runbook, verification file or test file contains a secret-as
       );
     }
   }
+});
+
+test('migration 007 mask_viewer_jsonb masks only phone-shaped values under phone-like keys', () => {
+  const fnStart = migration007.indexOf('create or replace function public.mask_viewer_jsonb');
+  const fnEnd = migration007.indexOf('revoke all on function public.mask_viewer_jsonb');
+  assert.ok(fnStart >= 0 && fnEnd > fnStart, 'mask_viewer_jsonb function block must exist');
+  const fn = migration007.slice(fnStart, fnEnd);
+  assert.match(
+    fn,
+    /\(v_elem #>> '\{\}'\)\s*~\s*'\^\[\+0-9\]\[0-9\(\) \.\-\]\{4,\}\$'/,
+    'mask_viewer_jsonb must guard masking on a phone-shaped value regex',
+  );
+  assert.match(
+    fn,
+    /lower\(v_key\) ~ '\(phone\|number\|caller\|callback\|contact\|mobile\)'/,
+    'mask_viewer_jsonb must keep the phone-like key match',
+  );
+  assert.match(fn, /public\.mask_viewer_jsonb\(v_elem\)/, 'non-phone-shaped values must recurse through unchanged');
+  assert.match(migration007, /phone-shaped/i, '007 header comment must document the phone-shaped-value rule');
+  for (const example of ['callback_requested', 'caller_name', 'callback_time_text']) {
+    assert.ok(migration007.includes(example), `007 header comment must document example ${example}`);
+  }
+});
+
+test('log.ts PHONE_KEY_RE covers callback_number and generic number keys', () => {
+  const match = logTs.match(/const PHONE_KEY_RE =[\s\S]*?;/);
+  assert.ok(match, 'PHONE_KEY_RE declaration must exist');
+  const declaration = match[0];
+  assert.ok(declaration.includes('callback_number'), 'PHONE_KEY_RE must include callback_number');
+  assert.match(declaration, /\|number\)\/i;/, 'PHONE_KEY_RE must include generic number');
+});
+
+test('migration 008 sets recommended and on_request true on the Finolex wires row only', () => {
+  const cleaned008 = stripSqlComments(migration008);
+  const catalogStatements = parse008InsertStatements(cleaned008, 'catalog_items');
+  let finolexFound = false;
+  for (const statement of catalogStatements) {
+    const row = parse008InsertRow(statement);
+    const isFinolex =
+      sqlLiteralText(row.category) === 'wires' && sqlLiteralText(row.brand) === 'Finolex';
+    if (isFinolex) {
+      finolexFound = true;
+      assert.equal(row.recommended, 'true', 'Finolex row must set recommended = true');
+      assert.equal(row.on_request, 'true', 'Finolex row must set on_request = true');
+      assert.equal(row.needs_confirmation, 'true');
+      assert.match(row.notes, /Gold \(premium\) is recommended/);
+      assert.match(row.notes, /Silver is not recommended but can be made if requested/);
+    } else {
+      assert.ok(
+        !('recommended' in row) || row.recommended === 'false',
+        'other catalog rows must not set recommended true',
+      );
+      assert.ok(
+        !('on_request' in row) || row.on_request === 'false',
+        'other catalog rows must not set on_request true',
+      );
+    }
+  }
+  assert.ok(finolexFound, 'Finolex wires row must exist in 008');
+});
+
+test('migration 009 adds catalog and branch audit triggers, catalog_version bumps, locked-down trigger functions and the Finolex sync before the catalog trigger', () => {
+  const lower009 = migration009.toLowerCase();
+  for (const token of [
+    'log_catalog_item_change',
+    'log_branch_change',
+    'catalog_items_audit_change',
+    'branches_audit_change',
+    'catalog_changes',
+    'audit_log',
+    'catalog_version',
+    'auth.uid()',
+    'security definer',
+    "set search_path = ''",
+    'after insert or update or delete on public.catalog_items',
+    'after insert or update or delete on public.branches',
+    'branch_insert',
+    'branch_update',
+    'branch_delete',
+  ]) {
+    assert.ok(lower009.includes(token), `009 must contain ${token}`);
+  }
+  for (const fn of ['log_catalog_item_change', 'log_branch_change']) {
+    const re = new RegExp(
+      `create or replace function public\\.${fn}\\(\\)\\s+returns trigger\\s+language plpgsql\\s+security definer\\s+set search_path = ''`,
+      'i',
+    );
+    assert.match(
+      migration009,
+      re,
+      `${fn} must be a re-runnable SECURITY DEFINER trigger function with pinned empty search_path`,
+    );
+    assert.match(
+      migration009,
+      new RegExp(`revoke all on function public\\.${fn}\\(\\) from [^;]*\\bpublic\\b[^;]*;`, 'i'),
+      `${fn} must revoke direct EXECUTE from public`,
+    );
+    assert.match(
+      migration009,
+      new RegExp(
+        `revoke all on function public\\.${fn}\\(\\) from [^;]*\\banon\\b[^;]*\\bauthenticated\\b[^;]*;`,
+        'i',
+      ),
+      `${fn} must revoke direct EXECUTE from anon/authenticated`,
+    );
+  }
+  assert.match(
+    migration009,
+    /drop trigger if exists catalog_items_audit_change on public\.catalog_items;/i,
+  );
+  assert.match(
+    migration009,
+    /create trigger catalog_items_audit_change\s+after insert or update or delete on public\.catalog_items\s+for each row execute function public\.log_catalog_item_change\(\);/i,
+  );
+  assert.match(migration009, /drop trigger if exists branches_audit_change on public\.branches;/i);
+  assert.match(
+    migration009,
+    /create trigger branches_audit_change\s+after insert or update or delete on public\.branches\s+for each row execute function public\.log_branch_change\(\);/i,
+  );
+  assert.match(
+    migration009,
+    /insert into public\.catalog_changes \(item_id, before, after, changed_by\)/i,
+  );
+  assert.match(
+    migration009,
+    /insert into public\.audit_log \(user_id, action, entity, entity_id, before, after\)/i,
+  );
+  assert.equal(
+    (migration009.match(/set catalog_version = catalog_version \+ 1/g) || []).length,
+    2,
+    'both trigger functions must bump settings.catalog_version',
+  );
+  assert.ok(
+    migration009.match(
+      /update public\.catalog_items\s+set recommended = true,\s+on_request = true\s+where category = 'wires'\s+and brand = 'Finolex'\s+and series is null;/i,
+    ),
+    '009 must carry the idempotent Finolex recommended/on_request sync UPDATE',
+  );
+  const dropBeforeUpdate = migration009.search(/drop trigger if exists catalog_items_audit_change/i);
+  const updateIndex = migration009.indexOf('update public.catalog_items');
+  const createCatalogTrigger = migration009.search(/create trigger catalog_items_audit_change/i);
+  assert.ok(
+    dropBeforeUpdate >= 0 && dropBeforeUpdate < updateIndex,
+    'catalog trigger drop must precede the Finolex sync UPDATE (re-paste safety)',
+  );
+  assert.ok(
+    updateIndex < createCatalogTrigger,
+    'Finolex sync UPDATE must run before the catalog audit trigger is created',
+  );
+});
+
+test('runbook includes the section 21 client-questions checklist (16 questions) and the 009 paste row', () => {
+  assert.match(
+    runbook,
+    /section 21[\s\S]{0,60}Questions for the client/i,
+    'runbook must have the section 21 client-questions heading',
+  );
+  assert.match(runbook, /\|\s*#\s*\|\s*Question\s*\|\s*Status\s*\|\s*Owner\s*\|/i);
+  assert.ok(runbook.includes('Client - pending'));
+  const questionRows =
+    runbook.match(/^\|\s*\d+\s*\|.*\|\s*`\[ \]`\s*OPEN\s*\|\s*Client - pending\s*\|$/gm) || [];
+  assert.equal(questionRows.length, 16, 'runbook section 21 checklist must contain all 16 numbered questions');
+  for (const phrase of [
+    'The head office address (the chowk name, the city), its phone number, and which products it sells.',
+    'The phone numbers of the lighting branch, the sanitary and plumbing branch, and the Jaguar store',
+    'The spelling of each switch series, and every price.',
+    'The boxed note about purchase and visit: what the agent should say and ask.',
+    'Opening hours of each branch, weekly closed days and holidays.',
+    'The languages callers use, and which one the agent should start with.',
+    'The unit of each price (per module, per piece, other) and whether prices include GST.',
+    'Wires: should the agent give any prices?',
+    'House construction: what the note means by if Vizag',
+    'Transfers: who takes them, at what number, at what hours, and in which situations.',
+    'Callbacks: should the system call customers back automatically?',
+    'Tickets: who works each type, whether there is a due time for each, and where alerts go',
+    'Should a hung-up call create a callback task?',
+    'Expected calls a day, the busiest hour, and how many callers may ring at once.',
+    'The existing business number to forward to the new line, and the greeting wording',
+    'Whether a daily summary is wanted, at what time, and for whom.',
+  ]) {
+    assert.ok(runbook.includes(phrase), `runbook section 21 checklist must include question phrase: ${phrase}`);
+  }
+  assert.match(
+    runbook,
+    /\|\s*9\s*\|\s*`supabase\/migrations\/009_catalog_audit_triggers\.sql`/,
+    'runbook paste order must add row 9 for 009',
+  );
+  assert.match(runbook, /paste order: migrations 001-009/i);
+  assert.match(runbook, /all nine files/i);
+  assert.match(runbook, /re-paste 007/i);
+  assert.match(runbook, /paste the new 009/i);
 });

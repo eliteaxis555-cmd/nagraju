@@ -45,6 +45,7 @@ import type { TransferReason } from '../supabase/functions/_shared/transfer-rule
 
 export const DEFAULT_DATA_PATH = 'supabase/staging/staging-data.example.json';
 export const DEFAULT_CONFIG_PATH = 'supabase/agent/staging/staging-config.json';
+export const DEFAULT_VERSIONS_PATH = 'supabase/agent/staging/versions.json';
 export const DEFAULT_OUT_DIR = 'supabase/agent/staging/generated';
 export const TEMPLATE_PATH = 'supabase/agent/staging/agent-instructions.template.md';
 export const BLOCK_FILE = 'knowledge-block-v1.md';
@@ -115,6 +116,7 @@ export interface PackageManifestInput {
 export interface CliArgs {
   data: string;
   config: string;
+  versions: string;
   outDir: string;
 }
 
@@ -669,9 +671,75 @@ export function buildPackageManifest(input: PackageManifestInput): string {
   return `${JSON.stringify(manifestObject, null, 2)}\n`;
 }
 
+export interface VersionsValidationResult {
+  errors: string[];
+  ids: string[];
+}
+
+/**
+ * Validate the committed-version slots file (LIVE-07): exactly two slots in
+ * order v1-hook-off (launch, hook detached) then v2-hook-on (hook probe, lite),
+ * neither with a live ticket tool installed in Phase 2 staging.
+ */
+export function validateVersionsConfig(input: unknown): VersionsValidationResult {
+  const errors: string[] = [];
+  const ids: string[] = [];
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    errors.push('versions file must be a JSON object');
+    return { errors, ids };
+  }
+  const obj = input as Record<string, unknown>;
+  if (obj.agent_key !== 'staging') {
+    errors.push('agent_key must be "staging"');
+  }
+  const versions = obj.versions;
+  if (!Array.isArray(versions) || versions.length !== 2) {
+    errors.push('versions array must contain exactly two entries');
+    return { errors, ids };
+  }
+  for (const entry of versions) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      errors.push('each version entry must be a JSON object');
+      continue;
+    }
+    const version = entry as Record<string, unknown>;
+    if (typeof version.id !== 'string' || version.id.trim() === '') {
+      errors.push('each version entry needs a non-empty string id');
+    } else {
+      ids.push(version.id);
+    }
+    if (
+      typeof version.instructions_file !== 'string' ||
+      version.instructions_file.trim() === ''
+    ) {
+      errors.push(`version ${String(version.id)} needs an instructions_file`);
+    }
+    if (version.ticket_tool !== 'not_installed') {
+      errors.push(`version ${String(version.id)} ticket_tool must be not_installed in Phase 2 staging`);
+    }
+  }
+  if (ids.length === 2 && (ids[0] !== 'v1-hook-off' || ids[1] !== 'v2-hook-on')) {
+    errors.push('versions must be ordered v1-hook-off then v2-hook-on');
+  }
+  if (obj.launch_version !== 'v1-hook-off') {
+    errors.push('launch_version must be v1-hook-off');
+  }
+  const launchEntry = versions.find(
+    (entry) =>
+      entry &&
+      typeof entry === 'object' &&
+      (entry as { id?: unknown }).id === obj.launch_version,
+  ) as { is_launch?: unknown } | undefined;
+  if (!launchEntry || launchEntry.is_launch !== true) {
+    errors.push('launch version entry must be marked is_launch true');
+  }
+  return { errors, ids };
+}
+
 export function parseCliArgs(argv: string[]): CliArgs {
   let data = DEFAULT_DATA_PATH;
   let config = DEFAULT_CONFIG_PATH;
+  let versions = DEFAULT_VERSIONS_PATH;
   let outDir = DEFAULT_OUT_DIR;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -691,6 +759,14 @@ export function parseCliArgs(argv: string[]): CliArgs {
     } else if (arg.startsWith('--config=')) {
       config = arg.slice('--config='.length);
       if (!config) throw new Error('Missing value for --config');
+    } else if (arg === '--versions') {
+      const value = argv[i + 1];
+      if (!value) throw new Error('Missing value for --versions');
+      versions = value;
+      i += 1;
+    } else if (arg.startsWith('--versions=')) {
+      versions = arg.slice('--versions='.length);
+      if (!versions) throw new Error('Missing value for --versions');
     } else if (arg === '--out-dir') {
       const value = argv[i + 1];
       if (!value) throw new Error('Missing value for --out-dir');
@@ -703,7 +779,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  return { data, config, outDir };
+  return { data, config, versions, outDir };
 }
 
 function main(argv: string[]): number {
@@ -772,6 +848,35 @@ function main(argv: string[]): number {
     return 1;
   }
 
+  let versionsRaw: string;
+  try {
+    versionsRaw = readFileSync(path.resolve(args.versions), 'utf8');
+  } catch {
+    process.stderr.write(`Error: versions file not found or unreadable: ${args.versions}\n`);
+    return 1;
+  }
+  let versionsParsed: unknown;
+  try {
+    versionsParsed = JSON.parse(versionsRaw);
+  } catch {
+    process.stderr.write(`Error: invalid JSON in versions file: ${args.versions}\n`);
+    return 1;
+  }
+  const versionsValidation = validateVersionsConfig(versionsParsed);
+  if (versionsValidation.errors.length > 0) {
+    process.stderr.write(
+      `Error: versions.json is invalid: ${versionsValidation.errors.join('; ')}\n`,
+    );
+    return 1;
+  }
+  const versionEntries = (
+    versionsParsed as {
+      versions: Array<{ id: string; hook_attached?: boolean }>;
+    }
+  ).versions;
+  const v1Entry = versionEntries[0];
+  const v2Entry = versionEntries[1];
+
   const outputs = composeKnowledgeOutputs(dataset as KnowledgeDataset, args.data);
   const knowledge = outputs.result;
 
@@ -779,15 +884,15 @@ function main(argv: string[]): number {
   let instructionsV2: string;
   try {
     instructionsV1 = composeAgentInstructions({
-      versionId: 'v1-hook-off',
-      hookMode: 'off',
+      versionId: v1Entry.id,
+      hookMode: v1Entry.hook_attached === true ? 'on' : 'off',
       knowledge,
       config,
       validation,
     });
     instructionsV2 = composeAgentInstructions({
-      versionId: 'v2-hook-on',
-      hookMode: 'on',
+      versionId: v2Entry.id,
+      hookMode: v2Entry.hook_attached === true ? 'on' : 'off',
       knowledge,
       config,
       validation,
@@ -806,6 +911,7 @@ function main(argv: string[]): number {
     validation,
     dataPath: args.data,
     configPath: args.config,
+    versions: versionsParsed,
   });
 
   const outDir = path.resolve(args.outDir);

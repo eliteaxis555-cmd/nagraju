@@ -1,0 +1,37 @@
+{
+  "agent_key": "staging",
+  "launch_version": "v1-hook-off",
+  "staging_deployment": {
+    "deployment_id": null,
+    "create_body_shape": null,
+    "pinned_version": null,
+    "status": null
+  },
+  "versions": [
+    {
+      "id": "v1-hook-off",
+      "label": "staging launch - hook off",
+      "hook_mode": "off",
+      "hook_attached": false,
+      "ticket_tool": "not_installed",
+      "is_launch": true,
+      "instructions_file": "supabase/agent/staging/generated/agent-instructions-v1-hook-off.md",
+      "sarvam_app_version": null,
+      "committed_at": null,
+      "status": "pending-commit"
+    },
+    {
+      "id": "v2-hook-on",
+      "label": "staging hook probe - hook on (not launch)",
+      "hook_mode": "lite",
+      "hook_attached": true,
+      "requires_hook_probe_endpoint": true,
+      "ticket_tool": "not_installed",
+      "is_launch": false,
+      "instructions_file": "supabase/agent/staging/generated/agent-instructions-v2-hook-on.md",
+      "sarvam_app_version": null,
+      "committed_at": null,
+      "status": "pending-commit"
+    }
+  ]
+}

@@ -840,3 +840,190 @@ test('max call length line renders the resolved staging value', () => {
   );
 });
 
+// ---------------------------------------------------------------------------
+// Task 3: version manifest and package parity (LIVE-07)
+// ---------------------------------------------------------------------------
+
+test('versions.json defines exactly two committed-version slots with hook-off as launch and hook-on as the lite probe', () => {
+  const versions = readJson(VERSIONS_PATH);
+  assert.equal(versions.agent_key, 'staging');
+  assert.equal(versions.launch_version, 'v1-hook-off');
+  assert.deepEqual(Object.keys(versions.staging_deployment).sort(), [
+    'create_body_shape',
+    'deployment_id',
+    'pinned_version',
+    'status',
+  ]);
+  assert.equal(Array.isArray(versions.versions), true);
+  assert.equal(versions.versions.length, 2);
+  assert.deepEqual(
+    versions.versions.map((version) => version.id),
+    ['v1-hook-off', 'v2-hook-on'],
+  );
+
+  const [v1, v2] = versions.versions;
+  assert.equal(v1.is_launch, true);
+  assert.equal(v1.hook_mode, 'off');
+  assert.equal(v1.hook_attached, false);
+  assert.equal(v1.ticket_tool, 'not_installed');
+  assert.equal(v1.instructions_file, GENERATED.instructionsV1);
+  assert.equal(v1.requires_hook_probe_endpoint, undefined);
+  assert.equal(v2.is_launch, false);
+  assert.equal(v2.hook_mode, 'lite');
+  assert.equal(v2.hook_attached, true);
+  assert.equal(v2.requires_hook_probe_endpoint, true);
+  assert.equal(v2.ticket_tool, 'not_installed');
+  assert.equal(v2.instructions_file, GENERATED.instructionsV2);
+
+  for (const version of versions.versions) {
+    assert.equal('on_end_hook' in version, false, 'no on-end hook configured in either version');
+    assert.equal('onEndHook' in version, false);
+    assert.equal('tool' in version, false);
+    assert.equal('tools' in version, false);
+    assert.ok(
+      version.sarvam_app_version === null ||
+        (Number.isInteger(version.sarvam_app_version) && version.sarvam_app_version > 0),
+      'sarvam_app_version must be null or a positive integer',
+    );
+    assert.equal(typeof version.status, 'string');
+    assert.ok(version.status.length > 0);
+    assert.ok(version.committed_at === null || typeof version.committed_at === 'string');
+  }
+
+  const manifest = readJson(GENERATED.packageManifest);
+  assert.deepEqual(
+    manifest.version_ids,
+    versions.versions.map((version) => version.id),
+  );
+  for (const file of manifest.generated_files) {
+    assert.ok(
+      existsSync(path.join(root, GENERATED_DIR, file)),
+      `manifest generated file must exist: ${file}`,
+    );
+  }
+});
+
+test('CLI exits non-zero when versions.json is missing or invalid', () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'gsd-02-03-versions-'));
+
+  const missing = runCli([
+    '--versions',
+    path.join(tmpDir, 'no-such-versions.json'),
+    '--out-dir',
+    path.join(tmpDir, 'out-missing'),
+  ]);
+  assert.notEqual(missing.status, 0, 'missing versions file must fail the CLI');
+  assert.match(missing.stderr, /versions/i);
+
+  const badJsonPath = path.join(tmpDir, 'bad.json');
+  writeFileSync(badJsonPath, '{not json', 'utf8');
+  const badJson = runCli([
+    '--versions',
+    badJsonPath,
+    '--out-dir',
+    path.join(tmpDir, 'out-bad-json'),
+  ]);
+  assert.notEqual(badJson.status, 0, 'invalid JSON versions file must fail the CLI');
+  assert.match(badJson.stderr, /invalid JSON|versions/i);
+
+  const badShapePath = path.join(tmpDir, 'bad-shape.json');
+  writeFileSync(
+    badShapePath,
+    JSON.stringify({ agent_key: 'staging', launch_version: 'v1-hook-off', versions: [] }),
+    'utf8',
+  );
+  const badShape = runCli([
+    '--versions',
+    badShapePath,
+    '--out-dir',
+    path.join(tmpDir, 'out-bad-shape'),
+  ]);
+  assert.notEqual(badShape.status, 0, 'invalid versions shape must fail the CLI');
+  assert.match(badShape.stderr, /invalid|versions/i);
+});
+
+test('synthetic regeneration in a temp dir combines fixture data and fixture config and never leaks into committed outputs', () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'gsd-02-03-synthetic-'));
+  const run = runCli(['--data', FIXTURE_DATA, '--config', FIXTURE_CONFIG, '--out-dir', tmpDir]);
+  assert.equal(run.status, 0, `synthetic CLI run failed: ${run.stderr}`);
+
+  const fixtureConfig = readJson(FIXTURE_CONFIG);
+  const tmpV1 = readFileSync(path.join(tmpDir, 'agent-instructions-v1-hook-off.md'), 'utf8');
+  const tmpV2 = readFileSync(path.join(tmpDir, 'agent-instructions-v2-hook-on.md'), 'utf8');
+  const tmpBlock = readFileSync(path.join(tmpDir, 'knowledge-block-v1.md'), 'utf8');
+
+  for (const text of [tmpV1, tmpV2]) {
+    // Confirmed synthetic branch/price lines appear.
+    assert.ok(text.includes('Fixture Full Branch'));
+    assert.ok(text.includes('Sells: Switches, Wires.'));
+    assert.ok(text.includes('Address: 12 Fixture Street, Vizag.'));
+    assert.ok(text.includes('Phone: +91 12345 67890 (Say digit by digit: 9 1 1 2 3 4 5 6 7 8 9 0).'));
+    assert.ok(text.includes('₹23 per module'));
+    assert.ok(text.includes('around ₹220 per module (approximate)'));
+    // Named languages and custom greeting appear.
+    assert.ok(text.includes('Named client languages: Telugu, Hindi, English.'));
+    assert.ok(text.includes('Start every call in: Telugu.'));
+    assert.ok(text.includes(fixtureConfig.greeting_wording));
+    assert.ok(text.includes('Fixture Staging Business'));
+    assert.ok(!text.includes('PENDING CLIENT Q6'));
+    assert.ok(text.includes('Conversation maximum call length is set to 20 minutes'));
+    // Unconfirmed/inactive fixture rows are excluded.
+    for (const forbidden of [
+      'FixtureUnconfirmedSwitch',
+      'Hidden Series',
+      'UNCONFIRMED SWITCH NOTE',
+      'FixtureUnconfirmedWire',
+      'Hidden Wire Series',
+      'UNCONFIRMED WIRE NOTE',
+      'FixtureInactiveWire',
+      'Retired Wire Series',
+      'INACTIVE WIRE NOTE',
+      'Fixture Unconfirmed Branch',
+      'Unconfirmed Address Text',
+      'Fixture Inactive Branch',
+    ]) {
+      assert.ok(!text.includes(forbidden), `synthetic instructions must exclude ${forbidden}`);
+    }
+  }
+
+  assert.ok(tmpBlock.includes('Fixture Full Branch'));
+  assert.ok(tmpBlock.includes('₹23 per module'));
+  assert.ok(!tmpBlock.includes('FixtureUnconfirmedSwitch'));
+
+  const tmpManifest = JSON.parse(
+    readFileSync(path.join(tmpDir, 'package-manifest.json'), 'utf8'),
+  );
+  assert.deepEqual(tmpManifest.version_ids, ['v1-hook-off', 'v2-hook-on']);
+  assert.equal(tmpManifest.knowledge_source, FIXTURE_DATA);
+  assert.equal(tmpManifest.config_source, FIXTURE_CONFIG);
+  assert.equal(tmpManifest.config_errors.length, 0);
+  assert.equal(tmpManifest.config_warnings.includes('TRANSFERS_OFF'), true);
+  for (const pending of PENDING_CONFIG_WARNINGS) {
+    assert.equal(tmpManifest.config_warnings.includes(pending), false);
+  }
+
+  const fixtureOnly = [
+    'Fixture Staging Business',
+    fixtureConfig.greeting_wording,
+    'Fixture Full Branch',
+    'Fixture Minimal Branch',
+    'Fixture Unconfirmed Branch',
+    'FixtureInactiveWire',
+    'FixtureUnconfirmedSwitch',
+    '12 Fixture Street, Vizag',
+    'UNCONFIRMED SWITCH NOTE',
+    'UNCONFIRMED WIRE NOTE',
+    '₹23 per module',
+    'around ₹220 per module',
+  ];
+  for (const file of ALL_GENERATED_FILES) {
+    const committed = read(file);
+    for (const value of fixtureOnly) {
+      assert.ok(
+        !committed.includes(value),
+        `${file} must not contain fixture-only value: ${value}`,
+      );
+    }
+  }
+});
+

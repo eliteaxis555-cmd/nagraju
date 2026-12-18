@@ -43,7 +43,7 @@ created: "2026-12-18"
 | T-1-11 | Information Disclosure | `docs/runbook-phase1.md` + pasted-back outputs | high | mitigate | Secret names only, never values; Step 0 queries return only version/extension info; `.gitignore` ignores `.env*` local files; static tests assert no secret-assignment-shaped literal | closed |
 | T-1-12 | Tampering | `supabase/migrations/008_seed.sql` | high | mitigate | All 22 seeded branch/catalog rows `needs_confirmation = true`; all 18 catalog rows `price_unit = null`; prices exactly as written; only Zencelo `price_approx = true`; illegible/unwritten values NULL; static tests + verification snippets 23–27 | closed |
 | T-1-13 | Spoofing | Sarvam stored webhook config (Day-0 step) | high | mitigate | Runbook requires a stored config referenced by `webhook_id` (inline URL marked unsigned/non-compliant) and immediate one-time signing-secret capture into Edge Function secrets — but the hosted configuration/secret capture is **not yet confirmed** (runbook Step 3 OPEN) | open |
-| T-1-14 | Tampering | hosting decision (Vercel Hobby) | medium | mitigate | Runbook records Hobby as licence-failing and the Vercel Pro vs free-commercial host decision requirement (host-neutral export, no deployment this phase) — decision value **not yet recorded** | open |
+| T-1-14 | Tampering | hosting decision (Vercel Hobby) | medium | accept | Decision recorded 2026-12-18: user requires $0 hosting and explicitly chose **"Keep Vercel free, accept licence risk"** (Vercel Hobby/free tier) over compliant alternatives (Vercel Pro / free-commercial host such as Cloudflare Pages free). Recorded as a **user-accepted licence-risk deviation** — Hobby is non-commercial-only and NOT compliant with the plan's licence boundary; accepted risk logged below (AR-2) | closed |
 | T-1-SC (01-01) | Tampering | package installs | low | accept | Zero-dependency design verified: no package.json/lockfile, Node built-ins + native fetch only; accepted risk logged below | closed |
 | T-1-SC (01-02) | Tampering | package installs | low | accept | Zero-dependency design verified: no package.json/lockfile, Node built-ins only; accepted risk logged below | closed |
 | T-1-SC (01-03) | Tampering | package installs | low | accept | Zero-dependency design verified: no package.json/lockfile, Node built-ins only; accepted risk logged below | closed |
@@ -59,10 +59,9 @@ created: "2026-12-18"
 
 | Threat ID | Severity | Blocking? | What is needed to close |
 |-----------|----------|-----------|--------------------------|
-| T-1-13 | high | **YES** (>= high) | User confirmation that a stored Sarvam webhook config referenced by `webhook_id` exists and its one-time signing secret was captured into Edge Function secrets (confirm captured only — never paste the value); or explicit accepted-risk sign-off. |
-| T-1-14 | medium | no (below high threshold) | User records the hosting decision: Vercel Pro (client-owned team) or a free-commercial host; Hobby explicitly rejected. |
+| T-1-13 | high | **YES** (>= high) | User confirmation that a stored Sarvam webhook config referenced by `webhook_id` exists and its one-time signing secret was captured into Edge Function secrets (confirm captured only — never paste the value); or explicit accepted-risk sign-off. User reported 2026-12-18 "Not yet — do it now" — still OPEN pending confirmation. |
 
-`threats_open: 1` — the single blocking open threat is T-1-13. Any newly reported confirmation that is "not done yet" keeps this gate open; do not wave through on assumption.
+`threats_open: 1` — the single blocking open threat is T-1-13. Any newly reported confirmation that is "not done yet" keeps this gate open; do not wave through on assumption. T-1-14 is closed via the user-accepted licence-risk deviation recorded in the runbook (AR-2).
 
 ---
 
@@ -71,6 +70,7 @@ created: "2026-12-18"
 | Risk ID | Threat Ref | Rationale | Accepted By | Date |
 |---------|------------|-----------|-------------|------|
 | AR-1-SC | T-1-SC (01-01..01-04) | Zero third-party dependencies in Phase 1: no package installs exist (Node built-ins and native fetch only), so package-install tampering surface is nil. Re-evaluate if a dependency is introduced in a later phase. | GSD security audit (ASVS L1, block_on high) | 2026-12-18 |
+| AR-2 | T-1-14 | Hosting licence risk: user explicitly chose free-tier Vercel Hobby (non-commercial licence only) over Vercel Pro or a free-commercial host such as Cloudflare Pages free. Commercial use on Hobby may lead to account suspension under Vercel's terms; accepted_by: user via chat 2026-12-18. Revisit if the client requires a compliant host before launch. | User (via chat) | 2026-12-18 |
 
 ---
 
@@ -79,6 +79,7 @@ created: "2026-12-18"
 | Audit Date | Threats Total | Closed | Open | Run By |
 |------------|---------------|--------|------|--------|
 | 2026-12-18 | 18 | 16 | 2 (1 at/above high — T-1-13 blocking; 1 medium below threshold — T-1-14) | gsd-security-auditor |
+| 2026-12-18 | 18 | 17 | 1 (T-1-13 at/above high — blocking) | orchestrator update: T-1-14 closed via user-accepted licence-risk deviation AR-2 |
 
 ---
 
@@ -89,4 +90,4 @@ created: "2026-12-18"
 - [ ] `threats_open: 0` confirmed — **currently 1 (T-1-13)**
 - [ ] `status: verified` set in frontmatter
 
-**Approval:** pending — blocked on T-1-13 confirmation (blocking) and T-1-14 decision (non-blocking)
+**Approval:** pending — blocked only on T-1-13 confirmation (stored Sarvam webhook config by `webhook_id` + one-time signing-secret capture into Edge Function secrets)

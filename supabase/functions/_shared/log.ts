@@ -15,7 +15,7 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 const PHONE_KEY_RE =
-  /(phone|mobile|msisdn|whatsapp|caller_number|contact_number|dialed_number|destination_number|user_number|from_number|to_number)/i;
+  /(phone|mobile|msisdn|whatsapp|caller_number|contact_number|callback_number|dialed_number|destination_number|user_number|from_number|to_number|number)/i;
 const TRANSCRIPT_KEY_RE = /(transcript|en_text|indic_text|utterance|conversation)/i;
 const SECRET_KEY_RE =
   /^(x-api-key|api[_-]?key|apikey|authorization|token|secret|password|credential)$/i;

@@ -91,15 +91,18 @@ on conflict (code) do nothing;
 
 -- ----------------------------------------------------------------------------
 -- Catalog items - wires (6 rows): no wire price was written, so price stays
--- NULL on every wire row. price_unit is NULL on every catalog row.
+-- NULL on every wire row. price_unit is NULL on every catalog row. The
+-- Finolex row carries recommended = true and on_request = true because its
+-- notes say Gold is recommended and Silver is available on request.
 -- ----------------------------------------------------------------------------
 insert into public.catalog_items (
   category, brand, series, price, price_unit, price_approx,
-  pack_sizes, notes, needs_confirmation
+  pack_sizes, recommended, on_request, notes, needs_confirmation
 )
 select
   'wires', 'Finolex', null, null, null, false,
   array['90', '180', '300'],
+  true, true,
   'Coils of 90, 180 and 300 metres. Only Gold (premium) is recommended. Silver is not recommended but can be made if requested.',
   true
 where not exists (

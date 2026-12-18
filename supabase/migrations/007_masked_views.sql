@@ -40,10 +40,16 @@
 --     destination number - on outbound callback calls that is the customer's
 --     own callback number - so it is never a safe pass-through.
 --   mask_viewer_jsonb(jsonb): NULL in gives NULL out; objects and arrays are
---     walked recursively at any depth; every string value stored under a
---     phone-like key (key name matching case-insensitively any of: phone,
---     number, caller, callback, contact, mobile - e.g. callback_number) is
---     replaced by mask_phone_e164(value) while all other values pass through
+--     walked recursively at any depth; a string value is masked ONLY when
+--     both conditions hold: (1) its object key is phone-like (key name
+--     matching case-insensitively any of: phone, number, caller, callback,
+--     contact, mobile - e.g. callback_number), and (2) the value itself is
+--     phone-shaped (starts with + or a digit and contains only digits, +,
+--     parentheses, spaces, dots and hyphens, at least 5 characters). Such a
+--     value is replaced by mask_phone_e164(value). Non-phone-shaped values
+--     under phone-like keys pass through unchanged, so callback_requested =
+--     'yes', caller_name = 'Ravi' and callback_time_text = 'tomorrow 5pm'
+--     are never mangled for viewers. All other values pass through
 --     unchanged. Applied for viewers to calls.variables and to the contacts
 --     jsonb columns custom and score_breakdown.
 --
@@ -87,9 +93,12 @@ grant execute on function public.mask_phone_e164(text) to authenticated, anon, s
 
 -- ----------------------------------------------------------------------------
 -- mask_viewer_jsonb(jsonb)
---   Recursive walk of objects and arrays at any depth. A string value whose
---   object key matches case-insensitively any of phone, number, caller,
---   callback, contact, mobile is replaced by mask_phone_e164(value); every
+--   Recursive walk of objects and arrays at any depth. A string value is
+--   replaced by mask_phone_e164(value) only when its object key matches
+--   case-insensitively any of phone, number, caller, callback, contact,
+--   mobile AND the value is phone-shaped (starts with + or a digit and uses
+--   only digits, +, parentheses, spaces, dots and hyphens, length >= 5).
+--   Non-phone-shaped strings under those keys pass through unchanged; every
 --   other value passes through unchanged. NULL in -> NULL out.
 -- ----------------------------------------------------------------------------
 create or replace function public.mask_viewer_jsonb(p_value jsonb)
@@ -114,7 +123,8 @@ begin
         select key, value from jsonb_each(p_value)
       loop
         if jsonb_typeof(v_elem) = 'string'
-           and lower(v_key) ~ '(phone|number|caller|callback|contact|mobile)' then
+           and lower(v_key) ~ '(phone|number|caller|callback|contact|mobile)'
+           and (v_elem #>> '{}') ~ '^[+0-9][0-9() .-]{4,}$' then
           v_result := v_result || jsonb_build_object(
             v_key,
             public.mask_phone_e164(v_elem #>> '{}')

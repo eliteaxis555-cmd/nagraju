@@ -39,6 +39,9 @@ import type {
   KnowledgeDataset,
 } from '../supabase/functions/_shared/knowledge-block.ts';
 import { OUTPUT_VARIABLE_SPECS } from '../supabase/functions/_shared/agent-variables.ts';
+import { decideTicket, ticketPriority } from '../supabase/functions/_shared/ticket-rules.ts';
+import { decideTransfer } from '../supabase/functions/_shared/transfer-rules.ts';
+import type { TransferReason } from '../supabase/functions/_shared/transfer-rules.ts';
 
 export const DEFAULT_DATA_PATH = 'supabase/staging/staging-data.example.json';
 export const DEFAULT_CONFIG_PATH = 'supabase/agent/staging/staging-config.json';
@@ -321,28 +324,211 @@ function buildHookSection(versionId: string, hookOff: boolean): string {
     `Agent version: ${versionId}.`,
     'Start hook: ON.',
     'The start hook supplies these nine variables: caller_name, caller_known, language, previous_summary, open_ticket, business_status, transfer_available, transfer_number, is_blocked.',
+    '- caller_name and caller_known: use caller_name only if non-empty; otherwise use the plain greeting without a caller name. Never guess or assume a name.',
+    "- language: use language only if non-empty, and only for the first sentence; otherwise use the client's starting language.",
+    '- previous_summary and open_ticket: use only as brief context; never read private notes aloud.',
+    '- business_status: open, closed, holiday or unknown. When business_status is unknown, opening hours are not entered, so never state hours.',
+    '- transfer_available and transfer_number: use only when the CONFIRMED KNOWLEDGE BLOCK says transfers are ON; otherwise never transfer.',
+    '- is_blocked: if is_blocked is yes, politely end the call and do not help further.',
   ].join('\n');
 }
 
 function buildOutputVariablesSection(): string {
-  return [
-    '## Output Variables',
-    '(Placeholder: the 26 output-variable extraction rules are completed in the next task.)',
-  ].join('\n');
+  const lines: string[] = [];
+  lines.push('## Output Variables');
+  lines.push(
+    'Extract every output variable after every call; use only the listed enum values; use an empty string when a value does not apply; quoted_items lists every price you stated as series, price and unit, empty if none; callback_datetime is ISO 8601 IST or empty; call_summary is one sentence.',
+  );
+  lines.push('');
+  for (const spec of OUTPUT_VARIABLE_SPECS) {
+    if (spec.type === 'enum') {
+      lines.push(
+        `- ${spec.name} (enum: ${(spec.values ?? []).join(', ')}): ${spec.description}`,
+      );
+    } else {
+      lines.push(`- ${spec.name} (string): ${spec.description}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function ticketOutcomeLabel(decision: {
+  action: string;
+  ticket_type: string | null;
+  priority: string | null;
+}): string {
+  if (decision.action === 'merge_event') {
+    return `No new ticket (${decision.ticket_type}): adds an event to the open ticket instead of a new ticket`;
+  }
+  if (decision.action === 'create' && decision.ticket_type) {
+    return `${decision.ticket_type}, ${decision.priority}`;
+  }
+  return 'No ticket';
 }
 
 function buildTicketDecisionSection(): string {
-  return [
-    '## Ticket Decision Table',
-    '(Placeholder: the ticket decision table is completed in the next task.)',
-  ].join('\n');
+  const complaintDecision = decideTicket({ complaint_past_purchase: true });
+  const complaintUrgent = ticketPriority('complaint', 'high', 'neutral');
+  const complaintLabel = `${complaintDecision.ticket_type}, ${complaintDecision.priority} (${complaintUrgent} when urgency is high or sentiment is negative)`;
+  const mergeDecision = decideTicket({
+    complaint_past_purchase: true,
+    existing_open_ticket_same_type: true,
+    merge_enabled: true,
+  });
+  const rows: Array<[string, string, string]> = [
+    [
+      'Asks only for an address, branch, phone number or directions',
+      ticketOutcomeLabel(decideTicket({ call_intent: 'branch_info' })),
+      'The call is logged; nothing for staff to do',
+    ],
+    [
+      'Asks a price that is in the list and gets the answer',
+      ticketOutcomeLabel(decideTicket({ price_listed_and_answered: true })),
+      'The call is logged with the prices quoted',
+    ],
+    [
+      'House construction and does not want a cost estimate',
+      ticketOutcomeLabel(
+        decideTicket({ call_intent: 'house_construction', estimate_required: 'no' }),
+      ),
+      'Details kept on the call and the lead',
+    ],
+    [
+      'Wants to buy or says they will visit',
+      ticketOutcomeLabel(decideTicket({ visit_only: true })),
+      'Branch and time are saved; a planned visit is not a ticket',
+    ],
+    [
+      'Wrong number, spam, sales pitch',
+      ticketOutcomeLabel(decideTicket({ wrong_number_spam_sales: true })),
+      'No ticket; block if it repeats',
+    ],
+    [
+      'Silent, cut off, or hung up in seconds',
+      ticketOutcomeLabel(decideTicket({ silent_or_abandoned: true })),
+      'End the call quickly and politely',
+    ],
+    [
+      'Wants a price, size, brand or availability that is not in the list, or wants staff to confirm',
+      ticketOutcomeLabel(decideTicket({ unlisted_or_unconfirmed: true })),
+      'Product details captured; say the team will confirm and never guess',
+    ],
+    [
+      'Asks for Finolex Silver on request',
+      ticketOutcomeLabel(decideTicket({ silver_on_request: true })),
+      'Say Silver is not recommended but can be arranged on request',
+    ],
+    [
+      'House construction and wants a cost estimate',
+      ticketOutcomeLabel(
+        decideTicket({ call_intent: 'house_construction', estimate_required: 'yes' }),
+      ),
+      'Name, place, in Vizag or not, requirements, estimate required',
+    ],
+    [
+      'Asks for a person to call back',
+      ticketOutcomeLabel(decideTicket({ callback_requested: 'yes' })),
+      'A follow-up task is created with the time the caller gave',
+    ],
+    [
+      'Complaint or problem with a past purchase, delivery or bill',
+      complaintLabel,
+      'Also a transfer if one is available',
+    ],
+    [
+      'Same caller and same type of issue as an open ticket inside the merge window',
+      ticketOutcomeLabel(mergeDecision),
+      'Adds an event to the open ticket instead of a new ticket',
+    ],
+  ];
+
+  const lines: string[] = [];
+  lines.push('## Ticket Decision Table');
+  lines.push(
+    'Use this ticket decision table to decide ticket_needed, ticket_type and ticket_summary in the extracted output variables. When several triggers apply the order is complaint > estimate_request > product_followup > callback > none; estimate_request and complaint are high and everything else is normal.',
+  );
+  lines.push('');
+  lines.push('| Situation | Ticket type and priority | Notes |');
+  lines.push('|---|---|---|');
+  for (const [situation, outcome, notes] of rows) {
+    lines.push(`| ${situation} | ${outcome} | ${notes} |`);
+  }
+  lines.push('');
+  lines.push(
+    'No live ticket tool is installed in this staging version: never promise a ticket number; say the team will confirm and record the details.',
+  );
+  lines.push('');
+  lines.push(
+    'When a live ticket tool is installed: say a short line first, then repeat back only the number the tool returns.',
+  );
+  return lines.join('\n');
 }
 
 function buildTransferDecisionSection(): string {
-  return [
-    '## Transfer Decision Table',
-    '(Placeholder: the transfer decision table is completed in the next task.)',
-  ].join('\n');
+  const otherwiseType = (reason: TransferReason): string => {
+    const decision = decideTransfer({ reason, transfers_enabled: false });
+    return decision.otherwise_ticket_type ?? 'other';
+  };
+  const otherwiseTicketPhrase = (reason: TransferReason): string => {
+    const type = otherwiseType(reason);
+    return `${type === 'estimate_request' ? 'an' : 'a'} ${type} ticket`;
+  };
+  const rows: Array<[string, string, string]> = [
+    [
+      'Caller asks for a person, the owner or a manager',
+      'Yes, if transfers are on and someone is available',
+      `Take a message, create ${otherwiseTicketPhrase('asks_person')}, and promise no time`,
+    ],
+    [
+      'Complaint or dispute',
+      'Yes, if available, after the agent notes the problem',
+      `Take a message, create ${otherwiseTicketPhrase('complaint')}, and promise no time`,
+    ],
+    [
+      'Payment, billing, delivery, exchange or warranty',
+      'Yes, if available',
+      `Take a message, create ${otherwiseTicketPhrase('billing_delivery_warranty')}, say the team will confirm, and promise no time`,
+    ],
+    [
+      'Large or contractor order that needs negotiation (client-confirmed)',
+      'Yes, if available and the large-order rule is confirmed by the client',
+      `Take a message, create ${otherwiseTicketPhrase('large_contractor_order')}, and promise no time`,
+    ],
+    [
+      'The agent could not answer after two tries',
+      'Yes, if available',
+      `Take a message, create ${otherwiseTicketPhrase('unable_after_two_tries')}, say the team will confirm, and promise no time`,
+    ],
+    [
+      'Caller requests a particular branch-specific staff member',
+      'No transfer',
+      "Give that branch's confirmed number from the block; nothing further",
+    ],
+    [
+      'Address, price from the list, estimate details, visit planning, branch information or any other question',
+      'Never',
+      'The agent completes these; take a message if needed, say the team will confirm, and promise no time',
+    ],
+  ];
+
+  const lines: string[] = [];
+  lines.push('## Transfer Decision Table');
+  lines.push(
+    'Transfer only as this transfer table says, and only when the TRANSFER section of the CONFIRMED KNOWLEDGE BLOCK says transfers are ON with a destination number and transfer hours, and someone is available. When transfers are OFF or no destination and hours are in the block, never transfer: take a message, note the ticket type, say the team will confirm, and promise no time.',
+  );
+  lines.push('');
+  lines.push('| Situation | Transfer | Otherwise |');
+  lines.push('|---|---|---|');
+  for (const [situation, outcome, otherwise] of rows) {
+    lines.push(`| ${situation} | ${outcome} | ${otherwise} |`);
+  }
+  lines.push('');
+  lines.push(
+    'Never transfer for a branch-specific staff request, an address question, a price from the list, estimate details, visit planning, branch information, or any other question.',
+  );
+  lines.push('');
+  lines.push('When transfers are enabled, say one short line first before transferring.');
+  return lines.join('\n');
 }
 
 function buildToolSection(validation: StagingValidationResult): string {

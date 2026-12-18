@@ -29,6 +29,8 @@ import {
   OUTPUT_VARIABLE_SPECS,
   OUTPUT_VARIABLE_ENUMS,
 } from '../supabase/functions/_shared/agent-variables.ts';
+import { decideTicket, ticketPriority } from '../supabase/functions/_shared/ticket-rules.ts';
+import { decideTransfer } from '../supabase/functions/_shared/transfer-rules.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(resolveFromRoot(rel), 'utf8');
@@ -510,3 +512,331 @@ test('CLI defaults stay on the example snapshot and default staging config, neve
   assert.ok(!source.includes('confirmed-fixture'), 'CLI must never reference a fixture');
   assert.ok(read(TEMPLATE_PATH).includes('{{GREETING}}'));
 });
+
+// ---------------------------------------------------------------------------
+// Task 2: full instruction rules, output-variable section and decision tables
+// ---------------------------------------------------------------------------
+
+function sliceSection(text, startHeading, endHeading) {
+  const start = text.indexOf(startHeading);
+  assert.ok(start >= 0, `section ${startHeading} must exist`);
+  const end = endHeading ? text.indexOf(endHeading, start + startHeading.length) : -1;
+  return text.slice(start, end === -1 ? undefined : end);
+}
+
+test('both generated instruction versions carry every plan section 4 rule clause', () => {
+  const required = [
+    'Do not invent or alter the greeting.',
+    'Always answer the call at any hour, including when the shop is closed; opening hours never decide whether the agent answers.',
+    'CONFIRMED KNOWLEDGE BLOCK',
+    'never from memory',
+    'digit by digit',
+    'offer to repeat',
+    'Omit any detail that is not in the CONFIRMED KNOWLEDGE BLOCK',
+    'what product do you need?',
+    'place of construction first',
+    "then the caller's name, then the product requirements, then whether they want a cost estimate",
+    'outside Vizag or the caller is unsure',
+    'never refuse',
+    'brand, then series, then price',
+    'confirmed unit',
+    'Say "around" when the price is marked approximate',
+    'state the unit',
+    'Never add prices into totals',
+    'give the unit price only and offer an estimate',
+    'team will confirm',
+    'product_followup',
+    'fixed wire policy',
+    'independent of the WIRES section',
+    'may be empty while this fixed wire policy still applies',
+    'do not restrict this fixed wire policy to only what is in the block',
+    'Never quote any wire price',
+    'Finolex',
+    '90, 180 and 300 metres',
+    'Gold',
+    'Silver',
+    'not recommended but can be arranged on request',
+    'Polycab',
+    'Etira',
+    'Optima',
+    'Suprema',
+    'Greenplus',
+    '90 and 180 metres',
+    'Vijaya',
+    'named only',
+    'no other wire brand, series, price, variant or unconfirmed specific detail',
+    'invite the caller to the right branch and ask which branch and when',
+    'visit_branch',
+    'visit_time_text',
+    'A planned visit is not a ticket',
+    'Never talk about opening hours unless they are in the CONFIRMED KNOWLEDGE BLOCK',
+    'give the confirmed branch phone number',
+    'otherwise say the team will confirm',
+    'shop is closed and opening hours are known',
+    'take the details or note a ticket, and never transfer',
+    'Never ask for card numbers, OTPs or passwords',
+    'politely stop them and do not repeat it',
+    'End abusive or silent or empty calls quickly and politely',
+    'Do not call back automatically or promise callback times',
+  ];
+  for (const file of [GENERATED.instructionsV1, GENERATED.instructionsV2]) {
+    const text = read(file);
+    for (const phrase of required) {
+      assert.ok(text.includes(phrase), `${file} must contain rule phrase: ${phrase}`);
+    }
+  }
+});
+
+test('both generated instruction versions list all 26 output variables with exact enum values and extraction rules', () => {
+  const rules = [
+    'Extract every output variable after every call',
+    'use only the listed enum values',
+    'use an empty string when a value does not apply',
+    'quoted_items lists every price you stated as series, price and unit, empty if none',
+    'callback_datetime is ISO 8601 IST or empty',
+    'call_summary is one sentence',
+  ];
+  for (const file of [GENERATED.instructionsV1, GENERATED.instructionsV2]) {
+    const text = read(file);
+    for (const rule of rules) {
+      assert.ok(text.includes(rule), `${file} must contain output rule: ${rule}`);
+    }
+    for (const name of OUTPUT_VARIABLE_NAMES) {
+      assert.ok(text.includes(name), `${file} must contain output variable ${name}`);
+    }
+    const lines = text.split('\n');
+    for (const [field, values] of Object.entries(OUTPUT_VARIABLE_ENUMS)) {
+      const line = lines.find((entry) => entry.startsWith(`- ${field} (enum:`));
+      assert.ok(line, `${file} must list enum variable ${field}`);
+      for (const value of values) {
+        assert.ok(line.includes(value), `${file} enum ${field} must list value ${value}`);
+      }
+    }
+    for (const spec of OUTPUT_VARIABLE_SPECS.filter((entry) => entry.type === 'string')) {
+      assert.ok(
+        lines.some((entry) => entry.startsWith(`- ${spec.name} (string):`)),
+        `${file} must list string variable ${spec.name}`,
+      );
+    }
+  }
+});
+
+test('v1 hook-off never speaks a caller name and v2 hook-on documents all nine hook variables and rules', () => {
+  const v1 = read(GENERATED.instructionsV1);
+  const v2 = read(GENERATED.instructionsV2);
+
+  assert.ok(
+    v1.includes(
+      'Start hook: OFF. No hook variables are supplied. Never assume or speak a caller name in the greeting.',
+    ),
+  );
+  assert.ok(v1.includes('Agent version: v1-hook-off.'));
+  assert.ok(!v1.includes('caller_name'), 'v1 hook-off must not reference caller_name');
+  assert.ok(!v1.includes('is_blocked'), 'v1 hook-off must not reference hook variables');
+
+  assert.ok(v2.includes('Start hook: ON.'));
+  assert.ok(v2.includes('Agent version: v2-hook-on.'));
+  for (const hookVariable of [
+    'caller_name',
+    'caller_known',
+    'language',
+    'previous_summary',
+    'open_ticket',
+    'business_status',
+    'transfer_available',
+    'transfer_number',
+    'is_blocked',
+  ]) {
+    assert.ok(v2.includes(hookVariable), `v2 hook-on must list ${hookVariable}`);
+  }
+  assert.ok(v2.includes('use caller_name only if non-empty'));
+  assert.ok(v2.includes('otherwise use the plain greeting without a caller name'));
+  assert.ok(v2.includes('use language only if non-empty, and only for the first sentence'));
+  assert.ok(
+    v2.includes(
+      'When business_status is unknown, opening hours are not entered, so never state hours.',
+    ),
+  );
+  assert.ok(
+    v2.includes(
+      'if is_blocked is yes, politely end the call and do not help further',
+    ),
+  );
+  assert.ok(
+    v2.includes('use only when the CONFIRMED KNOWLEDGE BLOCK says transfers are ON; otherwise never transfer'),
+  );
+});
+
+test('ticket decision section agrees with ticket-rules.ts and carries the no-live-tool and inactive short-line clauses', () => {
+  const v1 = read(GENERATED.instructionsV1);
+  const v2 = read(GENERATED.instructionsV2);
+  for (const text of [v1, v2]) {
+    const section = sliceSection(text, '## Ticket Decision Table', '## Transfer Decision Table');
+    assert.ok(section.includes('product_followup, normal'));
+    assert.ok(section.includes('estimate_request, high'));
+    assert.ok(section.includes('complaint, high'));
+    assert.ok(section.includes('callback, normal'));
+    assert.ok(section.includes('urgent when urgency is high or sentiment is negative'));
+    assert.ok(section.includes('merge window'));
+    assert.ok(section.includes('adds an event'));
+    assert.ok(section.includes('instead of a new ticket'));
+    assert.ok(section.includes('Asks only for an address'));
+    assert.ok(/a price that is in the list and gets the answer/i.test(section));
+    assert.ok(/does not want a cost estimate/i.test(section));
+    assert.ok(/Wants to buy or says they will visit/i.test(section));
+    assert.ok(/Wrong number, spam, sales pitch/i.test(section));
+    assert.ok(/Silent, cut off, or hung up in seconds/i.test(section));
+    assert.ok(/Finolex Silver on request/i.test(section));
+    assert.ok(
+      section.includes(
+        'No live ticket tool is installed in this staging version: never promise a ticket number; say the team will confirm and record the details.',
+      ),
+    );
+    assert.ok(
+      section.includes(
+        'When a live ticket tool is installed: say a short line first, then repeat back only the number the tool returns.',
+      ),
+    );
+  }
+
+  const productFollowup = decideTicket({ unlisted_or_unconfirmed: true });
+  const estimateRequest = decideTicket({
+    call_intent: 'house_construction',
+    estimate_required: 'yes',
+  });
+  const complaint = decideTicket({ complaint_past_purchase: true });
+  const callback = decideTicket({ callback_requested: 'yes' });
+  const merge = decideTicket({
+    complaint_past_purchase: true,
+    existing_open_ticket_same_type: true,
+    merge_enabled: true,
+  });
+  assert.equal(`${productFollowup.ticket_type}, ${productFollowup.priority}`, 'product_followup, normal');
+  assert.equal(`${estimateRequest.ticket_type}, ${estimateRequest.priority}`, 'estimate_request, high');
+  assert.equal(`${complaint.ticket_type}, ${complaint.priority}`, 'complaint, high');
+  assert.equal(`${callback.ticket_type}, ${callback.priority}`, 'callback, normal');
+  assert.equal(ticketPriority('complaint', 'high', 'neutral'), 'urgent');
+  assert.equal(merge.action, 'merge_event');
+  assert.equal(v1.includes('adds an event to the open ticket instead of a new ticket'), true);
+});
+
+test('transfer decision section mirrors transfer-rules.ts with never-transfer types and the inactive short-line clause', () => {
+  const v1 = read(GENERATED.instructionsV1);
+  const v2 = read(GENERATED.instructionsV2);
+  for (const text of [v1, v2]) {
+    const section = sliceSection(text, '## Transfer Decision Table', '## Tools');
+    for (const phrase of [
+      'person',
+      'owner',
+      'manager',
+      'complaint',
+      'billing',
+      'delivery',
+      'warranty',
+      'Large or contractor order',
+      'two tries',
+      'branch-specific staff',
+      'address',
+      'price from the list',
+      'estimate details',
+      'visit planning',
+      'branch information',
+      'any other question',
+      'Take a message',
+      'team will confirm',
+      'promise no time',
+      'say one short line first before transferring',
+    ]) {
+      assert.ok(section.includes(phrase), `transfer section must contain ${phrase}`);
+    }
+    assert.ok(!section.includes('say one short line first before transferring. When'));
+  }
+
+  const neverReasons = [
+    'branch_specific_staff',
+    'address',
+    'price',
+    'estimate_details',
+    'visit_planning',
+    'branch_info',
+    'other',
+  ];
+  for (const reason of neverReasons) {
+    const decision = decideTransfer({
+      reason,
+      transfers_enabled: true,
+      destination_number: 'destination',
+      transfer_hours_known: true,
+      within_transfer_hours: true,
+      someone_available: true,
+    });
+    assert.equal(decision.action, 'complete_without_transfer', `${reason} must never transfer`);
+  }
+  const expectedOtherwise = [
+    ['asks_person', 'callback'],
+    ['complaint', 'complaint'],
+    ['billing_delivery_warranty', 'product_followup'],
+    ['large_contractor_order', 'estimate_request'],
+    ['unable_after_two_tries', 'product_followup'],
+  ];
+  for (const [reason, expectedType] of expectedOtherwise) {
+    const decision = decideTransfer({ reason, transfers_enabled: false });
+    assert.equal(decision.otherwise_ticket_type, expectedType);
+    assert.ok(v1.includes(`${expectedType} ticket`), `transfer section must mention ${expectedType} ticket`);
+  }
+});
+
+test('fixed wire policy text is present even when the committed knowledge block has no confirmed wire details', () => {
+  const manifest = readJson(GENERATED.packageManifest);
+  const knowledgeManifest = readJson(GENERATED.knowledgeManifest);
+  const snapshot = JSON.parse(read(manifest.knowledge_source));
+  const confirmedWireRows = (snapshot.catalog_items ?? []).filter(
+    (row) => row.category === 'wires' && row.needs_confirmation === false && row.active !== false,
+  );
+  if (confirmedWireRows.length === 0) {
+    const block = read(GENERATED.block);
+    assert.ok(block.includes('No confirmed wire details are in this block'));
+  }
+  for (const file of [GENERATED.instructionsV1, GENERATED.instructionsV2]) {
+    const text = read(file);
+    assert.ok(text.includes('The fixed wire policy below applies in every call'));
+    assert.ok(text.includes('Never quote any wire price.'));
+    assert.ok(text.includes('Finolex: coils of 90, 180 and 300 metres. Recommend Gold.'));
+    assert.ok(
+      text.includes('Silver is not recommended but can be arranged on request'),
+    );
+    assert.ok(
+      text.includes(
+        'Polycab: the four series Etira, Optima, Suprema and Greenplus, with coils of 90 and 180 metres.',
+      ),
+    );
+    assert.ok(text.includes('Vijaya: named only;'));
+    assert.ok(!text.includes('only wire details in the block may be spoken'));
+  }
+  assert.equal(Array.isArray(knowledgeManifest.warnings), true);
+});
+
+test('max call length line renders the resolved staging value', () => {
+  const config = committedConfig();
+  const validation = validateStagingConfig(config);
+  const expected = `Conversation maximum call length is set to ${validation.resolved.maxCallLengthMin} minutes; wrap up politely as the limit approaches.`;
+  assert.ok(read(GENERATED.instructionsV1).includes(expected));
+  assert.ok(read(GENERATED.instructionsV2).includes(expected));
+
+  const fixture = readJson(FIXTURE_CONFIG);
+  const fixtureValidation = validateStagingConfig(fixture);
+  const fixtureKnowledge = buildKnowledgeBlock(readJson(FIXTURE_DATA));
+  const fixtureInstructions = composeAgentInstructions({
+    versionId: 'v1-hook-off',
+    hookMode: 'off',
+    knowledge: fixtureKnowledge,
+    config: fixture,
+    validation: fixtureValidation,
+  });
+  assert.ok(
+    fixtureInstructions.includes(
+      `Conversation maximum call length is set to ${fixture.max_call_length_min} minutes; wrap up politely as the limit approaches.`,
+    ),
+  );
+});
+

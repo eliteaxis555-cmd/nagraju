@@ -61,10 +61,10 @@ Plans:
   3. A caller asking switch prices hears brand -> series -> price only from confirmed-unit published prices ("around" where approximate, unit stated, never totals); wires get no price with the Gold/Silver rule; any unlisted or unit-less item gets "the team will confirm" plus a product_followup intent, never a guess
   4. A house-construction caller — including outside Vizag or unsure — is collected place-first, never refused, and has estimate intent extracted; a buyer is invited to the right branch with branch and visit time recorded as a planned visit, not a ticket
   5. Scripted staging test calls on real phones pass per named language and are recorded for the unresolved provider behaviours; abusive/empty calls end quickly, no card/OTP/password is ever requested, all output variables are extracted, and two committed agent versions (hook-off launch version kept) exist
-**Plans**: 2/4 plans executed
+**Plans**: 3/4 plans executed
 - [x] 02-01-PLAN.md
 - [x] 02-02-PLAN.md
-- [ ] 02-03-PLAN.md
+- [x] 02-03-PLAN.md
 - [ ] 02-04-PLAN.md
 
 ### Phase 3: Atomic Post-Call Pipeline & Call Recording
@@ -169,7 +169,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Day-0 Setup, Secure Schema & Seed Foundation | 4/4 | Complete (manual/vendor confirmations tracked open; OPS-06/OPS-07 accepted deviations) | 2026-12-18 |
-| 2. Staging Voice Agent & Test-Call Verification | 2/4 | In Progress | - |
+| 2. Staging Voice Agent & Test-Call Verification | 3/4 | In Progress | - |
 | 3. Atomic Post-Call Pipeline & Call Recording | 0/TBD | Not started | - |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 0/TBD | Not started | - |
 | 5. Dashboard Reads — Today, Calls, Contacts & Tickets | 0/TBD | Not started | - |

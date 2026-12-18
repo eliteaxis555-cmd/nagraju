@@ -325,22 +325,33 @@ export function buildKnowledgeBlock(dataset: KnowledgeDataset): KnowledgeBlockRe
       excluded.push({ type: 'branch', ref, label, reason: 'inactive' });
       return;
     }
-    included.push({ type: 'branch', ref, label });
     const parts: string[] = [];
+    const missingFields: string[] = [];
     const sells = sanitizeList(branch.sells).join(', ');
     if (sells) parts.push(`Sells: ${sells}.`);
+    else missingFields.push('sells');
     const phone = sanitizeText(branch.phone_e164);
     if (phone) {
       parts.push(
         `Phone: ${formatPhoneDisplay(phone)} (Say digit by digit: ${formatPhoneSpoken(phone)}).`,
       );
+    } else {
+      missingFields.push('phone_e164');
     }
     const address = sanitizeText(branch.address);
     if (address) parts.push(`Address: ${address}.`);
+    else missingFields.push('address');
     const landmark = sanitizeText(branch.landmark);
     if (landmark) parts.push(`Landmark: ${landmark}.`);
+    else missingFields.push('landmark');
     const hours = flattenHours(branch.hours);
     if (hours) parts.push(`Hours: ${hours}.`);
+    else missingFields.push('hours');
+    if (missingFields.length > 0) {
+      included.push({ type: 'branch', ref, label, missing_fields: missingFields });
+    } else {
+      included.push({ type: 'branch', ref, label });
+    }
     branchLines.push(`- ${label}${parts.length > 0 ? ` — ${parts.join(' ')}` : ''}`);
   });
 
@@ -381,21 +392,22 @@ export function buildKnowledgeBlock(dataset: KnowledgeDataset): KnowledgeBlockRe
 
     const price = parsePrice(row.price);
     const unit = sanitizeText(row.price_unit);
-    if (price === null) {
-      excluded.push({ type: 'catalog', ref, label, reason: 'price_missing' });
-      return;
-    }
-    if (unit === '') {
-      excluded.push({ type: 'catalog', ref, label, reason: 'price_unit_missing' });
+    const brand = sanitizeText(row.brand) || 'Unknown brand';
+    const series = sanitizeText(row.series);
+    const head = series ? `${brand} ${series}` : brand;
+    if (price === null || unit === '') {
+      teamConfirmLines.push(head);
+      if (price === null) {
+        excluded.push({ type: 'catalog', ref, label, reason: 'price_missing' });
+      } else {
+        excluded.push({ type: 'catalog', ref, label, reason: 'price_unit_missing' });
+      }
       return;
     }
 
     included.push({ type: 'catalog', ref, label });
-    const brand = sanitizeText(row.brand) || 'Unknown brand';
-    const series = sanitizeText(row.series);
-    const head = series ? `${brand} ${series}` : brand;
     const approx = row.price_approx === true;
-    const priceText = `${approx ? 'around ' : ''}₹${formatPrice(price)} ${unit}`;
+    const priceText = `${approx ? 'around ' : ''}₹${formatPrice(price)} ${unit}${approx ? ' (approximate)' : ''}`;
     pricedLines.push(`- ${head}: ${priceText}`);
   });
 
@@ -432,6 +444,16 @@ export function buildKnowledgeBlock(dataset: KnowledgeDataset): KnowledgeBlockRe
     const name = sanitizeText(branch.name) || sanitizeText(branch.code) || 'Unnamed branch';
     branchHourLines.push(`${name}: ${hours}`);
   });
+  const holidayLines: string[] = [];
+  const holidayRows = Array.isArray(dataset?.holidays) ? [...dataset.holidays] : [];
+  holidayRows.sort((a, b) => compareStrings(sanitizeText(a.day), sanitizeText(b.day)));
+  for (const holiday of holidayRows) {
+    const day = sanitizeText(holiday.day);
+    const name = sanitizeText(holiday.name);
+    if (!day && !name) continue;
+    if (day && name) holidayLines.push(`${day} (${name})`);
+    else holidayLines.push(day || name);
+  }
   const hoursEntered = hourLines.length > 0 || branchHourLines.length > 0;
   if (!hoursEntered) warnings.push('HOURS_NOT_ENTERED');
 
@@ -464,6 +486,13 @@ export function buildKnowledgeBlock(dataset: KnowledgeDataset): KnowledgeBlockRe
   } else {
     for (const line of pricedLines) lines.push(line);
   }
+  if (teamConfirmLines.length > 0) {
+    lines.push('');
+    lines.push('TEAM WILL CONFIRM');
+    for (const line of teamConfirmLines) {
+      lines.push(`- ${line}: price to be confirmed by the team.`);
+    }
+  }
   lines.push('');
   lines.push('## WIRES');
   if (wireLines.length === 0) {
@@ -485,6 +514,7 @@ export function buildKnowledgeBlock(dataset: KnowledgeDataset): KnowledgeBlockRe
     for (const line of branchHourLines) lines.push(`- ${line}`);
     lines.push('Only the opening hours listed here may be stated. Never state any other hours.');
   }
+  for (const line of holidayLines) lines.push(`- Holiday closure: ${line}`);
   lines.push('');
   lines.push('## TRANSFER');
   if (transferOn) {

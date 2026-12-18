@@ -454,7 +454,8 @@ export function buildKnowledgeBlock(dataset: KnowledgeDataset): KnowledgeBlockRe
     if (day && name) holidayLines.push(`${day} (${name})`);
     else holidayLines.push(day || name);
   }
-  const hoursEntered = hourLines.length > 0 || branchHourLines.length > 0;
+  const weeklyHoursEntered = hourLines.length > 0 || branchHourLines.length > 0;
+  const hoursEntered = weeklyHoursEntered || holidayLines.length > 0;
   if (!hoursEntered) warnings.push('HOURS_NOT_ENTERED');
 
   // --- TRANSFER -----------------------------------------------------------
@@ -512,9 +513,14 @@ export function buildKnowledgeBlock(dataset: KnowledgeDataset): KnowledgeBlockRe
   } else {
     for (const line of hourLines) lines.push(`- ${line}`);
     for (const line of branchHourLines) lines.push(`- ${line}`);
+    for (const line of holidayLines) lines.push(`- Holiday closure: ${line}`);
+    if (!weeklyHoursEntered) {
+      lines.push(
+        'Regular weekly opening hours have not been entered; only the holiday closures listed above are known. Never state or guess any other opening hours. If a caller asks about opening hours, give the confirmed branch phone number from the BRANCHES section when one is in the block.',
+      );
+    }
     lines.push('Only the opening hours listed here may be stated. Never state any other hours.');
   }
-  for (const line of holidayLines) lines.push(`- Holiday closure: ${line}`);
   lines.push('');
   lines.push('## TRANSFER');
   if (transferOn) {

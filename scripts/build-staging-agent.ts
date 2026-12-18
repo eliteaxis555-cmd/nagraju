@@ -124,6 +124,26 @@ function normalizeSourcePath(sourcePath: string): string {
   return String(sourcePath).replace(/\\/g, '/');
 }
 
+// Any newline, control character, line separator or invisible formatting
+// character in a config-derived prompt string is rejected at validation and
+// neutralised before composition so a client-editable value can never become
+// a new instruction line.
+const UNSAFE_PROMPT_CHARS_RE =
+  /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u2028\u2029]/g;
+
+function sanitizePromptText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(UNSAFE_PROMPT_CHARS_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function hasUnsafePromptValue(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  return new RegExp(UNSAFE_PROMPT_CHARS_RE.source).test(raw) || raw.includes('{{');
+}
+
 /**
  * Pure helper: build the three generated file contents for a dataset. Pass the
  * snapshot path as sourcePath so the manifest records exactly where the data
@@ -186,12 +206,17 @@ export function validateStagingConfig(config: StagingConfig | null | undefined):
   const safe: StagingConfig = config && typeof config === 'object' ? config : {};
   const errors: string[] = [];
   const warnings: string[] = [];
+  const addError = (code: string): void => {
+    if (!errors.includes(code)) errors.push(code);
+  };
+  const checkPromptText = (raw: unknown): string => {
+    if (hasUnsafePromptValue(raw)) addError('CONFIG_TEXT_INVALID');
+    return sanitizePromptText(raw);
+  };
 
-  // Greeting resolution: trimmed greeting_wording when non-empty, else greeting_default.
-  const wording =
-    typeof safe.greeting_wording === 'string' ? safe.greeting_wording.trim() : '';
-  const fallback =
-    typeof safe.greeting_default === 'string' ? safe.greeting_default.trim() : '';
+  // Greeting resolution: sanitized greeting_wording when non-empty, else greeting_default.
+  const wording = checkPromptText(safe.greeting_wording);
+  const fallback = checkPromptText(safe.greeting_default);
   const greeting = wording || fallback;
   const hasAiDisclosure = /\bAI\b|artificial intelligence/i.test(greeting);
   const hasRecordingNotice = /\brecord(ed|ing)?\b/i.test(greeting);
@@ -202,30 +227,47 @@ export function validateStagingConfig(config: StagingConfig | null | undefined):
     warnings.push('GREETING_WORDING_PENDING_CLIENT');
   }
 
-  // Languages.
-  const rawLanguages = Array.isArray(safe.languages) ? safe.languages : [];
+  // Languages. []/null is the intentional pending case; any supplied value
+  // that is malformed (non-array, blank or non-string entry) is a hard error.
+  let rawLanguages: unknown[] = [];
+  let languagesMalformed = false;
+  if (Array.isArray(safe.languages)) {
+    rawLanguages = safe.languages;
+  } else if (safe.languages !== null && safe.languages !== undefined) {
+    languagesMalformed = true;
+    addError('LANGUAGES_FIELD_INVALID');
+  }
   const normalizedLanguages: string[] = [];
-  let hasBlankLanguage = false;
+  let hasInvalidLanguageEntry = false;
   for (const entry of rawLanguages) {
-    const trimmed = typeof entry === 'string' ? entry.trim() : '';
+    if (typeof entry !== 'string') {
+      hasInvalidLanguageEntry = true;
+      continue;
+    }
+    checkPromptText(entry);
+    const trimmed = sanitizePromptText(entry);
     if (trimmed === '') {
-      hasBlankLanguage = true;
+      hasInvalidLanguageEntry = true;
       continue;
     }
     normalizedLanguages.push(trimmed);
   }
+  if (hasInvalidLanguageEntry) {
+    addError('LANGUAGE_ENTRY_INVALID');
+  }
+  const languagesSuppliedMalformed =
+    languagesMalformed || (rawLanguages.length > 0 && hasInvalidLanguageEntry);
   let startLanguage: string | null = null;
   if (normalizedLanguages.length === 0) {
-    warnings.push('LANGUAGES_NOT_SET');
-    warnings.push('START_LANGUAGE_NOT_SET');
-  } else {
-    if (hasBlankLanguage) {
-      errors.push('LANGUAGE_ENTRY_INVALID');
+    if (!languagesSuppliedMalformed) {
+      warnings.push('LANGUAGES_NOT_SET');
+      warnings.push('START_LANGUAGE_NOT_SET');
     }
-    const rawStart =
-      typeof safe.start_language === 'string' ? safe.start_language.trim() : '';
+  } else {
+    checkPromptText(safe.start_language);
+    const rawStart = sanitizePromptText(safe.start_language);
     if (rawStart === '' || !normalizedLanguages.includes(rawStart)) {
-      errors.push('START_LANGUAGE_NOT_IN_LANGUAGES');
+      addError('START_LANGUAGE_NOT_IN_LANGUAGES');
       startLanguage = rawStart === '' ? null : rawStart;
     } else {
       startLanguage = rawStart;
@@ -244,10 +286,9 @@ export function validateStagingConfig(config: StagingConfig | null | undefined):
   }
 
   // Business name.
-  const businessName =
-    typeof safe.business_name === 'string' && safe.business_name.trim() !== ''
-      ? safe.business_name.trim()
-      : null;
+  checkPromptText(safe.business_name);
+  const cleanBusinessName = sanitizePromptText(safe.business_name);
+  const businessName = cleanBusinessName === '' ? null : cleanBusinessName;
   if (businessName === null) {
     warnings.push('BUSINESS_NAME_NOT_SET');
   }
@@ -256,8 +297,10 @@ export function validateStagingConfig(config: StagingConfig | null | undefined):
   const transfer: StagingTransferConfig =
     safe.transfer && typeof safe.transfer === 'object' ? safe.transfer : {};
   if (transfer.enabled === true) {
-    const number = typeof transfer.number === 'string' ? transfer.number.trim() : '';
-    const hours = typeof transfer.hours === 'string' ? transfer.hours.trim() : '';
+    checkPromptText(transfer.number);
+    checkPromptText(transfer.hours);
+    const number = sanitizePromptText(transfer.number);
+    const hours = sanitizePromptText(transfer.hours);
     if (number === '' || hours === '') {
       errors.push('TRANSFER_CONFIG_INCOMPLETE');
     }
@@ -290,7 +333,7 @@ export function validateStagingConfig(config: StagingConfig | null | undefined):
 }
 
 function buildBusinessNameLine(validation: StagingValidationResult): string {
-  const name = validation.resolved.businessName;
+  const name = sanitizePromptText(validation.resolved.businessName);
   if (name) {
     return `You are the inbound phone assistant for ${name}.`;
   }
@@ -298,32 +341,52 @@ function buildBusinessNameLine(validation: StagingValidationResult): string {
 }
 
 function buildLanguageSection(validation: StagingValidationResult): string {
-  const languages = validation.resolved.languages;
+  const languages = validation.resolved.languages
+    .map((entry) => sanitizePromptText(entry))
+    .filter((entry) => entry.length > 0);
   if (languages.length === 0) {
     return [
       '## Languages',
       "PENDING CLIENT Q6: languages not named. The client has not yet supplied the languages callers use or the starting language. Do not assume or invent a language. Speak only in the caller's language from the named list once it is supplied.",
     ].join('\n');
   }
+  const startLanguage =
+    sanitizePromptText(validation.resolved.startLanguage) || languages[0];
   return [
     '## Languages',
     `Named client languages: ${languages.join(', ')}.`,
-    `Start every call in: ${validation.resolved.startLanguage ?? languages[0]}.`,
+    `Start every call in: ${startLanguage}.`,
     'Speak only the client-named languages listed here and never switch to or accept a language the client has not named.',
   ].join('\n');
 }
 
+function buildGreetingRule(hookOff: boolean): string {
+  if (hookOff) {
+    return [
+      'Open every call with exactly this greeting, verbatim.',
+      'Do not invent or alter the greeting.',
+      'Never speak a caller name in the greeting.',
+    ].join(' ');
+  }
+  return [
+    'Open every call with this greeting; if the start hook supplies a non-empty caller_name, greet the caller by that name first and then give this greeting.',
+    'Do not invent or alter the greeting.',
+    'The caller_name supplied by the start hook is the only allowed addition; never guess or invent a name, and when caller_name is empty use this greeting verbatim without a caller name.',
+  ].join(' ');
+}
+
 function buildHookSection(versionId: string, hookOff: boolean): string {
+  const safeVersionId = sanitizePromptText(versionId);
   if (hookOff) {
     return [
       '## Start Hook',
-      `Agent version: ${versionId}.`,
+      `Agent version: ${safeVersionId}.`,
       'Start hook: OFF. No hook variables are supplied. Never assume or speak a caller name in the greeting.',
     ].join('\n');
   }
   return [
     '## Start Hook',
-    `Agent version: ${versionId}.`,
+    `Agent version: ${safeVersionId}.`,
     'Start hook: ON.',
     'The start hook supplies these nine variables: caller_name, caller_known, language, previous_summary, open_ticket, business_status, transfer_available, transfer_number, is_blocked.',
     '- caller_name and caller_known: use caller_name only if non-empty; otherwise use the plain greeting without a caller name. Never guess or assume a name.',
@@ -564,9 +627,10 @@ export function composeAgentInstructions(input: ComposeInstructionsInput): strin
       ? String(validation.resolved.maxCallLengthMin)
       : 'not set';
 
-  const replacements: Array<[string, string]> = [
+  const replacements = new Map<string, string>([
     ['{{BUSINESS_NAME_LINE}}', buildBusinessNameLine(validation)],
-    ['{{GREETING}}', validation.resolved.greeting],
+    ['{{GREETING_RULE}}', buildGreetingRule(hookOff)],
+    ['{{GREETING}}', sanitizePromptText(validation.resolved.greeting)],
     ['{{LANGUAGE_SECTION}}', buildLanguageSection(validation)],
     ['{{HOOK_SECTION}}', buildHookSection(versionId, hookOff)],
     ['{{KNOWLEDGE_BLOCK}}', knowledge.text],
@@ -575,15 +639,18 @@ export function composeAgentInstructions(input: ComposeInstructionsInput): strin
     ['{{TRANSFER_DECISION_SECTION}}', buildTransferDecisionSection()],
     ['{{TOOL_SECTION}}', buildToolSection(validation)],
     ['{{MAX_CALL_LENGTH}}', maxCallLength],
-  ];
+  ]);
 
-  let output = template;
-  for (const [token, value] of replacements) {
-    output = output.split(token).join(value);
+  // Validate tokens against the template, then replace in a single pass so a
+  // config value containing a token-like string (e.g. {{TOOL_SECTION}}) is
+  // emitted literally and never re-expanded.
+  const tokenPattern = /\{\{[A-Z0-9_]+\}\}/g;
+  for (const match of template.match(tokenPattern) ?? []) {
+    if (!replacements.has(match)) {
+      throw new Error(`composeAgentInstructions: unresolved template token ${match}`);
+    }
   }
-  if (output.includes('{{')) {
-    throw new Error('composeAgentInstructions: unresolved template token remains in output');
-  }
+  const output = template.replace(tokenPattern, (match) => replacements.get(match) ?? match);
   return output.endsWith('\n') ? output : `${output}\n`;
 }
 
@@ -721,15 +788,58 @@ export function validateVersionsConfig(input: unknown): VersionsValidationResult
   if (ids.length === 2 && (ids[0] !== 'v1-hook-off' || ids[1] !== 'v2-hook-on')) {
     errors.push('versions must be ordered v1-hook-off then v2-hook-on');
   }
+  const expectedSlots = [
+    {
+      id: 'v1-hook-off',
+      hook_attached: false,
+      hook_mode: 'off',
+      is_launch: true,
+      instructions_file: `supabase/agent/staging/generated/${INSTRUCTIONS_V1_FILE}`,
+    },
+    {
+      id: 'v2-hook-on',
+      hook_attached: true,
+      hook_mode: 'lite',
+      is_launch: false,
+      instructions_file: `supabase/agent/staging/generated/${INSTRUCTIONS_V2_FILE}`,
+    },
+  ];
+  for (let index = 0; index < expectedSlots.length; index += 1) {
+    const expected = expectedSlots[index];
+    const rawEntry = versions[index];
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+    const version = rawEntry as Record<string, unknown>;
+    if (version.id !== expected.id) {
+      errors.push(`version slot ${index + 1} must have id ${expected.id}`);
+    }
+    if (version.hook_attached !== expected.hook_attached) {
+      errors.push(
+        `${expected.id} hook_attached must be ${expected.hook_attached === true ? 'true' : 'false'}`,
+      );
+    }
+    if (version.hook_mode !== expected.hook_mode) {
+      errors.push(`${expected.id} hook_mode must be "${expected.hook_mode}"`);
+    }
+    if (version.is_launch !== expected.is_launch) {
+      errors.push(`${expected.id} is_launch must be ${expected.is_launch === true ? 'true' : 'false'}`);
+    }
+    if (version.instructions_file !== expected.instructions_file) {
+      errors.push(`${expected.id} instructions_file must be ${expected.instructions_file}`);
+    }
+  }
   if (obj.launch_version !== 'v1-hook-off') {
     errors.push('launch_version must be v1-hook-off');
   }
-  const launchEntry = versions.find(
+  const launchEntries = versions.filter(
     (entry) =>
       entry &&
       typeof entry === 'object' &&
-      (entry as { id?: unknown }).id === obj.launch_version,
-  ) as { is_launch?: unknown } | undefined;
+      (entry as { is_launch?: unknown }).is_launch === true,
+  );
+  if (launchEntries.length !== 1) {
+    errors.push('exactly one version entry must be marked is_launch true');
+  }
+  const launchEntry = versions[0] as { is_launch?: unknown } | undefined;
   if (!launchEntry || launchEntry.is_launch !== true) {
     errors.push('launch version entry must be marked is_launch true');
   }
@@ -741,40 +851,34 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let config = DEFAULT_CONFIG_PATH;
   let versions = DEFAULT_VERSIONS_PATH;
   let outDir = DEFAULT_OUT_DIR;
+  const requireValue = (flag: string, value: string | undefined): string => {
+    if (value === undefined || value === '' || value.startsWith('--')) {
+      throw new Error(`Missing value for ${flag}`);
+    }
+    return value;
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--data') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('Missing value for --data');
-      data = value;
+      data = requireValue('--data', argv[i + 1]);
       i += 1;
     } else if (arg.startsWith('--data=')) {
-      data = arg.slice('--data='.length);
-      if (!data) throw new Error('Missing value for --data');
+      data = requireValue('--data', arg.slice('--data='.length));
     } else if (arg === '--config') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('Missing value for --config');
-      config = value;
+      config = requireValue('--config', argv[i + 1]);
       i += 1;
     } else if (arg.startsWith('--config=')) {
-      config = arg.slice('--config='.length);
-      if (!config) throw new Error('Missing value for --config');
+      config = requireValue('--config', arg.slice('--config='.length));
     } else if (arg === '--versions') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('Missing value for --versions');
-      versions = value;
+      versions = requireValue('--versions', argv[i + 1]);
       i += 1;
     } else if (arg.startsWith('--versions=')) {
-      versions = arg.slice('--versions='.length);
-      if (!versions) throw new Error('Missing value for --versions');
+      versions = requireValue('--versions', arg.slice('--versions='.length));
     } else if (arg === '--out-dir') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('Missing value for --out-dir');
-      outDir = value;
+      outDir = requireValue('--out-dir', argv[i + 1]);
       i += 1;
     } else if (arg.startsWith('--out-dir=')) {
-      outDir = arg.slice('--out-dir='.length);
-      if (!outDir) throw new Error('Missing value for --out-dir');
+      outDir = requireValue('--out-dir', arg.slice('--out-dir='.length));
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -871,7 +975,7 @@ function main(argv: string[]): number {
   }
   const versionEntries = (
     versionsParsed as {
-      versions: Array<{ id: string; hook_attached?: boolean }>;
+      versions: Array<{ id: string; hook_mode?: string }>;
     }
   ).versions;
   const v1Entry = versionEntries[0];
@@ -885,14 +989,14 @@ function main(argv: string[]): number {
   try {
     instructionsV1 = composeAgentInstructions({
       versionId: v1Entry.id,
-      hookMode: v1Entry.hook_attached === true ? 'on' : 'off',
+      hookMode: v1Entry.hook_mode === 'off' ? 'off' : 'on',
       knowledge,
       config,
       validation,
     });
     instructionsV2 = composeAgentInstructions({
       versionId: v2Entry.id,
-      hookMode: v2Entry.hook_attached === true ? 'on' : 'off',
+      hookMode: v2Entry.hook_mode === 'off' ? 'off' : 'on',
       knowledge,
       config,
       validation,

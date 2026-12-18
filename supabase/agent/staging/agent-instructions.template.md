@@ -3,9 +3,8 @@
 {{BUSINESS_NAME_LINE}}
 
 ## Opening Greeting
-Open every call with exactly this greeting, verbatim:
+{{GREETING_RULE}}
 {{GREETING}}
-Do not invent or alter the greeting.
 
 {{LANGUAGE_SECTION}}
 

@@ -472,6 +472,18 @@ test('behaviour 5: opening hours render only when entered (closed days named); w
   assert.ok(!absent.text.includes('Hours:'), 'branch lines must not render null hours');
 });
 
+test('holiday-only snapshot lists holiday closures without claiming no hours data was entered', () => {
+  const holidayOnly = confirmedFixture();
+  holidayOnly.business_hours = [];
+  for (const branch of holidayOnly.branches) branch.hours = null;
+  const result = buildKnowledgeBlock(holidayOnly);
+  const hoursSection = sliceSection(result.text, '## OPENING HOURS', '## TRANSFER');
+  assert.ok(!result.warnings.includes('HOURS_NOT_ENTERED'));
+  assert.ok(!/Opening hours have not been entered/.test(hoursSection));
+  assert.ok(hoursSection.includes('Holiday closure'));
+  assert.match(hoursSection, /Regular weekly opening hours have not been entered/);
+});
+
 test('behaviour 6: transfers are OFF unless enabled with a number and hours; when supplied they state hours and transfer-only instruction', () => {
   const onResult = buildKnowledgeBlock(confirmedFixture());
   const onSection = sliceSection(onResult.text, '## TRANSFER', '## NOT IN THIS BLOCK');

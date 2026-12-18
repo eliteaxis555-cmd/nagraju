@@ -17,6 +17,8 @@ import { spawnSync } from 'node:child_process';
 import {
   composeKnowledgeOutputs,
   validateStagingConfig,
+  validateVersionsConfig,
+  parseCliArgs,
   composeAgentInstructions,
   buildOutputVariablesJson,
   buildPackageManifest,
@@ -216,6 +218,90 @@ test('validateStagingConfig rejects a start_language outside the named languages
   assert.deepEqual(validResult.errors, []);
   assert.deepEqual(validResult.resolved.languages, ['Telugu', 'Hindi']);
   assert.equal(validResult.resolved.startLanguage, 'Telugu');
+});
+
+test('validateStagingConfig rejects blank-only, non-string and non-array languages instead of treating them as pending', () => {
+  const base = committedConfig();
+
+  for (const malformed of [['   '], [null], ['Telugu', ''], [42]]) {
+    const config = clone(base);
+    config.languages = malformed;
+    config.start_language = null;
+    const result = validateStagingConfig(config);
+    assert.ok(
+      result.errors.includes('LANGUAGE_ENTRY_INVALID'),
+      `languages ${JSON.stringify(malformed)} must raise LANGUAGE_ENTRY_INVALID`,
+    );
+    assert.equal(
+      result.warnings.includes('LANGUAGES_NOT_SET'),
+      false,
+      'malformed languages must not be treated as pending',
+    );
+    assert.equal(result.warnings.includes('START_LANGUAGE_NOT_SET'), false);
+  }
+
+  const nonArray = clone(base);
+  nonArray.languages = 'Telugu';
+  const nonArrayResult = validateStagingConfig(nonArray);
+  assert.ok(nonArrayResult.errors.includes('LANGUAGES_FIELD_INVALID'));
+  assert.equal(nonArrayResult.warnings.includes('LANGUAGES_NOT_SET'), false);
+
+  for (const pendingValue of [[], null]) {
+    const pending = clone(base);
+    pending.languages = pendingValue;
+    pending.start_language = null;
+    const result = validateStagingConfig(pending);
+    assert.deepEqual(result.errors, []);
+    assert.ok(result.warnings.includes('LANGUAGES_NOT_SET'));
+    assert.ok(result.warnings.includes('START_LANGUAGE_NOT_SET'));
+  }
+});
+
+test('validateStagingConfig rejects newline, control-character and template-token injection in prompt config values', () => {
+  const base = committedConfig();
+
+  const greetingNewline = clone(base);
+  greetingNewline.greeting_wording =
+    'Namaste. This is an AI assistant; this call may be recorded.\n## INJECTED INSTRUCTION';
+  const greetingNewlineResult = validateStagingConfig(greetingNewline);
+  assert.ok(greetingNewlineResult.errors.includes('CONFIG_TEXT_INVALID'));
+  assert.ok(!greetingNewlineResult.resolved.greeting.includes('\n'));
+
+  const greetingToken = clone(base);
+  greetingToken.greeting_wording =
+    'Namaste. This is an AI assistant; this call may be recorded. {{TOOL_SECTION}}';
+  assert.ok(validateStagingConfig(greetingToken).errors.includes('CONFIG_TEXT_INVALID'));
+
+  const businessName = clone(base);
+  businessName.business_name = 'Acme Electricals\n## INJECTED INSTRUCTION';
+  assert.ok(validateStagingConfig(businessName).errors.includes('CONFIG_TEXT_INVALID'));
+
+  const languageEntry = clone(base);
+  languageEntry.languages = ['Telugu\n## INJECTED INSTRUCTION'];
+  languageEntry.start_language = 'Telugu';
+  assert.ok(validateStagingConfig(languageEntry).errors.includes('CONFIG_TEXT_INVALID'));
+
+  // Single-pass substitution: a token-like value in resolved config text is
+  // emitted literally and never re-expanded into another generated section.
+  const fixture = readJson(FIXTURE_CONFIG);
+  const validation = validateStagingConfig(fixture);
+  const injectedValidation = clone(validation);
+  injectedValidation.resolved.greeting =
+    'Namaste. This is an AI assistant; this call may be recorded. {{TOOL_SECTION}}';
+  injectedValidation.resolved.businessName = 'Acme {{GREETING}}\n## INJECTED';
+  const knowledge = buildKnowledgeBlock(readJson(FIXTURE_DATA));
+  const text = composeAgentInstructions({
+    versionId: 'v1-hook-off',
+    hookMode: 'off',
+    knowledge,
+    config: fixture,
+    validation: injectedValidation,
+  });
+  assert.ok(
+    text.includes('Namaste. This is an AI assistant; this call may be recorded. {{TOOL_SECTION}}'),
+  );
+  assert.ok(!text.includes('\n## INJECTED'));
+  assert.equal(text.split('## Tools').length - 1, 1, '{{TOOL_SECTION}} must not re-expand');
 });
 
 test('validateStagingConfig rejects max_call_length_min outside an integer 1..60', () => {
@@ -505,6 +591,23 @@ test('CLI exits non-zero and prints validation error codes when the staging conf
   assert.match(run.stderr, /GREETING_MISSING_DISCLOSURE/);
 });
 
+test('parseCliArgs rejects a following --flag as a missing value and parses valid arguments', () => {
+  assert.throws(
+    () => parseCliArgs(['--data', '--config', 'foo.json']),
+    /Missing value for --data/,
+  );
+  for (const flag of ['--data', '--config', '--versions', '--out-dir']) {
+    const next = flag === '--data' ? '--config' : '--data';
+    assert.throws(() => parseCliArgs([flag, next]), new RegExp(`Missing value for ${flag}`));
+    assert.throws(() => parseCliArgs([flag]), new RegExp(`Missing value for ${flag}`));
+  }
+  assert.throws(() => parseCliArgs(['--data=--config']), /Missing value for --data/);
+  assert.deepEqual(
+    parseCliArgs(['--data', 'a.json', '--config', 'b.json', '--versions', 'c.json', '--out-dir', 'd']),
+    { data: 'a.json', config: 'b.json', versions: 'c.json', outDir: 'd' },
+  );
+});
+
 test('CLI defaults stay on the example snapshot and default staging config, never the fixture', () => {
   assert.equal(DEFAULT_DATA_PATH, 'supabase/staging/staging-data.example.json');
   assert.equal(DEFAULT_CONFIG_PATH, 'supabase/agent/staging/staging-config.json');
@@ -665,6 +768,24 @@ test('v1 hook-off never speaks a caller name and v2 hook-on documents all nine h
   assert.ok(
     v2.includes('use only when the CONFIRMED KNOWLEDGE BLOCK says transfers are ON; otherwise never transfer'),
   );
+});
+
+test('greeting rule is hook-mode aware: v1 forbids a caller name, v2 allows only hook-supplied caller_name', () => {
+  const v1 = read(GENERATED.instructionsV1);
+  const v2 = read(GENERATED.instructionsV2);
+  const v1Greeting = sliceSection(v1, '## Opening Greeting', '## Languages');
+  const v2Greeting = sliceSection(v2, '## Opening Greeting', '## Languages');
+
+  assert.ok(v1Greeting.includes('Open every call with exactly this greeting, verbatim.'));
+  assert.ok(v1Greeting.includes('Do not invent or alter the greeting.'));
+  assert.ok(v1Greeting.includes('Never speak a caller name in the greeting.'));
+  assert.ok(!v1Greeting.includes('caller_name'));
+
+  assert.ok(!v2Greeting.includes('exactly this greeting, verbatim'));
+  assert.ok(v2Greeting.includes('Do not invent or alter the greeting.'));
+  assert.ok(v2Greeting.includes('caller_name'));
+  assert.ok(v2Greeting.includes('never guess or invent a name'));
+  assert.ok(v2Greeting.includes('when caller_name is empty use this greeting verbatim'));
 });
 
 test('ticket decision section agrees with ticket-rules.ts and carries the no-live-tool and inactive short-line clauses', () => {
@@ -901,6 +1022,56 @@ test('versions.json defines exactly two committed-version slots with hook-off as
       `manifest generated file must exist: ${file}`,
     );
   }
+});
+
+test('validateVersionsConfig enforces the exact v1 hook-off launch / v2 lite probe contract', () => {
+  const versions = readJson(VERSIONS_PATH);
+  const valid = validateVersionsConfig(versions);
+  assert.deepEqual(valid.errors, []);
+  assert.deepEqual(valid.ids, ['v1-hook-off', 'v2-hook-on']);
+
+  const bothLaunch = clone(versions);
+  bothLaunch.versions[1].is_launch = true;
+  const bothLaunchResult = validateVersionsConfig(bothLaunch);
+  assert.ok(bothLaunchResult.errors.some((error) => error.includes('v2-hook-on is_launch must be false')));
+  assert.ok(bothLaunchResult.errors.some((error) => error.includes('exactly one version entry must be marked is_launch true')));
+
+  const v1HookOn = clone(versions);
+  v1HookOn.versions[0].hook_attached = true;
+  v1HookOn.versions[0].hook_mode = 'on';
+  const v1HookOnResult = validateVersionsConfig(v1HookOn);
+  assert.ok(v1HookOnResult.errors.some((error) => error.includes('v1-hook-off hook_attached must be false')));
+  assert.ok(v1HookOnResult.errors.some((error) => error.includes('v1-hook-off hook_mode must be "off"')));
+
+  const v2Off = clone(versions);
+  v2Off.versions[1].hook_attached = false;
+  v2Off.versions[1].hook_mode = 'off';
+  v2Off.versions[1].is_launch = true;
+  const v2OffResult = validateVersionsConfig(v2Off);
+  assert.ok(v2OffResult.errors.some((error) => error.includes('v2-hook-on hook_attached must be true')));
+  assert.ok(v2OffResult.errors.some((error) => error.includes('v2-hook-on hook_mode must be "lite"')));
+  assert.ok(v2OffResult.errors.some((error) => error.includes('v2-hook-on is_launch must be false')));
+
+  const wrongFile = clone(versions);
+  wrongFile.versions[0].instructions_file =
+    'supabase/agent/staging/generated/agent-instructions-v2-hook-on.md';
+  assert.ok(
+    validateVersionsConfig(wrongFile).errors.some((error) =>
+      error.includes('v1-hook-off instructions_file must be'),
+    ),
+  );
+
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'gsd-02-03-versions-contract-'));
+  const malformedPath = path.join(tmpDir, 'both-launch.json');
+  writeFileSync(malformedPath, JSON.stringify(bothLaunch, null, 2), 'utf8');
+  const run = runCli([
+    '--versions',
+    malformedPath,
+    '--out-dir',
+    path.join(tmpDir, 'out'),
+  ]);
+  assert.notEqual(run.status, 0, 'contradictory versions flags must fail the CLI');
+  assert.match(run.stderr, /versions\.json is invalid/);
 });
 
 test('CLI exits non-zero when versions.json is missing or invalid', () => {

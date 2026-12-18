@@ -117,7 +117,7 @@
 - [ ] **PRIV-01**: Transcripts are stored on the call; with `mask_pii` on (default) card-like digit runs and numbers after OTP/PIN-like words are masked before saving; audio is not masked.
 - [ ] **PRIV-02**: Audio is on-demand by default: the play button calls `recording-stream`, which checks the role, fetches the WAV from Sarvam by URL-encoded interaction_id and streams it; nothing is stored.
 - [ ] **PRIV-03**: Archive modes beyond on-demand: `flagged_only` (complaints, negative sentiment, urgent, starred) or `all`; the archive job stays under the cap; `all` is selectable but flagged unsuitable for the free plan.
-- [ ] **PRIV-04**: No phone numbers or transcripts appear in logs; analytics responses with full numbers are treated as personal data.
+- [x] **PRIV-04**: No phone numbers or transcripts appear in logs; analytics responses with full numbers are treated as personal data.
 - [ ] **PRIV-05**: `contact-erase` removes a person's contact, calls, notes and audio on request and keeps tickets anonymised; the erasure is audit-logged.
 - [ ] **PRIV-06**: Retention guardrails: raw webhook payloads are purged after 7 days; oldest transcripts are trimmed under a client-chosen retention period when the database nears its limit.
 
@@ -159,7 +159,7 @@
 - [x] **SEC-03**: Secrets (SARVAM_API_KEY, webhook signing secret, tool secret, CRON_SECRET) live in Edge Function secrets only, never in the browser or git; every function checks its auth (JWT + role for user functions, CRON_SECRET for cron, tool secret for live routes, signature for webhooks); all endpoints are idempotent.
 - [ ] **SEC-04**: Audit log records score overrides, wallet entries, settings changes, releases, exports and erasures; price and branch changes are logged to `catalog_changes`/`audit_log`.
 - [ ] **SEC-05**: India DPDP obligations are met: recording notice in the greeting, honour `do_not_call`, keep to callback hours, delete personal data on request, never request card/OTP/password.
-- [ ] **SEC-06**: The client-owned project trust boundary is mitigated: contract clause, a Sarvam workspace used only for this client, Sarvam usage alerts, and key rotation if the relationship ends.
+- [x] **SEC-06**: The client-owned project trust boundary is mitigated: contract clause, a Sarvam workspace used only for this client, Sarvam usage alerts, and key rotation if the relationship ends.
 
 ### Edge Functions & API Surface (API)
 
@@ -311,7 +311,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PRIV-01 | Phase 3 | Pending |
 | PRIV-02 | Phase 5 | Pending |
 | PRIV-03 | Phase 8 | Pending |
-| PRIV-04 | Phase 1 | Pending |
+| PRIV-04 | Phase 1 | Complete |
 | PRIV-05 | Phase 5 | Pending |
 | PRIV-06 | Phase 8 | Pending |
 | WALLET-01 | Phase 8 | Pending |
@@ -341,7 +341,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SEC-03 | Phase 1 | Complete |
 | SEC-04 | Phase 9 | Pending |
 | SEC-05 | Phase 9 | Pending |
-| SEC-06 | Phase 1 | Pending |
+| SEC-06 | Phase 1 | Complete |
 | API-01 | Phase 9 | Pending |
 
 **Coverage:**

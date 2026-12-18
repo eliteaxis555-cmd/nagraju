@@ -35,7 +35,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A signed-in active viewer querying contacts/calls sees phone numbers masked to the last 4 digits, an inactive user is denied access, and only the service role can write calls, wallet entries, webhook events and tool requests
   4. Seeded branch and catalog rows carry `needs_confirmation` flags, and database tests prove the ticket, contact, follow-up and tool-request constraints plus the NULL-safe idempotency unique guards reject duplicate inserts
   5. A smoke run of the shared Sarvam client module and logging setup shows no phone numbers or transcripts in logs
-**Plans:** 3/4 plans executed
+**Plans:** 4/4 plans executed
 
 Plans:
 **Wave 1**
@@ -48,7 +48,7 @@ Plans:
 - [x] 01-03-PLAN.md — RLS policies, least-privilege grants and query-layer viewer masking views (SEC-01, SEC-02, SEC-03, SEC-06)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 01-04-PLAN.md — Section-4 seed, final runbook/Day-0 checklist, [BLOCKING] manual SQL Editor apply (SEC-06, OPS-06, OPS-07, PRIV-04)
+- [x] 01-04-PLAN.md — Section-4 seed, final runbook/Day-0 checklist, [BLOCKING] manual SQL Editor apply (SEC-06, OPS-06, OPS-07, PRIV-04)
 
 ### Phase 2: Staging Voice Agent & Test-Call Verification
 **Goal**: A caller ringing the staging number at any hour reaches the Sarvam agent in the client-named languages, hears only confirmed knowledge, and scripted staging test calls settle the provider unknowns (deployment-create shape, paused/outside-window/busy experience, active version switch, hook timing/schema, WAV size, `current_*` timezone, max call length) before live features rely on them.
@@ -164,7 +164,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Day-0 Setup, Secure Schema & Seed Foundation | 3/4 | In Progress | - |
+| 1. Day-0 Setup, Secure Schema & Seed Foundation | 4/4 | In Progress | - |
 | 2. Staging Voice Agent & Test-Call Verification | 0/TBD | Not started | - |
 | 3. Atomic Post-Call Pipeline & Call Recording | 0/TBD | Not started | - |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 0/TBD | Not started | - |

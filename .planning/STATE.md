@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Day-0 Setup, Secure Schema & Seed Foundation
-status: executing
-stopped_at: Completed 01-03-PLAN.md
-last_updated: "2026-12-17T17:06:25.483Z"
+status: verifying
+stopped_at: "Completed 01-04-PLAN.md (checkpoint user-attested; open gaps: Sarvam tier OPS-07, unconfirmed console items)"
+last_updated: "2026-12-18T10:17:51.764Z"
 last_activity: 2026-12-17
 last_activity_desc: Phase 01 execution started
-state_head: f8eec711821ecbc5bceff4cf72115bf6dc39c743
+state_head: "0b6da514fba9a1225f4778ce0407f87f9619eb04"
 progress:
   total_phases: 9
   completed_phases: 0
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
   percent: 0
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-17)
 
 Phase: 01 (Day-0 Setup, Secure Schema & Seed Foundation) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-17 — Phase 01 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -59,6 +59,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P01 | 12 min | 3 tasks | 9 files |
 | Phase 01 P02 | 6 min | 3 tasks | 5 files |
 | Phase 01 P03 | 11 min | 3 tasks | 4 files |
+| Phase 01 P04 | 23 | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -91,6 +92,9 @@ Recent research corrections affecting current work (.planning/research/SUMMARY.m
 - [Phase 01]: calls, wallet_entries, webhook_events and tool_requests are service-role-only writes: SELECT-only authenticated grants and zero write policies/grants; v_wallet keeps its 004 security_invoker definition and gets authenticated SELECT with anon revoked
 - [Phase 01]: Masking rule: mask_phone_e164 maps NULL to NULL, fully asterisk-masks inputs of length 4 or less, and keeps the last 4 characters behind per-character asterisks for longer inputs; dialed_number is masked identically; mask_viewer_jsonb recursively masks strings under case-insensitive phone-like keys (phone|number|caller|callback|contact|mobile); branch phones stay unmasked as business numbers
 - [Phase 01]: RLS verification snippets 15-22 create rolled-back auth.users/profiles fixtures and simulate roles via RESET ROLE + set_config(request.jwt.claims) + SET LOCAL ROLE authenticated/anon with dynamic EXECUTE keeping zero bare DML lines
+- [Phase 01]: 008 seed: all 22 branch/catalog rows needs_confirmation = true, catalog price_unit = null, unwritten values NULL, Zencelo the only price_approx row; catalog re-paste guarded by NULL-safe IS NOT DISTINCT FROM NOT EXISTS on (category, brand, series), branches ON CONFLICT (code) DO NOTHING, settings ON CONFLICT (id) DO UPDATE scoring (D-09..D-11)
+- [Phase 01]: Manual apply checkpoint resumed 2026-12-18 on user-reported paste+verify only: raw Step 0/verification outputs and console confirmations were not supplied and are recorded OPEN in runbook Step 3, never fabricated
+- [Phase 01]: Sarvam plan tier user-reported NOT Pro (normal/PAYG, 4 concurrent): OPS-07 open gap - upgrade to Pro before launch or obtain explicit client acceptance; OPS-06 hosting decision still unrecorded
 
 ### Pending Todos
 
@@ -103,6 +107,8 @@ None yet.
 - [Phase 7] Outbound callback/transfer verification pending a real test callback: outbound caller-ID presentation, same-agent inbound+outbound reuse, India outbound constraints, transfer ring-out behaviour — automatic callbacks stay gated until verified
 - [Phase 8] Notification delivery design gap: no notify function/sender in plan §14 — design notify + Resend HTTPS email in planning, idempotent/after-commit sends; email delivery confirmation to verify
 - [All] Free-plan realities encoded in design: 500 MB DB, 1 GB storage (50 MB upload cap), 5+5 GB egress, 500k Edge invocations/mo, 2 active projects/org, ~7-day inactivity pause, no backups, Mumbai `ap-south-1`; a paused project cannot alert on itself (external uptime monitor required)
+- Sarvam plan is PAYG/not Pro (4 concurrent) - below the >=5-concurrent requirement (OPS-07); upgrade to Sarvam Pro (10 concurrent) or higher before launch or obtain explicit client acceptance
+- Phase 1 manual-apply confirmations not yet supplied: raw Step 0/verification outputs (region, server_version, extversion, verification sections 1-27), stored Sarvam webhook config + one-time signing secret captured (D-08), hosting decision (D-07/OPS-06), Sarvam-side Vobiz connection wiring (D-05) and usage alerts enabled (SEC-06)
 
 ## Deferred Items
 
@@ -112,6 +118,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-17T17:06:04.970Z
-Stopped at: Completed 01-03-PLAN.md
+Last session: 2026-12-18T10:17:51.463Z
+Stopped at: Completed 01-04-PLAN.md (checkpoint user-attested; open gaps: Sarvam tier OPS-07, unconfirmed console items)
 Resume file: None

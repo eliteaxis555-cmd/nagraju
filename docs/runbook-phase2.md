@@ -48,30 +48,46 @@ The default example snapshot `supabase/staging/staging-data.example.json` is see
 
 ### 2.2 Apply client-confirmed rows (only when the client confirmed values)
 
-If and only if the client confirmed branch/catalog values, run template `UPDATE` statements in **Supabase Dashboard -> SQL Editor** using **only** the client-confirmed values in place of the placeholders. Never confirm a row the client has not confirmed.
+If and only if the client confirmed branch/catalog values, run template `UPDATE` statements in **Supabase Dashboard -> SQL Editor** using **only** the client-confirmed values in place of the placeholders. Never confirm a row the client has not confirmed. If the client confirmed only some fields of a row, delete the unconfirmed columns from the `SET` list instead of pasting placeholder text.
+
+The templates match the Phase 1 schema (`supabase/migrations/003_catalog_and_branches.sql`): `sells` is a `text[]` array, `hours` is `jsonb`, and the catalog approximation column is `price_approx`. `series` is nullable, so use the first catalog template for named series (for example Legrand Allzy, Polycab Etira) and the second NULL-series catalog template for the rows where `series` is `NULL` in `008_seed.sql` (Finolex, Vijaya and Panasonic). Do not use `series = '<series>'` for those rows — it never matches a NULL.
 
 ```sql
 -- Branch template: replace placeholders ONLY with client-confirmed values.
+-- sells is text[]: one quoted array item per confirmed product group.
+-- hours is jsonb: jsonb_build_object builds the stored object shape, e.g.
+-- {"weekdays":"9:30 to 19:00"}; if no hours were confirmed, omit the hours line.
 update public.branches
 set name = '<client-confirmed branch name>',
-    sells = '<client-confirmed what this branch sells>',
+    sells = array['<client-confirmed item 1>', '<client-confirmed item 2>'],
     phone_e164 = '<client-confirmed branch phone in E.164>',
     address = '<client-confirmed address>',
     landmark = '<client-confirmed landmark>',
-    hours = '<client-confirmed hours text>',
+    hours = jsonb_build_object('weekdays', '<client-confirmed hours text>'),
     needs_confirmation = false
 where code = '<branch code>';
 
--- Catalog price template: only with a client-confirmed price AND a confirmed unit.
+-- Catalog price template for a named series: only with a client-confirmed
+-- price AND a confirmed unit.
 update public.catalog_items
 set price = <client-confirmed price number>,
     price_unit = '<client-confirmed unit>',
-    price_approximate = <true|false>,
+    price_approx = <true|false>,
     needs_confirmation = false
-where category = '<category>' and brand = '<brand>' and series = '<series>';
+where category = '<category>' and brand = '<brand>'
+  and series is not distinct from '<series>'::text;
+
+-- Catalog price template for a NULL-series row (Finolex, Vijaya, Panasonic):
+update public.catalog_items
+set price = <client-confirmed price number>,
+    price_unit = '<client-confirmed unit>',
+    price_approx = <true|false>,
+    needs_confirmation = false
+where category = '<category>' and brand = '<brand>'
+  and series is null;
 ```
 
-Leave unconfirmed rows untouched. Then run the read-only export query `supabase/staging/export-staging-data.sql` in SQL Editor, copy the single JSON cell it returns, review it, and save it as `supabase/staging/staging-data.json`. (Do not commit rows you do not want in git; the query never selects contacts, calls, tickets, followups, webhooks, profiles or secrets.)
+Each statement should return `UPDATE 1`; `UPDATE 0` means the `where` placeholders did not match — re-check the branch `code`, `category`/`brand`, and whether the row's `series` is `NULL` (use the NULL-series template for Finolex, Vijaya and Panasonic). Leave unconfirmed rows untouched. Then run the read-only export query `supabase/staging/export-staging-data.sql` in SQL Editor, copy the single JSON cell it returns, review it, and save it as `supabase/staging/staging-data.json`. (Do not commit rows you do not want in git; the query never selects contacts, calls, tickets, followups, webhooks, profiles or secrets.)
 
 ### 2.3 Build the generated staging agent package
 

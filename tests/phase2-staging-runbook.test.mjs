@@ -105,6 +105,16 @@ test('runbook states the secret/PII rule and links matrix, findings and results 
   assert.match(runbook, /open-items/i);
 });
 
+test('runbook confirmation SQL template matches the real schema (price_approx, text[], jsonb, nullable series)', () => {
+  assert.ok(!runbook.includes('price_approximate'));
+  assert.ok(runbook.includes('price_approx'));
+  assert.ok(runbook.includes("sells = array['"));
+  assert.ok(runbook.includes("hours = jsonb_build_object('weekdays'"));
+  assert.ok(runbook.includes('series is not distinct from'));
+  assert.ok(runbook.includes('series is null'));
+  assert.match(runbook, /UPDATE 1/);
+});
+
 test('runbook keeps pending-client and honest-reporting rules explicit', () => {
   assert.match(runbook, /never invent/i);
   assert.match(runbook, /BLOCKED/);

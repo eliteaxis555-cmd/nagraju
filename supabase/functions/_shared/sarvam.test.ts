@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildInteractionPath, SarvamError, sarvamRequest } from './sarvam.ts';
+import { buildInteractionPath, DEFAULT_TIMEOUT_MS, SarvamError, sarvamRequest } from './sarvam.ts';
 import { maskPhoneForLog, redactPii, safeLog } from './log.ts';
 
 const FIXTURE_KEY = 'sarvam-fixture-key-do-not-commit-001';
@@ -706,5 +706,80 @@ test('behaviour 8: PHONE_KEY_RE masks callback_number and number keys in redactP
     assert.equal(parsed.fields.caller_name, 'Ravi');
     assert.ok(!lines[0].includes('9032510011'));
     assert.ok(!lines[0].includes('9876543210'));
+  });
+});
+
+test('sarvamRequest uses a 15000 ms default timeout when timeoutMs is not supplied', async () => {
+  assert.equal(DEFAULT_TIMEOUT_MS, 15000);
+  const recordedDelays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  (globalThis as any).setTimeout = (_handler: unknown, ms?: number) => {
+    recordedDelays.push(Number(ms));
+    return realSetTimeout(() => {}, 0);
+  };
+  try {
+    const { calls, fetchImpl } = createFetch([{ status: 200, body: { ok: true } }]);
+    const { sleep } = createSleep();
+    await withCapturedLogs(async () => {
+      const result = await sarvamRequest(
+        'GET',
+        '/api/v1/default-timeout',
+        null,
+        FIXTURE_KEY,
+        { fetchImpl, sleep },
+      );
+      assert.deepEqual(result, { ok: true });
+    });
+    assert.equal(calls.length, 1);
+  } finally {
+    (globalThis as any).setTimeout = realSetTimeout;
+  }
+  assert.ok(
+    recordedDelays.includes(15000),
+    `expected a 15000 ms default timeout, saw ${JSON.stringify(recordedDelays)}`,
+  );
+});
+
+test('safeLog scrubs phone-like digit runs embedded in the log message itself', async () => {
+  await withCapturedLogs(async (lines) => {
+    safeLog('info', 'caller +91 98765 43210 said hello', { count: 1, status: 'ok' });
+    assert.equal(lines.length, 1);
+    assert.ok(!lines[0].includes('9876543210'));
+    assert.ok(!lines[0].includes('98765'));
+    assert.ok(!lines[0].includes('43210'));
+    const parsed = JSON.parse(lines[0]);
+    assert.equal(parsed.fields.count, 1);
+    assert.equal(parsed.fields.status, 'ok');
+  });
+});
+
+test('successful analytics-shaped responses carrying phone/transcript data are returned without logging their contents', async () => {
+  const { fetchImpl } = createFetch([
+    {
+      status: 200,
+      body: {
+        ok: true,
+        user_contact: FIXTURE_PHONE,
+        transcript: FIXTURE_TRANSCRIPT,
+      },
+    },
+  ]);
+  const { sleep } = createSleep();
+  await withCapturedLogs(async (lines) => {
+    const result = await sarvamRequest(
+      'GET',
+      '/api/analytics/v1/org/ws/interactions',
+      null,
+      FIXTURE_KEY,
+      { fetchImpl, sleep },
+    );
+    assert.equal((result as any).ok, true);
+    for (const line of lines) {
+      assert.ok(!line.includes('9876543210'));
+      assert.ok(!line.includes('98765'));
+      assert.ok(!line.includes('43210'));
+      assert.ok(!line.includes(FIXTURE_KEY));
+      assert.ok(!line.includes(FIXTURE_TRANSCRIPT));
+    }
   });
 });

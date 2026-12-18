@@ -1871,3 +1871,110 @@ test('runbook includes the section 21 client-questions checklist (16 questions) 
   assert.match(runbook, /re-paste 007/i);
   assert.match(runbook, /paste the new 009/i);
 });
+
+test('core identity defaults preserve CALLER-03 empty states and SEC-01 role/active defaults', () => {
+  const profiles = tableBody(migration002, 'profiles');
+  assert.match(profiles, /^\s*role\s+public\.user_role\s+not null\s+default\s+'viewer'\s*,?\s*$/im);
+  assert.match(profiles, /^\s*active\s+boolean\s+not null\s+default\s+true\s*,?\s*$/im);
+
+  const contacts = tableBody(migration002, 'contacts');
+  assert.match(contacts, /^\s*aliases\s+text\[\]\s+default\s+'\{\}'\s*,?\s*$/im);
+  assert.match(contacts, /^\s*tags\s+text\[\]\s+default\s+'\{\}'\s*,?\s*$/im);
+  assert.match(contacts, /^\s*custom\s+jsonb\s+not null\s+default\s+'\{\}'\s*,?\s*$/im);
+  assert.match(contacts, /^\s*phone_e164\s+text\s+unique\s*,?\s*$/im);
+});
+
+test('settings ships section-5 defaults with client policy knobs left NULL (no invented SLA/merge/callback defaults)', () => {
+  const settings = tableBody(migration002, 'settings');
+  const expectedDefaults = [
+    /^\s*timezone\s+text\s+default\s+'Asia\/Kolkata'\s*,?\s*$/im,
+    /^\s*transfer_enabled\s+boolean\s+not null\s+default\s+false\s*,?\s*$/im,
+    /^\s*callback_auto_enabled\s+boolean\s+not null\s+default\s+false\s*,?\s*$/im,
+    /^\s*max_parallel_instant\s+int\s+default\s+3\s*,?\s*$/im,
+    /^\s*missed_call_task\s+boolean\s+not null\s+default\s+false\s*,?\s*$/im,
+    /^\s*outside_vizag_rule\s+text\s+not null\s+default\s+'collect_and_flag'\s*,?\s*$/im,
+    /^\s*catalog_version\s+int\s+not null\s+default\s+1\s*,?\s*$/im,
+    /^\s*audio_mode\s+text\s+default\s+'on_demand'/im,
+    /^\s*audio_archive_cap_mb\s+int\s+default\s+600\s*,?\s*$/im,
+    /^\s*mask_pii\s+boolean\s+default\s+true\s*,?\s*$/im,
+  ];
+  for (const re of expectedDefaults) {
+    assert.match(settings, re, `settings must match ${re}`);
+  }
+  const clientPolicyColumns = [
+    ['sla_hours', 'jsonb'],
+    ['merge_tickets_hours', 'int'],
+    ['callback_start', 'time'],
+    ['callback_end', 'time'],
+    ['callback_max_attempts', 'int'],
+    ['callback_gap_minutes', 'int'],
+    ['callback_max_days_ahead', 'int'],
+  ];
+  for (const [col, type] of clientPolicyColumns) {
+    const line = settings.match(new RegExp(`^\\s*${col}\\s+([^\\n,]+)`, 'im'));
+    assert.ok(line, `settings must define ${col}`);
+    assert.equal(
+      line[1].trim().toLowerCase(),
+      type,
+      `${col} must keep the ${type} type with no invented default`,
+    );
+    assert.ok(
+      !/default/i.test(line[1]) && !/not null/i.test(line[1]),
+      `${col} must stay nullable with no invented default`,
+    );
+  }
+});
+
+test('SEC-01 helpers gate on active=true and append-by-system tables are read-only for authenticated', () => {
+  const cleaned002 = stripSqlComments(migration002);
+  const fnBody = (name) => {
+    const match = cleaned002.match(
+      new RegExp(`create or replace function public\\.${name}\\(\\)[\\s\\S]*?\\$\\$([\\s\\S]*?)\\$\\$;`, 'i'),
+    );
+    assert.ok(match, `${name} function body must exist`);
+    return match[1];
+  };
+  const roleFn = fnBody('current_profile_role');
+  assert.match(
+    roleFn,
+    /select\s+p\.role\s+from\s+public\.profiles\s+p\s+where\s+p\.id\s*=\s*auth\.uid\(\)/i,
+    'current_profile_role must read the caller profile role keyed on auth.uid()',
+  );
+  const activeFn = fnBody('is_active_user');
+  assert.match(activeFn, /p\.active\s*=\s*true/i, 'is_active_user must require active = true');
+  assert.match(activeFn, /p\.id\s*=\s*auth\.uid\(\)/i, 'is_active_user must key on auth.uid()');
+
+  const cleaned006 = stripSqlComments(migration006);
+  for (const table of ['catalog_changes', 'audit_log', 'job_runs', 'notifications']) {
+    const grants = [
+      ...cleaned006.matchAll(
+        new RegExp(`grant\\s+([^;]+?)\\s+on\\s+table\\s+public\\.${table}\\s+to\\s+([^;]+);`, 'gi'),
+      ),
+    ];
+    assert.equal(grants.length, 1, `${table} must carry exactly one grant statement`);
+    assert.deepEqual(
+      grants[0][1].toLowerCase().split(',').map((p) => p.trim()),
+      ['select'],
+      `${table} must grant SELECT only to authenticated (append-by-system)`,
+    );
+    assert.equal(grants[0][2].trim().toLowerCase(), 'authenticated');
+    assert.ok(
+      !new RegExp(
+        `create policy [a-z0-9_]+ on public\\.${table}\\s+for (insert|update|delete)`,
+        'i',
+      ).test(cleaned006),
+      `${table} must have no authenticated insert/update/delete policy`,
+    );
+  }
+});
+
+test('runbook rejects inline-URL webhook configs for signed delivery and forbids any Phase 1 deployment', () => {
+  assert.match(
+    runbook,
+    /Deployments must reference it by \*\*`webhook_id`\*\*/i,
+    'runbook must require stored webhook configs referenced by webhook_id',
+  );
+  assert.match(runbook, /inline\s+`url`\s+deliveries are unsigned/i);
+  assert.match(runbook, /do \*\*not\*\* satisfy signed delivery/i);
+  assert.match(runbook, /No deployment happens in Phase 1/i);
+});

@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 01
-current_phase_name: Day-0 Setup, Secure Schema & Seed Foundation
-status: verifying
-stopped_at: "Completed 01-04-PLAN.md (checkpoint user-attested; open gaps: Sarvam tier OPS-07, unconfirmed console items)"
-last_updated: "2026-12-18T10:17:51.764Z"
-last_activity: 2026-12-17
-last_activity_desc: Phase 01 execution started
-state_head: "0b6da514fba9a1225f4778ce0407f87f9619eb04"
+current_phase: 02
+current_phase_name: Staging Voice Agent & Test-Call Verification
+status: executing
+stopped_at: "Phase 1 closed 2026-12-18 (local build/reviews/tests complete; manual/console items tracked as open/accepted); Phase 2 plans drafted, plan-checker running"
+last_updated: "2026-12-18T18:00:00.000Z"
+last_activity: 2026-12-18
+last_activity_desc: Phase 1 closed; Phase 2 planning in progress
+state_head: "acf3c5c"
 progress:
   total_phases: 9
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 4
   completed_plans: 4
-  percent: 0
+  percent: 11
 ---
 
 # Project State
@@ -23,16 +23,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-17)
 
 **Core value:** Every inbound call is answered, correctly understood, and turned into either a right answer or a staff action — with nothing invented, nothing lost, and no server to babysit.
-**Current focus:** Phase 01 — Day-0 Setup, Secure Schema & Seed Foundation
+**Current focus:** Phase 02 — Staging Voice Agent & Test-Call Verification
 
 ## Current Position
 
-Phase: 01 (Day-0 Setup, Secure Schema & Seed Foundation) — EXECUTING
-Plan: 4 of 4
-Status: Phase complete — ready for verification
-Last activity: 2026-12-17 — Phase 01 execution started
+Phase: 02 (Staging Voice Agent & Test-Call Verification) — PLANNING
+Plan: 0 of 4 drafted (02-01..02-04, plan-checker running)
+Status: Phase 2 plans drafted; execution starts after plan-checker PASS
+Last activity: 2026-12-18 — Phase 1 closed (local build/reviews/tests complete; manual/console items tracked as open/accepted deviations); Phase 2 planning
+Phase 1 (Day-0 Setup, Secure Schema & Seed Foundation): CLOSED 2026-12-18 — 4/4 plans, 57/57 local tests green, code review 0 critical / 8 warnings fixed, security threats_open 1 (T-1-13 vendor confirmation only). Open manual/vendor items are tracked in docs/runbook-phase1.md Step 3 and 01-VERIFICATION.md; SQL migrations 001-009 are FROZEN (no further edits).
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [█░░░░░░░░░] 11%
 
 ## Performance Metrics
 
@@ -88,13 +89,18 @@ Recent research corrections affecting current work (.planning/research/SUMMARY.m
 - [Phase 01]: Monotonic guard is row-keep: enforce_monotonic_last_event_at() BEFORE UPDATE triggers on calls and contacts raise NOTICE and RETURN OLD when NEW.last_event_at < OLD.last_event_at
 - [Phase 01]: Verification snippets 9-14 use DO blocks with dynamic EXECUTE and exception when unique_violation so duplicate probes stay in the rolled-back transaction while keeping zero bare DDL/DML lines
 - [Phase 01]: Viewer denial is layered: 006 base SELECT policies exclude the viewer role on contacts/calls/followups and raw payload tables webhook_events/tool_requests; 007 owner-privileged masked views embed WHERE is_active_user() and a current_profile_role() CASE and are the only viewer phone path (never React masking)
-- [Phase 01]: profiles privileged columns (id, role, active) are guarded by the guard_profiles_privileged_columns() BEFORE UPDATE trigger (own full_name update stays allowed; service_role bypass via auth.role() = 'service_role')
+- [Phase 01]: profiles privileged columns (id, role, active) are guarded by the guard_profiles_privileged_columns() BEFORE UPDATE trigger (own full_name update stays allowed; bypass for service_role and SQL-Editor owner roles postgres/supabase_admin); 006 also hardens sequence grants (revoke public/anon/authenticated; usage,select to authenticated)
 - [Phase 01]: calls, wallet_entries, webhook_events and tool_requests are service-role-only writes: SELECT-only authenticated grants and zero write policies/grants; v_wallet keeps its 004 security_invoker definition and gets authenticated SELECT with anon revoked
 - [Phase 01]: Masking rule: mask_phone_e164 maps NULL to NULL, fully asterisk-masks inputs of length 4 or less, and keeps the last 4 characters behind per-character asterisks for longer inputs; dialed_number is masked identically; mask_viewer_jsonb recursively masks strings under case-insensitive phone-like keys (phone|number|caller|callback|contact|mobile); branch phones stay unmasked as business numbers
 - [Phase 01]: RLS verification snippets 15-22 create rolled-back auth.users/profiles fixtures and simulate roles via RESET ROLE + set_config(request.jwt.claims) + SET LOCAL ROLE authenticated/anon with dynamic EXECUTE keeping zero bare DML lines
 - [Phase 01]: 008 seed: all 22 branch/catalog rows needs_confirmation = true, catalog price_unit = null, unwritten values NULL, Zencelo the only price_approx row; catalog re-paste guarded by NULL-safe IS NOT DISTINCT FROM NOT EXISTS on (category, brand, series), branches ON CONFLICT (code) DO NOTHING, settings ON CONFLICT (id) DO UPDATE scoring (D-09..D-11)
 - [Phase 01]: Manual apply checkpoint resumed 2026-12-18 on user-reported paste+verify only: raw Step 0/verification outputs and console confirmations were not supplied and are recorded OPEN in runbook Step 3, never fabricated
-- [Phase 01]: Sarvam plan tier user-reported NOT Pro (normal/PAYG, 4 concurrent): OPS-07 open gap - upgrade to Pro before launch or obtain explicit client acceptance; OPS-06 hosting decision still unrecorded
+- [Phase 01]: User declined Sarvam Pro ("no Pro nothing"); staying PAYG/normal (4 concurrent) — OPS-07 recorded as user-accepted limitation/deviation (NOT met; 5th simultaneous caller is rejected), no upgrade
+- [Phase 01]: Hosting/OPS-06: user chose "Keep Vercel free, accept licence risk" (Vercel Hobby, non-commercial licence only) over Vercel Pro or a free-commercial host such as Cloudflare Pages free — recorded as user-accepted licence-risk deviation (AR-2), NOT compliant with the plan's commercial-licence boundary
+- [Phase 01]: User confirmed re-paste of updated 006 + updated 007 and paste of new 009 in Supabase SQL Editor (2026-12-18); raw SQL outputs still not pasted — recorded as user-confirmed, SQL 001-009 FROZEN (no further migration edits)
+- [Phase 01]: Code review: 0 critical / 8 warnings / 7 info; all 8 warnings + 5 info fixed (commits 7a88957, 0a53c37), IN-02 (009 proof snippet) and IN-07 (created_by binding) deferred with reasons in 01-REVIEW-DISPOSITION.md
+- [Phase 01]: Verifier status gaps_found — 17/29 must-haves verified locally; all gaps are manual/console confirmations (raw SQL outputs, Sarvam stored webhook config + signing secret T-1-13, Vobiz wiring, usage alerts) or accepted deviations (OPS-06/OPS-07), not code defects; manual SQL/paste/console items tracked for later phases
+- [Phase 02]: Phase 2 planned as 4 plans / 3 waves: 02-01 confirmed-only knowledge block generator + 02-02 output-variable/decision contracts run in parallel (wave 1); 02-03 staging agent package (config/instructions/two version slots, wave 2); 02-04 operator probe CLI + runbook + CS-01..17 test-call matrix + PU-01..12 provider ledger + blocking user checkpoints (wave 3)
 
 ### Pending Todos
 
@@ -107,8 +113,9 @@ None yet.
 - [Phase 7] Outbound callback/transfer verification pending a real test callback: outbound caller-ID presentation, same-agent inbound+outbound reuse, India outbound constraints, transfer ring-out behaviour — automatic callbacks stay gated until verified
 - [Phase 8] Notification delivery design gap: no notify function/sender in plan §14 — design notify + Resend HTTPS email in planning, idempotent/after-commit sends; email delivery confirmation to verify
 - [All] Free-plan realities encoded in design: 500 MB DB, 1 GB storage (50 MB upload cap), 5+5 GB egress, 500k Edge invocations/mo, 2 active projects/org, ~7-day inactivity pause, no backups, Mumbai `ap-south-1`; a paused project cannot alert on itself (external uptime monitor required)
-- Sarvam plan is PAYG/not Pro (4 concurrent) - below the >=5-concurrent requirement (OPS-07); upgrade to Sarvam Pro (10 concurrent) or higher before launch or obtain explicit client acceptance
-- Phase 1 manual-apply confirmations not yet supplied: raw Step 0/verification outputs (region, server_version, extversion, verification sections 1-27), stored Sarvam webhook config + one-time signing secret captured (D-08), hosting decision (D-07/OPS-06), Sarvam-side Vobiz connection wiring (D-05) and usage alerts enabled (SEC-06)
+- [Phase 1 - accepted/recorded] OPS-07: user-accepted deviation — Sarvam stays PAYG/normal (4 concurrent; 5th simultaneous caller rejected); no Pro upgrade (accepted by user via chat 2026-12-18)
+- [Phase 1 - accepted/recorded] OPS-06: user-accepted licence-risk deviation — Vercel free/Hobby (non-commercial licence only) chosen by user over Vercel Pro/free-commercial host; accepted risk AR-2 in 01-SECURITY.md (accepted by user via chat 2026-12-18)
+- [Phase 1 - tracked open, non-blocking for Phase 2] Raw Step 0/verification outputs not supplied (Step 0/Step 2 cells blank); stored Sarvam webhook config + one-time signing secret capture unconfirmed (T-1-13 — the single remaining blocking security item); Vobiz KYC/number + Sarvam-side connection wiring unconfirmed; SEC-06 usage alerts/contract owners unconfirmed; plan §21 client answers pending (runbook checklist)
 
 ## Deferred Items
 
@@ -118,6 +125,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-18T10:17:51.463Z
-Stopped at: Completed 01-04-PLAN.md (checkpoint user-attested; open gaps: Sarvam tier OPS-07, unconfirmed console items)
-Resume file: None
+Last session: 2026-12-18T18:00:00.000Z
+Stopped at: Phase 1 closed (local build/reviews/tests complete; manual/console items tracked); Phase 2 plans drafted (plan-checker running)
+Resume file: .planning/phases/02-staging-voice-agent-test-call-verification/

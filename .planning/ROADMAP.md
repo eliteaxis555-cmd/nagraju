@@ -12,7 +12,7 @@ This roadmap delivers the fixed Sarvam + Vobiz + Supabase (free plan) + static N
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Day-0 Setup, Secure Schema & Seed Foundation** - Vendor wiring, stored webhook config, RLS-protected schema and unconfirmed seed data in place
+- [x] **Phase 1: Day-0 Setup, Secure Schema & Seed Foundation** - Vendor wiring, stored webhook config, RLS-protected schema and unconfirmed seed data in place *(closed 2026-12-18 — local build/verification complete; manual/vendor confirmations and accepted deviations tracked in STATE.md / runbook)*
 - [ ] **Phase 2: Staging Voice Agent & Test-Call Verification** - Real staging calls prove agent behaviour and settle Sarvam/Vobiz unknowns
 - [ ] **Phase 3: Atomic Post-Call Pipeline & Call Recording** - Every completed call recorded exactly once with caller, ticket fallback, score, charge and flags
 - [ ] **Phase 4: Live Ticket Tool, Hook Shell & Call-Path Safety** - Mid-call ticket with calm fallback; hook off at launch, lite/full shells staged
@@ -164,7 +164,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Day-0 Setup, Secure Schema & Seed Foundation | 4/4 | In Progress | - |
+| 1. Day-0 Setup, Secure Schema & Seed Foundation | 4/4 | Complete (manual/vendor confirmations tracked open; OPS-06/OPS-07 accepted deviations) | 2026-12-18 |
 | 2. Staging Voice Agent & Test-Call Verification | 0/TBD | Not started | - |
 | 3. Atomic Post-Call Pipeline & Call Recording | 0/TBD | Not started | - |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 0/TBD | Not started | - |

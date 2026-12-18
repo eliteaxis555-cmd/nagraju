@@ -580,3 +580,208 @@ test('confirmed fixture is marked fixture-only and is never the CLI default inpu
     }
   }
 });
+
+// ---------------------------------------------------------------------------
+// Task 3: read-only staging export SQL and seed-parity guard
+// ---------------------------------------------------------------------------
+
+test('export-staging-data.sql is a single read-only SELECT, not a migration, and emits exactly the snapshot keys and columns the generator reads', () => {
+  const sql = read('supabase/staging/export-staging-data.sql');
+  const cleaned = sql.replace(/--.*$/gm, '');
+
+  // Marked not a migration and explains how the user runs the generator.
+  assert.match(sql, /NOT A MIGRATION/i);
+  assert.match(sql, /never add this file to the migration paste order/i);
+  assert.match(sql, /jsonb_build_object/);
+  assert.ok(sql.includes('supabase/staging/staging-data.json'));
+  assert.ok(
+    sql.includes('node scripts/build-staging-agent.ts --data supabase/staging/staging-data.json'),
+  );
+
+  // Only SELECT: no bare DDL/DML statements anywhere after stripping comments.
+  assert.match(cleaned.trim(), /^select\b/i);
+  assert.ok(
+    !/^\s*(create|alter|drop|insert|update|delete|truncate|grant|revoke|copy|call|do|begin|commit)\b/im.test(
+      cleaned,
+    ),
+    'export SQL must not contain any bare DDL/DML statement lines',
+  );
+  assert.ok(
+    !/\b(create|alter|drop|insert|update|delete|truncate|grant|revoke|copy)\b/i.test(cleaned),
+    'export SQL must contain only SELECT statements',
+  );
+  assert.equal((cleaned.match(/;/g) || []).length, 1, 'export SQL must be exactly one statement');
+  assert.ok(cleaned.trim().endsWith(';'));
+
+  // All five snapshot keys and every required column name are built.
+  const expectedKeys = ['branches', 'catalog_items', 'settings', 'business_hours', 'holidays'];
+  for (const key of expectedKeys) {
+    assert.ok(sql.includes(`'${key}'`), `export SQL must build snapshot key ${key}`);
+  }
+  const requiredColumns = {
+    branches: ['code', 'name', 'sells', 'phone_e164', 'address', 'landmark', 'hours', 'is_head_office', 'needs_confirmation', 'active', 'sort'],
+    catalog_items: ['category', 'brand', 'series', 'price', 'price_unit', 'price_approx', 'pack_sizes', 'recommended', 'on_request', 'notes', 'needs_confirmation', 'active'],
+    settings: ['catalog_version', 'languages', 'transfer_enabled', 'start_hook_mode', 'timezone'],
+    business_hours: ['day_of_week', 'open_time', 'close_time', 'closed'],
+    holidays: ['day', 'name'],
+  };
+  for (const [table, columns] of Object.entries(requiredColumns)) {
+    for (const column of columns) {
+      assert.ok(sql.includes(`'${column}'`), `export SQL ${table} must include column ${column}`);
+    }
+  }
+  assert.match(sql, /from public\.branches\b/i);
+  assert.match(sql, /from public\.catalog_items\b/i);
+  assert.match(sql, /from public\.settings\b/i);
+  assert.match(sql, /from public\.business_hours\b/i);
+  assert.match(sql, /from public\.holidays\b/i);
+  assert.match(sql, /order by b\.sort, b\.code/i);
+  assert.match(sql, /order by c\.category, c\.brand, c\.series nulls last/i);
+  assert.match(sql, /where s\.id = 1/i);
+  assert.match(sql, /order by h\.day_of_week/i);
+  assert.match(sql, /order by d\.day/i);
+
+  // Business tables only: never selects caller/PII or secret-bearing tables.
+  for (const sensitive of ['contacts', 'calls', 'tickets', 'followups', 'webhook_events', 'profiles', 'tool_requests']) {
+    assert.ok(
+      !new RegExp(`\\b(from|join)\\s+(public\\.)?${sensitive}\\b`, 'i').test(cleaned),
+      `export SQL must not select ${sensitive}`,
+    );
+  }
+
+  // The top-level jsonb_build_object keys are exactly the snapshot's keys.
+  const topLevelKeys = [...cleaned.matchAll(/^ {2}'([a-z_]+)',/gm)].map((match) => match[1]).sort();
+  assert.deepEqual(topLevelKeys, Object.keys(EXAMPLE_ROWS).sort());
+});
+
+test('staging-data.example.json mirrors 008_seed.sql exactly: 4 branches, 18 catalog rows, all unconfirmed, no price units, no hours and no holidays', () => {
+  const rows = readJson(EXAMPLE_SNAPSHOT);
+
+  // Settings (section-5 defaults, client-specific values left null).
+  assert.equal(rows.settings.catalog_version, 1);
+  assert.equal(rows.settings.start_hook_mode, 'off');
+  assert.equal(rows.settings.transfer_enabled, false);
+  assert.equal(rows.settings.languages, null);
+  assert.equal(rows.settings.timezone, 'Asia/Kolkata');
+  assert.deepEqual(rows.business_hours, []);
+  assert.deepEqual(rows.holidays, []);
+
+  // Branches.
+  assert.equal(rows.branches.length, 4);
+  assert.deepEqual(
+    rows.branches.map((branch) => branch.code),
+    ['head_office', 'lighting', 'sanitary_plumbing', 'jaguar'],
+  );
+  for (const branch of rows.branches) {
+    assert.equal(branch.needs_confirmation, true);
+    assert.equal(branch.active, true);
+    assert.equal(branch.hours, null);
+    assert.equal(branch.address, null);
+  }
+  const branchByCode = Object.fromEntries(rows.branches.map((branch) => [branch.code, branch]));
+  assert.equal(branchByCode.head_office.name, 'Head office');
+  assert.deepEqual(branchByCode.head_office.sells, ['Electrical goods']);
+  assert.equal(branchByCode.head_office.phone_e164, null);
+  assert.equal(branchByCode.head_office.landmark, null);
+  assert.equal(branchByCode.head_office.is_head_office, true);
+  assert.equal(branchByCode.head_office.sort, 0);
+  assert.equal(branchByCode.lighting.name, 'Lighting branch');
+  assert.deepEqual(branchByCode.lighting.sells, ['Lighting']);
+  assert.equal(branchByCode.lighting.phone_e164, '+919032510011');
+  assert.equal(branchByCode.lighting.landmark, 'Opposite the head office');
+  assert.equal(branchByCode.lighting.is_head_office, false);
+  assert.equal(branchByCode.lighting.sort, 1);
+  assert.equal(branchByCode.sanitary_plumbing.name, 'Sanitary and plumbing branch');
+  assert.deepEqual(branchByCode.sanitary_plumbing.sells, ['Sanitary', 'Plumbing', 'Fans and appliances']);
+  assert.equal(branchByCode.sanitary_plumbing.phone_e164, '+919030510011');
+  assert.equal(branchByCode.sanitary_plumbing.landmark, 'Opposite the head office');
+  assert.equal(branchByCode.sanitary_plumbing.sort, 2);
+  assert.equal(branchByCode.jaguar.name, 'Jaguar exclusive store');
+  assert.deepEqual(branchByCode.jaguar.sells, ['Jaguar products']);
+  assert.equal(branchByCode.jaguar.phone_e164, '+919949281001');
+  assert.equal(branchByCode.jaguar.landmark, 'Beside HDFC Bank');
+  assert.equal(branchByCode.jaguar.sort, 3);
+
+  // Catalog common facts: 18 rows, every row unconfirmed with price_unit null.
+  assert.equal(rows.catalog_items.length, 18);
+  for (const row of rows.catalog_items) {
+    assert.equal(row.needs_confirmation, true, `${row.brand} must be unconfirmed`);
+    assert.equal(row.price_unit, null, `${row.brand} ${row.series} price_unit must be null`);
+    assert.equal(row.active, true);
+  }
+
+  // Zencelo is the only approximate row.
+  const approxRows = rows.catalog_items.filter((row) => row.price_approx === true);
+  assert.equal(approxRows.length, 1);
+  assert.equal(approxRows[0].brand, 'Schneider');
+  assert.equal(approxRows[0].series, 'Zencelo');
+  assert.equal(approxRows[0].price, 220);
+
+  const findRow = (brand, series) => {
+    const match = rows.catalog_items.find((row) => row.brand === brand && row.series === series);
+    assert.ok(match, `missing catalog row ${brand} ${series}`);
+    return match;
+  };
+
+  // Prices exactly as written on the expected brand/series rows.
+  const expectedPrices = [
+    ['Legrand', 'Allzy', 23],
+    ['Legrand', 'Mylinc', 36],
+    ['Legrand', 'Lyncus', 40],
+    ['Legrand', 'Myrius', 65],
+    ['Legrand', 'Arteor', 85],
+    ['Anchor', 'Penta Zen', 27],
+    ['Anchor', 'Roma Urban', 50],
+    ['Anchor', 'Ziva', 16],
+    ['Schneider', 'Livia', 40],
+    ['Schneider', 'Unica Pure', 105],
+    ['Schneider', 'Zencelo', 220],
+  ];
+  for (const [brand, series, price] of expectedPrices) {
+    const row = findRow(brand, series);
+    assert.equal(row.category, 'switches');
+    assert.equal(row.price, price, `${brand} ${series} price`);
+    assert.equal(row.price_approx, brand === 'Schneider' && series === 'Zencelo');
+  }
+
+  // Wires: Finolex coils + recommendation flags.
+  const finolex = findRow('Finolex', null);
+  assert.equal(finolex.category, 'wires');
+  assert.equal(finolex.price, null);
+  assert.deepEqual(finolex.pack_sizes, ['90', '180', '300']);
+  assert.equal(finolex.recommended, true);
+  assert.equal(finolex.on_request, true);
+  assert.match(finolex.notes, /Gold/);
+  assert.match(finolex.notes, /Silver is not recommended/);
+
+  // Wires: Polycab four series with 90/180 coils.
+  const polycab = rows.catalog_items.filter((row) => row.brand === 'Polycab');
+  assert.deepEqual(
+    polycab.map((row) => row.series).sort(),
+    ['Etira', 'Greenplus', 'Optima', 'Suprema'],
+  );
+  for (const row of polycab) {
+    assert.equal(row.category, 'wires');
+    assert.deepEqual(row.pack_sizes, ['90', '180']);
+    assert.equal(row.price, null);
+  }
+
+  // Vijaya and Panasonic are named only: null series/price/notes.
+  const vijaya = findRow('Vijaya', null);
+  assert.equal(vijaya.category, 'wires');
+  assert.equal(vijaya.series, null);
+  assert.equal(vijaya.price, null);
+  assert.equal(vijaya.notes, null);
+  assert.equal(vijaya.pack_sizes, null);
+  const panasonic = findRow('Panasonic', null);
+  assert.equal(panasonic.category, 'switches');
+  assert.equal(panasonic.series, null);
+  assert.equal(panasonic.price, null);
+  assert.equal(panasonic.notes, null);
+  assert.equal(panasonic.pack_sizes, null);
+
+  // No secret-shaped or email literals in the example snapshot.
+  const raw = read(EXAMPLE_SNAPSHOT);
+  assert.ok(!/sk_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9]{10,}|eyJ[A-Za-z0-9_-]{10,}/.test(raw));
+  assert.ok(!/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(raw));
+});

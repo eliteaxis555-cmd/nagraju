@@ -903,7 +903,6 @@ test('13. retry handler reprocesses failed and stale received candidates, marks 
   const handler = createRetryHandler({
     store,
     cronSecret: CRON_SECRET,
-    now: () => NOW_SEC,
   });
   const request = retryRequest(CRON_SECRET);
   const { value: res, lines } = await captureLogs(() => handler(request));
@@ -989,7 +988,6 @@ test('13b. retry exhaustion uses persisted mark tries and logs id-only when mark
   const handler = createRetryHandler({
     store,
     cronSecret: CRON_SECRET,
-    now: () => NOW_SEC,
   });
   const request = retryRequest(CRON_SECRET);
   const { value: res, lines } = await captureLogs(() => handler(request));
@@ -1151,7 +1149,6 @@ test('17. all handler logs are structured safeLog lines with no phone, secret, t
   const retryHandler = createRetryHandler({
     store,
     cronSecret: CRON_SECRET,
-    now: () => NOW_SEC,
   });
   const webhookReq = await signedRequest({ body: makePayload() });
   const retryReq = retryRequest(CRON_SECRET);

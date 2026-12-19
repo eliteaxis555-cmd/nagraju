@@ -303,9 +303,7 @@ async function processStoredEventDetailed(
 export async function processStoredEvent(
   store: WebhookStore,
   event: { id: number; interaction_id: string; payload: unknown },
-  options?: { now?: () => number },
 ): Promise<EventOutcome> {
-  void options;
   const result = await processStoredEventDetailed(store, event);
   return result.outcome;
 }
@@ -468,11 +466,11 @@ export function createWebhookHandler(deps: {
     const eventId = inserted.id;
     let outcome: EventOutcome;
     try {
-      outcome = await processStoredEvent(
-        deps.store,
-        { id: eventId, interaction_id: interactionId, payload: parsed },
-        { now: deps.now },
-      );
+      outcome = await processStoredEvent(deps.store, {
+        id: eventId,
+        interaction_id: interactionId,
+        payload: parsed,
+      });
     } catch {
       await markFailedSafely(deps.store, eventId, 'process_threw');
       outcome = 'failed';
@@ -488,7 +486,6 @@ export function createWebhookHandler(deps: {
 export function createRetryHandler(deps: {
   store: WebhookStore;
   cronSecret: string;
-  now?: () => number;
   limit?: number;
 }): (request: Request) => Promise<Response> {
   const json = (status: number, body: Record<string, unknown>): Response =>

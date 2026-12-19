@@ -17,7 +17,7 @@ import {
 import { ticketDecisionFromVariables, ticketPriority } from './ticket-rules.ts';
 import { callerIdentity, normalisePhoneE164 } from './phone.ts';
 import { maskTranscript } from './privacy.ts';
-import { computeLeadScore, isRepeatCallerWithin7Days } from './scoring.ts';
+import { computeLeadScore } from './scoring.ts';
 import { computeCallCharge } from './wallet.ts';
 import { detectQuotedMismatch } from './quote-check.ts';
 import { resolveCallbackTime } from './callback-time.ts';
@@ -25,8 +25,6 @@ import type { CatalogRowForQuote } from './quote-check.ts';
 import type { RateRow } from './wallet.ts';
 
 export { isRepeatCallerWithin7Days } from './scoring.ts';
-
-void isRepeatCallerWithin7Days;
 
 export interface InboundNormaliseContext {
   maskPii: boolean;

@@ -29,6 +29,7 @@ const frozenMigrations = [
 
 const migration010 = read('supabase/migrations/010_pipeline_schema_additions.sql');
 const migration011 = read('supabase/migrations/011_apply_inbound_result.sql');
+const verificationSql = read('supabase/tests/phase3_verification.sql');
 
 const functionBlock = (sql, name) => {
   const match = sql.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`, 'i'));
@@ -328,4 +329,75 @@ test('migration 011 defines the service-role-only SECURITY DEFINER apply_inbound
   assert.ok(ignoredBlock.includes("set state = 'ignored'"), 'ignored helper must set state ignored');
   assert.ok(ignoredBlock.includes('200'), 'ignored helper must truncate reason to 200 chars');
   assert.ok(ignoredBlock.includes('processed_at = now()'), 'ignored helper must set processed_at');
+});
+
+test('phase3 verification SQL is a single BEGIN...ROLLBACK non-migration with expected-output PASS proofs for all 13 sections', () => {
+  assert.match(verificationSql, /not a migration/i, 'verification SQL must state it is NOT A MIGRATION');
+  const sqlNoComments = stripSqlComments(verificationSql);
+  const nonEmpty = sqlNoComments.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  assert.equal(nonEmpty[0], 'begin;', 'first SQL statement must be begin;');
+  assert.equal(nonEmpty[nonEmpty.length - 1], 'rollback;', 'last SQL statement must be rollback;');
+  assert.equal((sqlNoComments.match(/^\s*begin\s*;/gim) || []).length, 1, 'exactly one begin;');
+  assert.equal((sqlNoComments.match(/^\s*rollback\s*;/gim) || []).length, 1, 'exactly one rollback;');
+  assert.ok(
+    !/^\s*(create|alter|drop|insert|update|delete)\s+/im.test(verificationSql),
+    'verification SQL must not contain bare DDL/DML lines at line start (dynamic EXECUTE inside DO blocks only)',
+  );
+  assert.ok(
+    !/^\s*(create|alter|drop|insert|update|delete)\s+/im.test(sqlNoComments),
+    'verification SQL must not contain bare DDL/DML lines after comment stripping',
+  );
+
+  const expectedCount = (verificationSql.match(/--\s*Expected output:/gi) || []).length;
+  assert.ok(expectedCount >= 13, `verification SQL must have an Expected output comment per section (got ${expectedCount})`);
+  const passCount = (verificationSql.match(/raise notice 'PASS:/g) || []).length;
+  assert.ok(passCount >= 40, `verification SQL must print PASS notices for every proof (got ${passCount})`);
+  assert.ok(
+    (verificationSql.match(/\bdo \$\$/gi) || []).length >= 13,
+    'verification SQL must wrap synthetic writes and assertions in DO blocks',
+  );
+  for (let i = 1; i <= 13; i += 1) {
+    assert.ok(
+      new RegExp(`^-- ${i}\\. `, 'm').test(verificationSql),
+      `verification SQL must contain section heading -- ${i}.`,
+    );
+  }
+
+  for (const needle of [
+    'apply_inbound_result',
+    'score_history',
+    'review_flags',
+    'already_processed',
+    'one_followup_per_call_kind',
+    'archive_pending',
+    'repeat_call',
+    'reopen',
+    'missed_call',
+    'superseded',
+    'do_not_call',
+    'stale',
+    'locked',
+    'raw_out_of_enum',
+    'has_function_privilege',
+    'Expected output',
+    'mark_webhook_event_failed',
+    'mark_webhook_event_ignored',
+  ]) {
+    assert.ok(verificationSql.includes(needle), `verification SQL must prove ${needle}`);
+  }
+});
+
+test('phase3 SQL and tests contain no secret-shaped literals', () => {
+  const selfSource = read('tests/phase3-migration-static.test.mjs');
+  const files = [
+    ['010', migration010],
+    ['011', migration011],
+    ['verification SQL', verificationSql],
+    ['static test', selfSource],
+  ];
+  for (const [name, text] of files) {
+    assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(text), `${name} must not contain sk_ secret-shaped literals`);
+    assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(text), `${name} must not contain whsec_ secret-shaped literals`);
+    assert.ok(!/Bearer\s+[A-Za-z0-9._-]{10,}/.test(text), `${name} must not contain long bearer token literals`);
+  }
 });

@@ -353,6 +353,10 @@ test('7. phone: withheld markers, blanks and unparseable values become withheld 
 test('8. privacy: card-like digit runs of 13-19 digits masked, separators preserved', () => {
   assert.equal(maskCardLikeDigits('4111 1111 1111 1111'), '**** **** **** ****');
   assert.equal(maskCardLikeDigits('4111-1111-1111-1111'), '****-****-****-****');
+  assert.equal(maskCardLikeDigits('4111.1111.1111.1111'), '****.****.****.****');
+  assert.equal(maskCardLikeDigits('4111 - 1111 - 1111 - 1111'), '**** - **** - **** - ****');
+  assert.equal(maskCardLikeDigits('4111  1111  1111  1111'), '****  ****  ****  ****');
+  assert.equal(maskCardLikeDigits('4111.1111.1111.111'), '****.****.****.***'); // 15 digits, last group 3
   assert.equal(maskCardLikeDigits('4111111111111111'), '****************');
   assert.equal(maskCardLikeDigits('4111111111111'), '*************'); // 13 digits
   assert.equal(maskCardLikeDigits('4111111111111111111'), '*'.repeat(19)); // 19 digits
@@ -375,6 +379,19 @@ test('9. privacy: OTP/PIN/password numbers masked, ordinary text and phone numbe
   assert.equal(maskOtpLikeNumbers('o t p 1234'), 'o t p ****');
   assert.equal(maskOtpLikeNumbers('OTP number 482913'), 'OTP number ******');
   assert.equal(maskOtpLikeNumbers('OTP is: 482913'), 'OTP is: ******');
+  // Long 20+ digit OTP-like runs must be fully masked (no 19-digit ceiling).
+  assert.equal(
+    maskOtpLikeNumbers('OTP is 12345678901234567890'),
+    `OTP is ${'*'.repeat(20)}`,
+  );
+  assert.equal(
+    maskOtpLikeNumbers('OTP is 1234567890123456789012345'),
+    `OTP is ${'*'.repeat(25)}`,
+  );
+  assert.equal(
+    maskOtpLikeNumbers('OTP is 1234 5678 9012 3456 7890'),
+    'OTP is **** **** **** **** ****',
+  );
 
   // Below the 4-digit minimum and words without digits stay unchanged.
   assert.equal(maskOtpLikeNumbers('CVV 123'), 'CVV 123');

@@ -740,6 +740,7 @@ $$;
 --   PASS: withheld anonymous contacts each have call_count 1
 --   PASS: withheld callback followup stored callback number and requested time
 --   PASS: first withheld call created no followup
+--   PASS: withheld repeat apply from another source reused contact and linked ticket/followup
 -- ----------------------------------------------------------------------------
 do $$
 declare
@@ -749,7 +750,11 @@ declare
   v_call1 public.calls%rowtype;
   v_call2 public.calls%rowtype;
   v_followup public.followups%rowtype;
+  v_ticket public.tickets%rowtype;
   v_count int;
+  v_contact_before uuid;
+  v_anon_before int;
+  v_anon_after int;
 begin
   v_result := jsonb_build_object(
     'interaction_id', '20261218/test-withheld-1',
@@ -881,6 +886,88 @@ begin
     raise notice 'PASS: first withheld call created no followup';
   else
     raise exception 'FAIL: first withheld call unexpectedly created % followups', v_count;
+  end if;
+
+  -- Repeat apply for the same withheld interaction_id from a different
+  -- webhook_events source (e.g. reconcile) must reuse the call's contact, not
+  -- create an orphan anonymous contact, and link ticket/followup to it.
+  v_contact_before := v_call1.contact_id;
+  select count(*)::int into v_anon_before
+    from public.contacts c where c.phone_e164 is null;
+
+  v_result := jsonb_build_object(
+    'interaction_id', '20261218/test-withheld-1',
+    'phone_e164', null,
+    'withheld', true,
+    'customer_name', '',
+    'started_at', '2026-12-18T04:30:00Z',
+    'ended_at', '2026-12-18T04:30:20Z',
+    'duration_sec', 20,
+    'transcript', jsonb_build_array(jsonb_build_object('role', 'user', 'en_text', 'Synthetic withheld caller one replay')),
+    'variables', jsonb_build_object(
+      'call_intent', 'callback_request', 'call_outcome', 'callback_requested',
+      'callback_requested', 'yes', 'callback_time_text', 'tomorrow 5pm',
+      'callback_number', '+919000000009', 'call_summary', 'Synthetic withheld replay'
+    ),
+    'empty_extraction', false,
+    'call_intent', 'callback_request',
+    'call_outcome', 'callback_requested',
+    'sentiment', 'neutral',
+    'urgency', 'normal',
+    'summary', 'Synthetic withheld replay',
+    'transferred', false,
+    'visit_planned', false,
+    'abandoned', false,
+    'do_not_call', false,
+    'ticket_plan', jsonb_build_object(
+      'action', 'create', 'ticket_type', 'callback', 'priority', 'normal',
+      'summary', 'Synthetic withheld replay ticket', 'reason', 'callback'
+    ),
+    'callback', jsonb_build_object(
+      'requested', true, 'time_text', 'tomorrow 5pm',
+      'due_at', '2026-12-20T11:30:00Z', 'number_e164', '+919000000009'
+    ),
+    'score_plan', jsonb_build_object('computed', false, 'reason', 'not_computed'),
+    'wallet_plan', jsonb_build_object(
+      'billable', false, 'billed_minutes', 0, 'charge', null,
+      'skip_reason', 'no_duration', 'rate_effective_from', null
+    ),
+    'review_flags', jsonb_build_array()
+  );
+  execute $q$insert into public.webhook_events (source, interaction_id, payload, state)
+    values ('phase3-verify-withheld-replay', '20261218/test-withheld-1', $1::jsonb, 'received') returning id$q$
+    into v_event_id using v_result;
+  v_summary := public.apply_inbound_result(v_event_id, v_result);
+
+  select * into v_call1
+    from public.calls where interaction_id = '20261218/test-withheld-1';
+  select * into v_ticket
+    from public.tickets where source_call_id = v_call1.id;
+  select * into v_followup
+    from public.followups where source_call_id = v_call1.id;
+  select count(*)::int into v_anon_after
+    from public.contacts c where c.phone_e164 is null;
+
+  if v_call1.contact_id = v_contact_before
+     and v_anon_after = v_anon_before
+     and (v_summary->>'contact_id')::uuid = v_contact_before
+     and coalesce((v_summary->>'contact_created')::boolean, true) = false
+     and (select count(*)::int from public.calls where interaction_id = '20261218/test-withheld-1') = 1
+     and (select call_count from public.contacts where id = v_contact_before) = 1
+     and v_ticket.id is not null
+     and v_ticket.contact_id = v_contact_before
+     and v_ticket.source_call_id = v_call1.id
+     and v_call1.ticket_id = v_ticket.id
+     and v_followup.id is not null
+     and v_followup.contact_id = v_contact_before
+     and v_followup.ticket_id = v_ticket.id
+     and v_followup.kind = 'callback'
+     and v_followup.status = 'scheduled' then
+    raise notice 'PASS: withheld repeat apply from another source reused contact and linked ticket/followup';
+  else
+    raise exception 'FAIL: withheld repeat apply wrong (call_contact=%, before=%, anon_before=%, anon_after=%, ticket_contact=%, followup_contact=%, summary=%)',
+      v_call1.contact_id, v_contact_before, v_anon_before, v_anon_after,
+      v_ticket.contact_id, v_followup.contact_id, v_summary;
   end if;
 end
 $$;

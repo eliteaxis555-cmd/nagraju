@@ -124,6 +124,8 @@ declare
   v_archive_required boolean;
   v_audio_state text;
   v_call_contact_id uuid;
+  v_existing_call_contact_id uuid;
+  v_created_contact_id uuid;
   v_call_review_flags text[];
   v_ticket_event_inserted boolean;
   v_outcome text;
@@ -174,6 +176,8 @@ begin
   v_archive_required := false;
   v_audio_state := null;
   v_call_contact_id := null;
+  v_existing_call_contact_id := null;
+  v_created_contact_id := null;
   v_call_review_flags := '{}'::text[];
   v_ticket_event_inserted := false;
   v_outcome := null;
@@ -231,16 +235,39 @@ begin
 
   -- ==========================================================================
   -- (1) Caller resolution + name/alias rules (CALLER-01, CALLER-02).
-  -- Withheld numbers get one NEW anonymous contact per call (never reused);
-  -- known numbers resolve or insert by the unique phone_e164.
+  -- Withheld numbers get one NEW anonymous contact per call (never reused
+  -- across calls); a repeat apply for an existing interaction_id reuses the
+  -- existing call's contact. Known numbers resolve or insert by the unique
+  -- phone_e164.
   -- ==========================================================================
+  select c.contact_id
+    into v_existing_call_contact_id
+    from public.calls c
+   where c.interaction_id = v_interaction_id
+   limit 1;
+
   if v_withheld then
-    insert into public.contacts (phone_e164, name)
-    values (null, nullif(v_customer_name, ''))
-    returning * into v_contact;
-    v_contact_id := v_contact.id;
-    v_contact_created := true;
-    v_contact_existed := false;
+    if v_existing_call_contact_id is not null then
+      select *
+        into v_contact
+        from public.contacts
+       where id = v_existing_call_contact_id
+         for update;
+      if found then
+        v_contact_id := v_contact.id;
+        v_contact_created := false;
+        v_contact_existed := true;
+      end if;
+    end if;
+    if v_contact_id is null then
+      insert into public.contacts (phone_e164, name)
+      values (null, nullif(v_customer_name, ''))
+      returning * into v_contact;
+      v_contact_id := v_contact.id;
+      v_created_contact_id := v_contact.id;
+      v_contact_created := true;
+      v_contact_existed := false;
+    end if;
   else
     select *
       into v_contact
@@ -446,7 +473,19 @@ begin
       raise exception 'call_upsert_failed';
     end if;
 
-    v_contact_id := coalesce(v_contact_id, v_call_contact_id);
+    -- Follow the existing call's contact so later steps update the same row.
+    v_contact_id := coalesce(v_call_contact_id, v_contact_id);
+
+    -- If a new contact was created in this transaction but the existing call
+    -- already belongs to another contact, remove the unused just-created row.
+    if v_contact_created
+       and v_created_contact_id is not null
+       and v_created_contact_id is distinct from v_contact_id then
+      delete
+        from public.contacts
+       where id = v_created_contact_id;
+      v_contact_created := false;
+    end if;
   end if;
 
   -- ==========================================================================

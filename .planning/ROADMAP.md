@@ -78,10 +78,10 @@ Plans:
   3. The post-call fallback links the tool-created ticket or creates one per the decision table (estimate/complaint high, urgency/negative raising complaint priority, product/callback normal), sets a due time only when `sla_hours` is configured, and merges/reopens repeat-caller tickets inside the merge window instead of duplicating
   4. A callback request creates one manual follow-up, `do_not_call=yes` flags the contact and cancels open outbound follow-ups, and lead scoring stores score/band/breakdown/history (empty extraction leaves the score unchanged; spam/do-not-call scores 0 closed)
   5. The call is charged once (ceil billed minutes x rate in force for the call date), its transcript is saved with card-like digits masked, a sub-10-second empty call is marked abandoned, flagged/negative/urgent/empty/mismatched-quote calls land on the review list, and required audio is marked `archive_pending`
-**Plans**: 2/4 plans executed
+**Plans**: 3/4 plans executed
 - [x] 03-01-PLAN.md
 - [x] 03-02-PLAN.md
-- [ ] 03-03-PLAN.md
+- [x] 03-03-PLAN.md
 - [ ] 03-04-PLAN.md
 
 ### Phase 4: Live Ticket Tool, Hook Shell & Call-Path Safety
@@ -174,7 +174,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 |-------|----------------|--------|-----------|
 | 1. Day-0 Setup, Secure Schema & Seed Foundation | 4/4 | Complete (manual/vendor confirmations tracked open; OPS-06/OPS-07 accepted deviations) | 2026-12-18 |
 | 2. Staging Voice Agent & Test-Call Verification | 3/4 | In Progress | - |
-| 3. Atomic Post-Call Pipeline & Call Recording | 2/4 | In Progress | - |
+| 3. Atomic Post-Call Pipeline & Call Recording | 3/4 | In Progress | - |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 0/TBD | Not started | - |
 | 5. Dashboard Reads — Today, Calls, Contacts & Tickets | 0/TBD | Not started | - |
 | 6. Editors, Knowledge Publish & Guarded Release | 0/TBD | Not started | - |

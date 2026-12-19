@@ -13,7 +13,7 @@
 Confirm each item on the non-production test project `wbuqyyyucicobxygadfq` before starting. Names only; never paste secret values.
 
 - [ ] **Migrations 001-009 are already applied** (frozen Phase 1/2 baseline; do not re-edit them). Migrations 010 and 011 depend on that baseline unchanged.
-- [ ] **Stored Sarvam webhook config exists** and deployments reference it by **`webhook_id`** (for example `ai-inbound--67d35c87-4d76`), with callback URL `https://<project-ref>.supabase.co/functions/v1/webhook-sarvam`. Never use an inline `url` — inline deliveries are unsigned and the signature gate cannot be satisfied.
+- [ ] **Stored Sarvam webhook config exists** and deployments reference it by **`webhook_id`** (for example `ai-inbound--31666032-3218`), with callback URL `https://<project-ref>.supabase.co/functions/v1/webhook-sarvam`. Never use an inline `url` — inline deliveries are unsigned and the signature gate cannot be satisfied.
 - [ ] **Edge Function secret names are present** (confirm names only; never read, paste or log values):
   - `SARVAM_WEBHOOK_SIGNING_SECRET` — one-time signing secret already captured into Edge secrets from the stored webhook config.
   - `CRON_SECRET` — generate a random value, store it in Supabase Edge secrets as `CRON_SECRET`, and keep the same value in your local shell only for the Step 6 `x-cron-secret` check. The value is never written in this document.

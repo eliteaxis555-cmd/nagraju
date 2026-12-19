@@ -76,7 +76,7 @@ test('1. runbook states paste order 010 then 011, verification SQL, deploy comma
     'SUPABASE_URL',
     'x-cron-secret',
     'webhook_id',
-    'ai-inbound--67d35c87-4d76',
+    'ai-inbound--31666032-3218',
     '001-009',
     'non-production',
     'ap-south-1',

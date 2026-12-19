@@ -24,6 +24,7 @@ import {
   sanitiseErrorText,
 } from '../supabase/functions/_shared/webhook-processor.ts';
 import { OUTPUT_VARIABLE_NAMES } from '../supabase/functions/_shared/agent-variables.ts';
+import { EXPIRED_TIMESTAMP_MARGIN_SEC } from '../scripts/webhook-fixture.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -570,13 +571,19 @@ test('8. missing, wrong, expired, tampered or malformed signatures return 401 be
       reason: 'bad_signature',
     },
     {
-      name: 'expired timestamp (older than 5 minutes)',
-      request: await signedRequest({ body: payload, timestamp: NOW_SEC - 301 }),
+      name: 'expired timestamp (older than 5 minutes with safe margin)',
+      request: await signedRequest({
+        body: payload,
+        timestamp: NOW_SEC - EXPIRED_TIMESTAMP_MARGIN_SEC,
+      }),
       reason: 'expired',
     },
     {
-      name: 'future timestamp beyond 5 minutes',
-      request: await signedRequest({ body: payload, timestamp: NOW_SEC + 301 }),
+      name: 'future timestamp beyond 5 minutes with safe margin',
+      request: await signedRequest({
+        body: payload,
+        timestamp: NOW_SEC + EXPIRED_TIMESTAMP_MARGIN_SEC,
+      }),
       reason: 'expired',
     },
     {

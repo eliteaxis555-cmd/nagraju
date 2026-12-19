@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
+  EXPIRED_TIMESTAMP_MARGIN_SEC,
   buildSignedFixtureRequest,
   parseFixtureCliArgs,
   selectWebhookFixture,
@@ -176,7 +177,7 @@ test('4. buildSignedFixtureRequest signs the raw JSON body with the shared HMAC 
   assert.deepEqual(verified, { ok: true, reason: 'ok' });
 });
 
-test('5. explicit timestamp wins and --expired signs a 301 s old timestamp when no explicit timestamp is supplied', async () => {
+test('5. explicit timestamp wins and --expired signs a safe-margin old timestamp beyond the 300 s window', async () => {
   const explicit = await buildSignedFixtureRequest({
     fixture: BASIC_FIXTURE,
     secret: TEST_SECRET,
@@ -205,8 +206,12 @@ test('5. explicit timestamp wins and --expired signs a 301 s old timestamp when 
     expired: true,
     noSignature: false,
   });
-  assert.equal(expired.timestamp, String(NOW_SEC - 301));
-  assert.equal(expired.headers['sarvam-timestamp'], String(NOW_SEC - 301));
+  assert.ok(EXPIRED_TIMESTAMP_MARGIN_SEC > 300, 'expired margin must exceed the inclusive 300 s window');
+  assert.equal(expired.timestamp, String(NOW_SEC - EXPIRED_TIMESTAMP_MARGIN_SEC));
+  assert.equal(
+    expired.headers['sarvam-timestamp'],
+    String(NOW_SEC - EXPIRED_TIMESTAMP_MARGIN_SEC),
+  );
   const expiredVerified = await verifySarvamSignature({
     rawBody: expired.body,
     signature: expired.headers['sarvam-signature'],
@@ -215,6 +220,15 @@ test('5. explicit timestamp wins and --expired signs a 301 s old timestamp when 
     nowSec: NOW_SEC,
   });
   assert.deepEqual(expiredVerified, { ok: false, reason: 'expired' });
+  // Even with the server clock 1 s behind the client, the margin stays expired.
+  const expiredWithSkew = await verifySarvamSignature({
+    rawBody: expired.body,
+    signature: expired.headers['sarvam-signature'],
+    timestamp: expired.headers['sarvam-timestamp'],
+    secret: TEST_SECRET,
+    nowSec: NOW_SEC - 1,
+  });
+  assert.deepEqual(expiredWithSkew, { ok: false, reason: 'expired' });
 });
 
 test('6. --tamper signs the original body, sends one trailing space and fails verification as bad_signature', async () => {
@@ -505,9 +519,14 @@ test('11. CLI signed dry-run --expired uses a safe summary with no secret or sig
   const summary = JSON.parse(line);
   assert.equal(summary.signed, true);
   assert.equal(summary.expired, true);
-  assert.ok(Number(summary.timestamp) <= beforeSec - 300, 'expired timestamp is at least 300 s old');
-  assert.ok(Number(summary.timestamp) >= beforeSec - 310, 'expired timestamp is ~301 s old');
-  assert.ok(Number(summary.timestamp) <= afterSec - 300);
+  assert.ok(
+    Number(summary.timestamp) <= afterSec - EXPIRED_TIMESTAMP_MARGIN_SEC,
+    'expired timestamp is at least the safe margin old',
+  );
+  assert.ok(
+    Number(summary.timestamp) >= beforeSec - EXPIRED_TIMESTAMP_MARGIN_SEC,
+    'expired timestamp uses the safe margin without drifting beyond it',
+  );
   for (const forbidden of [
     env.SARVAM_WEBHOOK_SIGNING_SECRET,
     'sha256=',

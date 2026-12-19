@@ -114,7 +114,7 @@ node scripts/webhook-fixture.ts --fixture=basic_branch_info --url="https://<proj
 ```
 
 - `--tamper` signs the original body then sends the body with one trailing space -> expected HTTP status **`401`**, `ok: false`, `error: "unauthorized"`, `reason: "bad_signature"`.
-- `--expired` signs a timestamp 301 seconds old -> expected HTTP status **`401`**, `reason: "expired"`.
+- `--expired` signs a timestamp 330 seconds old (a safe margin beyond the server's inclusive 300-second window, so ordinary clock skew cannot make the negative check valid) -> expected HTTP status **`401`**, `reason: "expired"`.
 - `--no-signature` omits the signature header -> expected HTTP status **`401`**, `reason: "missing_signature"`.
 
 Each rejected request must leave **no new `webhook_events` row**. The CLI supports `--dry-run` (prints only the safe summary and sends nothing) and `--timestamp=<unix-seconds>` (explicit integer timestamp override).

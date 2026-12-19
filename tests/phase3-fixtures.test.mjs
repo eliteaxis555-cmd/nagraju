@@ -17,6 +17,7 @@ import { normaliseInboundPayload } from '../supabase/functions/_shared/inbound-p
 import { DEFAULT_SCORING } from '../supabase/functions/_shared/scoring.ts';
 import { computeSarvamSignature } from '../supabase/functions/_shared/webhook-signature.ts';
 import { createWebhookHandler } from '../supabase/functions/_shared/webhook-processor.ts';
+import { EXPIRED_TIMESTAMP_MARGIN_SEC } from '../scripts/webhook-fixture.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -584,10 +585,10 @@ test('6. mocked-store handler processes every fixture, filters duplicates and re
     assert.equal(tamperBody.error, 'unauthorized');
     assert.equal(tamperBody.reason, 'bad_signature');
 
-    // Expired timestamp (301 s old): 401.
+    // Expired timestamp (beyond the 300 s window with a safe margin): 401.
     const expiredBody = await expectStatus(
       await signedRequest(fixtureById('basic_branch_info').raw, {
-        timestamp: NOW_SEC - 301,
+        timestamp: NOW_SEC - EXPIRED_TIMESTAMP_MARGIN_SEC,
       }),
       401,
     );

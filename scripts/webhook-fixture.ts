@@ -12,8 +12,10 @@
  *   --timestamp=<sec>    optional unix-seconds integer override
  *   --dry-run            print a safe summary and exit without any network call
  *   --tamper             sign the original body, send body + one trailing space
- *   --expired            sign with a timestamp 301 seconds in the past (when no
- *                        explicit --timestamp is supplied)
+ *   --expired            sign with a timestamp EXPIRED_TIMESTAMP_MARGIN_SEC
+ *                        (330) seconds in the past, safely beyond the server's
+ *                        inclusive 300 s window (when no explicit --timestamp
+ *                        is supplied)
  *   --no-signature       omit Sarvam-Signature (and do not require the secret)
  *
  * Safety (T-3-19, T-3-23):
@@ -97,6 +99,13 @@ interface DryRunOptions {
   noSignature?: boolean;
   dryRun?: boolean;
 }
+
+/**
+ * Safe expiry margin for `--expired`: strictly beyond the server's inclusive
+ * 300-second timestamp window so ordinary client/server clock skew cannot
+ * make the negative check valid.
+ */
+export const EXPIRED_TIMESTAMP_MARGIN_SEC = 330;
 
 const BOOLEAN_FLAGS = new Set(['tamper', 'expired', 'no-signature', 'dry-run']);
 const VALUE_FLAGS = new Set(['fixture', 'url', 'timestamp']);
@@ -213,7 +222,8 @@ export function selectWebhookFixture(
  * Build one signed (or unsigned) POST request for a fixture. `--tamper`
  * computes the signature over the original JSON string and appends one
  * trailing space to the sent body; `--expired` moves the default timestamp
- * 301 seconds into the past (an explicit `timestamp` always wins).
+ * EXPIRED_TIMESTAMP_MARGIN_SEC (330) seconds into the past (an explicit
+ * `timestamp` always wins).
  */
 export async function buildSignedFixtureRequest(
   input: BuildSignedFixtureRequestInput,
@@ -235,7 +245,9 @@ export async function buildSignedFixtureRequest(
   if (typeof safe.timestamp === 'string' && safe.timestamp.trim() !== '') {
     timestamp = safe.timestamp.trim();
   } else if (safe.expired === true) {
-    timestamp = String(Math.trunc(Number(safe.nowSec)) - 301);
+    timestamp = String(
+      Math.trunc(Number(safe.nowSec)) - EXPIRED_TIMESTAMP_MARGIN_SEC,
+    );
   } else {
     timestamp = String(Math.trunc(Number(safe.nowSec)));
   }

@@ -181,7 +181,7 @@ where phone_e164 like '+9190000000%'
 order by phone_e164;
 ```
 
-Expected: `spam_call` and `do_not_call_requested` contacts have `score = 0` and `band = 'closed'`; `normal_house_construction_estimate` has score 75 band hot; `visit_planned_purchase` has `visit_planned = true`; `do_not_call_requested` has `do_not_call = true`; `score_history_count` increments once per scored call and carries the latest breakdown. Withheld callers are not matched by the phone pattern; check them separately:
+Expected: `spam_call` and `do_not_call_requested` contacts have `score = 0` and `band = 'closed'`; `normal_house_construction_estimate` has score 75 band hot; `visit_planned_purchase` has `visit_planned = true`; `do_not_call_requested` has `do_not_call = true`; `score_history_count` increments once per scored call and each `score_history` entry carries `score`, `band` and `signals` (stale or locked entries record the skip instead); the latest score breakdown is held in the separate `score_breakdown` column, not in `score_history`. Withheld callers are not matched by the phone pattern; check them separately:
 
 ```sql
 select id, name, phone_e164
@@ -244,13 +244,15 @@ Expected: 2 rows (`v_contacts_masked.score_history` and `v_calls_masked.review_f
 
 ### 5.8 Transcript masking check for the price-enquiry fixture
 
+`calls.transcript` is a `jsonb` column holding an array of turn objects (`role`, `en_text`, `indic_text`), not a plain text column. Pretty-print it (or inspect `en_text`/`indic_text`):
+
 ```sql
-select interaction_id, transcript
+select interaction_id, jsonb_pretty(transcript) as transcript
 from public.calls
 where interaction_id = '20261218/synthetic-normal-price-enquiry-legrand-allzy';
 ```
 
-Expected: the transcript text contains masked card digits (`**** **** **** ****`) and masked OTP digits (`OTP is ******`), with no raw 16-digit card run and no raw OTP digits (`482913` must not appear).
+Expected: the turn text (`en_text`/`indic_text`) contains masked card digits (`**** **** **** ****`) and masked OTP digits (`OTP is ******`), with no raw 16-digit card run and no raw OTP digits (`482913` must not appear).
 
 ---
 

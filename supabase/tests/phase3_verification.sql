@@ -22,8 +22,8 @@ begin;
 -- one_followup_per_call_kind, calls_review_flags_gin, calls_review_state_idx,
 -- apply_inbound_result SECURITY DEFINER + pinned search_path + service_role-only
 -- execute, both bookkeeping helpers (prosecdef/search_path/grants + rolled-back
--- state transitions), and v_contacts_masked/v_calls_masked new columns + SELECT-
--- only authenticated grants with anon denied.
+-- state transitions + processed-state guard), and v_contacts_masked/v_calls_masked
+-- new columns + SELECT-only authenticated grants with anon denied.
 -- ----------------------------------------------------------------------------
 do $$
 declare
@@ -35,6 +35,7 @@ declare
   v_error text;
   v_processed timestamptz;
   v_viewdef text;
+  v_err text;
 begin
   select count(*)::int into v_count
     from information_schema.columns
@@ -179,6 +180,38 @@ begin
   else
     raise exception 'FAIL: mark_webhook_event_ignored result wrong (state=%, error=%, processed_at=%)',
       v_state, v_error, v_processed;
+  end if;
+
+  -- bookkeeping helpers must never flip a processed event to failed/ignored
+  execute $q$insert into public.webhook_events (source, interaction_id, payload, state, tries)
+    values ('phase3-verify', '20261218/verify-helper-processed', '{}'::jsonb, 'processed', 0)
+    returning id$q$
+    into v_event_id;
+  v_err := null;
+  begin
+    perform public.mark_webhook_event_failed(v_event_id, 'synthetic late failure');
+  exception when others then
+    v_err := sqlerrm;
+  end;
+  if v_err is distinct from 'webhook_event_already_processed' then
+    raise exception 'FAIL: mark_webhook_event_failed processed guard wrong (err=%)', v_err;
+  end if;
+  v_err := null;
+  begin
+    perform public.mark_webhook_event_ignored(v_event_id, 'synthetic late ignore');
+  exception when others then
+    v_err := sqlerrm;
+  end;
+  if v_err is distinct from 'webhook_event_already_processed' then
+    raise exception 'FAIL: mark_webhook_event_ignored processed guard wrong (err=%)', v_err;
+  end if;
+  select state, error, tries into v_state, v_error, v_tries
+    from public.webhook_events where id = v_event_id;
+  if v_state = 'processed' and v_error is null and coalesce(v_tries, 0) = 0 then
+    raise notice 'PASS: bookkeeping helpers cannot change a processed webhook event';
+  else
+    raise exception 'FAIL: processed webhook event changed (state=%, error=%, tries=%)',
+      v_state, v_error, v_tries;
   end if;
 
   select count(*)::int into v_count

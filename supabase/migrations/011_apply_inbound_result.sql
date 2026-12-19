@@ -44,6 +44,8 @@
 -- the Edge handlers for atomic failure bookkeeping without PII leaks:
 --   public.mark_webhook_event_failed(p_event_id bigint, p_error text)
 --   public.mark_webhook_event_ignored(p_event_id bigint, p_reason text)
+-- Both only advance non-terminal rows (received/failed); a processed event is
+-- never flipped back to failed/ignored (they raise a clear marker instead).
 --
 -- Re-runnable (D-02): CREATE OR REPLACE FUNCTION and REVOKE/GRANT are
 -- idempotent.
@@ -956,7 +958,9 @@ grant execute on function public.apply_inbound_result(bigint, jsonb) to service_
 -- mark_webhook_event_failed(p_event_id bigint, p_error text) -> integer
 -- Atomic failure bookkeeping for the Edge handlers: state 'failed', error
 -- truncated to 500 chars, tries increments by 1 and the new tries is
--- returned. SECURITY DEFINER, pinned empty search_path, service_role only.
+-- returned. Only non-terminal events (received/failed) are updated; a
+-- processed/ignored event is never changed and raises a clear marker.
+-- SECURITY DEFINER, pinned empty search_path, service_role only.
 -- ----------------------------------------------------------------------------
 create or replace function public.mark_webhook_event_failed(p_event_id bigint, p_error text)
 returns integer
@@ -972,9 +976,20 @@ begin
          error = left(coalesce(nullif(btrim(p_error), ''), 'apply_failed'), 500),
          tries = coalesce(tries, 0) + 1
    where id = p_event_id
+     and state in ('received', 'failed')
   returning tries into v_tries;
 
   if not found then
+    if exists (
+      select 1 from public.webhook_events
+       where id = p_event_id
+         and state = 'processed'
+    ) then
+      raise exception 'webhook_event_already_processed';
+    end if;
+    if exists (select 1 from public.webhook_events where id = p_event_id) then
+      raise exception 'webhook_event_not_processable';
+    end if;
     raise exception 'webhook_event_not_found';
   end if;
 
@@ -988,8 +1003,9 @@ grant execute on function public.mark_webhook_event_failed(bigint, text) to serv
 -- ----------------------------------------------------------------------------
 -- mark_webhook_event_ignored(p_event_id bigint, p_reason text) -> void
 -- Marks an event ignored (e.g. unknown deployment id) with a 200-char reason
--- and processed_at set. SECURITY DEFINER, pinned empty search_path,
--- service_role only.
+-- and processed_at set. Only non-terminal events (received/failed) are
+-- updated; a processed/ignored event is never changed and raises a clear
+-- marker. SECURITY DEFINER, pinned empty search_path, service_role only.
 -- ----------------------------------------------------------------------------
 create or replace function public.mark_webhook_event_ignored(p_event_id bigint, p_reason text)
 returns void
@@ -1002,9 +1018,20 @@ begin
      set state = 'ignored',
          error = left(coalesce(nullif(btrim(p_reason), ''), 'ignored'), 200),
          processed_at = now()
-   where id = p_event_id;
+   where id = p_event_id
+     and state in ('received', 'failed');
 
   if not found then
+    if exists (
+      select 1 from public.webhook_events
+       where id = p_event_id
+         and state = 'processed'
+    ) then
+      raise exception 'webhook_event_already_processed';
+    end if;
+    if exists (select 1 from public.webhook_events where id = p_event_id) then
+      raise exception 'webhook_event_not_processable';
+    end if;
     raise exception 'webhook_event_not_found';
   end if;
 end;

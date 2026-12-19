@@ -95,10 +95,10 @@ Plans:
   3. A staging configuration audit shows no other live behaviour exists: no mid-call branch/price lookup, no callback tool, no on-end hook
   4. The launch agent version runs with the start hook off; lite mode answers instantly with no database read, and full mode supplies caller identity, business status, rota transfer target and blocked/VIP/last-summary/open-ticket variables in one round trip, enabled only after timed off/lite/full test calls
   5. With hook full, a blocked caller is ended politely and still logged; numbers calling more than 10 times a day appear on the review list; and the keep-warm ping keeps the live route answering fast with no 401s
-**Plans**: 1/4 plans executed
+**Plans**: 3/4 plans executed
 - [x] 04-01-PLAN.md
-- [ ] 04-02-PLAN.md
-- [ ] 04-03-PLAN.md
+- [x] 04-02-PLAN.md
+- [x] 04-03-PLAN.md
 - [ ] 04-04-PLAN.md
 
 ### Phase 5: Dashboard Reads — Today, Calls, Contacts & Tickets
@@ -179,7 +179,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 1. Day-0 Setup, Secure Schema & Seed Foundation | 4/4 | Complete (manual/vendor confirmations tracked open; OPS-06/OPS-07 accepted deviations) | 2026-12-18 |
 | 2. Staging Voice Agent & Test-Call Verification | 3/4 | In Progress | - |
 | 3. Atomic Post-Call Pipeline & Call Recording | 4/4 | Complete (verifier passed 5/5 criteria, 21/21 reqs; review 12/12 fixed; hosted 29/29 on test project; prod Mumbai + real calls pending manual) | 2026-12-19 |
-| 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 1/4 | In Progress | - |
+| 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 3/4 | In Progress | - |
 | 5. Dashboard Reads — Today, Calls, Contacts & Tickets | 0/TBD | Not started | - |
 | 6. Editors, Knowledge Publish & Guarded Release | 0/TBD | Not started | - |
 | 7. Follow-ups, Callbacks & Transfers | 0/TBD | Not started | - |

@@ -317,37 +317,37 @@ Record **only** user/orchestrator-reported non-secret observations in this table
 
 | Step | Item | Reported result (fill only from reported observations) | Status |
 |---|---|---|---|
-| 0 | Prerequisites: 001-011 frozen, 012 new, stored webhook config `webhook_id` and Edge secret/mode names |  | Pending |
-| 1 | 012 applied (`012_live_call.sql`) |  | Pending |
-| 1 | phase4_verification.sql PASS (Verification SQL, rolled back, zero leftover rows) |  | Pending |
-| 2 | `live-call` deployed with JWT verification disabled |  | Pending |
-| 2 | `keep-warm` deployed with JWT verification disabled |  | Pending |
-| 2 | Edge secret names confirmed (`TOOL_SECRET`, `CRON_SECRET`; names only, no values) |  | Pending |
-| 2 | Mode env defaults confirmed (`TICKET_TOOL_MODE=on`, `START_HOOK_MODE=off`) |  | Pending |
-| 3 | `ticket_create` probe HTTP 200 with ticket number and exit 0 |  | Pending |
-| 3 | `ticket_duplicate` probe both 200 same ticket / `duplicate` true / `same_ticket` true |  | Pending |
-| 3 | `ticket_wrong_secret` probe HTTP 401 |  | Pending |
-| 3 | `ticket_lite` scenario probe exit 0 with `mode: lite`, plain noted reply and no ticket number |  | Pending |
-| 3 | `hook_lite` probe HTTP 200 empty nine keys / no DB read |  | Pending |
-| 3 | `hook_full` probe HTTP 200 nine keys with safe enum values |  | Pending |
-| 3 | `warm` probe HTTP 200 no auth / no 401 |  | Pending |
-| 3 | `keep_warm` probe 401 without header / 200 `live_ok:true` `live_status:200` with `x-cron-secret` |  | Pending |
-| 4 | LIVE-03 audit launch snapshot (`launch_hook_off`) `ok:true` / `violations:[]` |  | Pending |
-| 4 | LIVE-03 audit hook probe snapshot (`hook_probe`) `ok:true` / `violations:[]` |  | Pending |
-| 5 | Launch agent version committed (reported integer `app_version` recorded in `versions.json`, hook-off, Nagaraj prompt + approved overlay) |  | Pending |
-| 5 | Hook probe agent version committed (reported integer `app_version` recorded in `versions.json`, on_start nine variables) |  | Pending |
-| 6 | P4-01 timed call: ticket holding line and ticket number readback (estimate/callback/complaint) |  | Pending |
-| 6 | P4-02 repeated tool call / idempotency check |  | Pending |
-| 6 | P4-03 ticket lite mode (plain noted reply, no ticket number during call, post-call ticket) |  | Pending |
-| 6 | P4-04 wrong-secret failure drill (calm sentence, conversation continues, post-call ticket) |  | Pending |
-| 6 | P4-05 slow / endpoint-down failure drill (calm sentence, conversation continues, post-call ticket) |  | Pending |
-| 6 | P4-06 hook off launch greeting timing baseline |  | Pending |
-| 6 | P4-07 hook lite timed call (instant empty answer, no DB read, measured greeting delay) |  | Pending |
-| 6 | P4-08 hook full timed call (one round trip, measured greeting delay, schema accepted) |  | Pending |
-| 6 | P4-09 blocked caller with hook full (`is_blocked=yes` politely ended, still logged; hook-off blocks at phone provider when supported; contact-block UI Phase 5) |  | Pending |
-| 6 | P4-10 keep-warm ping no 401 and warm latency (`live_ok:true`, `live_status:200`; schedule carried to Phase 8 JOB-10, not dropped) |  | Pending |
-| 7 | Read-only verification queries match expectations (`tool_requests`, `tickets`, `v_review_block_suggestions`, settings defaults, no schedule) |  | Pending |
-| 8 | Confirmation no secret values were pasted |  | Pending |
+| 0 | Prerequisites: 001-011 frozen, 012 new, stored webhook config `webhook_id` and Edge secret/mode names | 001-011 frozen; 012 applied; stored webhook config `webhook_id ai-inbound--31666032-3218`; Edge secret names `TOOL_SECRET`/`CRON_SECRET` (+ platform `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY`) confirmed present (names only, no values); mode env defaults `TICKET_TOOL_MODE=on`, `START_HOOK_MODE=off` confirmed | pass |
+| 1 | 012 applied (`012_live_call.sql`) | Applied via Supabase Management API -> HTTP 201; functions/view/indexes/grants created | pass |
+| 1 | phase4_verification.sql PASS (Verification SQL, rolled back, zero leftover rows) | Rolled-back verification SQL ran -> HTTP 201, no exceptions, zero leftover rows | pass |
+| 2 | `live-call` deployed with JWT verification disabled | Deployed ACTIVE, `verify_jwt:false`, latest deployed version 2 includes `/tool-create-ticket`, `/caller-context`, `/warm` | pass |
+| 2 | `keep-warm` deployed with JWT verification disabled | Deployed ACTIVE, `verify_jwt:false`, version 1 | pass |
+| 2 | Edge secret names confirmed (`TOOL_SECRET`, `CRON_SECRET`; names only, no values) | Names `TOOL_SECRET` and `CRON_SECRET` present (names only; values never printed/pasted); platform names `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` available; stored webhook config rotated to `webhook_id ai-inbound--31666032-3218` | pass |
+| 2 | Mode env defaults confirmed (`TICKET_TOOL_MODE=on`, `START_HOOK_MODE=off`) | `TICKET_TOOL_MODE=on` and `START_HOOK_MODE=off` confirmed; restored to `on`/`off` after drills | pass |
+| 3 | `ticket_create` probe HTTP 200 with ticket number and exit 0 | `--scenario=ticket_create --fixture=ticket_estimate` -> HTTP 200, `ok:true`, `mode:"on"`, ticket `T-0045`, `ticket_id_present:true`, exit 0; `--fixture=ticket_complaint` -> HTTP 200, `ok:true`, `mode:"on"`, ticket `T-0046`, exit 0 | pass |
+| 3 | `ticket_duplicate` probe both 200 same ticket / `duplicate` true / `same_ticket` true | Both HTTP 200, same ticket `T-0045`, `same_ticket:true`, `duplicate:true`, exit 0; no second ticket/tool_requests row (duplicate-key query zero rows) | pass |
+| 3 | `ticket_wrong_secret` probe HTTP 401 | Fixed wrong literal -> HTTP 401, `ok:false`, expected-401 exit 0 | pass |
+| 3 | `ticket_lite` scenario probe exit 0 with `mode: lite`, plain noted reply and no ticket number | With `TICKET_TOOL_MODE=lite`: HTTP 200, `ok:true`, `mode:"lite"`, `reply_is_lite_noted:true`, `ticket_number:null`, `ticket_id_present:false`, exit 0; restored `TICKET_TOOL_MODE=on`; no live ticket created | pass |
+| 3 | `hook_lite` probe HTTP 200 empty nine keys / no DB read | With `START_HOOK_MODE=lite`: HTTP 200, exactly nine keys, empty/safe defaults (`caller_known:"no"`, `business_status:"unknown"`, `transfer_available:"no"`, `is_blocked:"no"`), exit 0 | pass |
+| 3 | `hook_full` probe HTTP 200 nine keys with safe enum values | With `START_HOOK_MODE=full`: HTTP 200, same nine keys only, safe enum values, synthetic fixture context reflected (`caller_known:"yes"`, `open_ticket_present:true`, `caller_name_present:true`, `business_status:"unknown"`, `transfer_available:"no"`, `is_blocked:"no"`), exit 0; restored `START_HOOK_MODE=off` | pass |
+| 3 | `warm` probe HTTP 200 no auth / no 401 | Unauthenticated GET `/live-call/warm` -> HTTP 200 `{"ok":true,"warm":true}`, no auth/401, exit 0 | pass |
+| 3 | `keep_warm` probe 401 without header / 200 `live_ok:true` `live_status:200` with `x-cron-secret` | With `CRON_SECRET`: HTTP 200 `ok:true`, `live_ok:true`, `live_status:200`, `latency_ms:1354`, exit 0; direct POST without/wrong `x-cron-secret` -> HTTP 401 unauthorized (no outbound warm call) | pass |
+| 4 | LIVE-03 audit launch snapshot (`launch_hook_off`) `ok:true` / `violations:[]` | Blocked: Sarvam MCP refused attaching credential to non-allowlisted tool URL; user must select `x-tool-secret` credential in Sarvam console, then commit and export hosted snapshot for audit. Hosted agent unchanged at `app_version 3`; audit not yet run | BLOCKED |
+| 4 | LIVE-03 audit hook probe snapshot (`hook_probe`) `ok:true` / `violations:[]` | Blocked: same Sarvam MCP credential allow-list blocker; no hook-probe version committed; user console credential selection then commit/export snapshot for audit required; audit not yet run | BLOCKED |
+| 5 | Launch agent version committed (reported integer `app_version` recorded in `versions.json`, hook-off, Nagaraj prompt + approved overlay) | Blocked: no new launch version committed; hosted agent remains baseline committed `app_version 3`; `versions.json` slot remains `pending-commit` with null fields. Sarvam MCP refused tool credential attachment for non-allowlisted URL; console credential selection required before configuring/committing launch version; Nagaraj prompt untouched on hosted, no overlay applied, user/client sign-off still pending | BLOCKED |
+| 5 | Hook probe agent version committed (reported integer `app_version` recorded in `versions.json`, on_start nine variables) | Blocked: same MCP credential allow-list blocker; no hook-probe version committed; `versions.json` slot remains `pending-commit` with null fields | BLOCKED |
+| 6 | P4-01 timed call: ticket holding line and ticket number readback (estimate/callback/complaint) | Phase 2 Vobiz staging number/deployment missing; timed call not run (holding line/ticket readback matrix pending) | BLOCKED |
+| 6 | P4-02 repeated tool call / idempotency check | Phase 2 Vobiz staging number/deployment missing; repeated-call idempotency real-call check not run | BLOCKED |
+| 6 | P4-03 ticket lite mode (plain noted reply, no ticket number during call, post-call ticket) | Phase 2 Vobiz staging number/deployment missing; ticket lite real-call drill not run | BLOCKED |
+| 6 | P4-04 wrong-secret failure drill (calm sentence, conversation continues, post-call ticket) | Phase 2 Vobiz staging number/deployment missing; wrong-secret failure real-call drill not run | BLOCKED |
+| 6 | P4-05 slow / endpoint-down failure drill (calm sentence, conversation continues, post-call ticket) | Phase 2 Vobiz staging number/deployment missing; slow/endpoint-down real-call drill not run | BLOCKED |
+| 6 | P4-06 hook off launch greeting timing baseline | Phase 2 Vobiz staging number/deployment missing; hook-off greeting timing baseline not run | BLOCKED |
+| 6 | P4-07 hook lite timed call (instant empty answer, no DB read, measured greeting delay) | Phase 2 Vobiz staging number/deployment missing; hook lite timed real call not run | BLOCKED |
+| 6 | P4-08 hook full timed call (one round trip, measured greeting delay, schema accepted) | Phase 2 Vobiz staging number/deployment missing; hook full timed real call not run | BLOCKED |
+| 6 | P4-09 blocked caller with hook full (`is_blocked=yes` politely ended, still logged; hook-off blocks at phone provider when supported; contact-block UI Phase 5) | Phase 2 Vobiz staging number/deployment missing; blocked-caller real call not run (hook-off blocks at the phone provider when supported; contact-block UI stays Phase 5) | BLOCKED |
+| 6 | P4-10 keep-warm ping no 401 and warm latency (`live_ok:true`, `live_status:200`; schedule carried to Phase 8 JOB-10, not dropped) | Hosted operator probe: GET `/live-call/warm` HTTP 200 `{"ok":true,"warm":true}` no auth/no 401; `keep_warm` with `x-cron-secret` HTTP 200 `live_ok:true`, `live_status:200`, `latency_ms:1354`; missing/wrong header HTTP 401; `cron.job` matches 0; schedule/job_runs/missed-run alerting carried to Phase 8 JOB-10 (not dropped) | pass |
+| 7 | Read-only verification queries match expectations (`tool_requests`, `tickets`, `v_review_block_suggestions`, settings defaults, no schedule) | Observed on test project: (a) `tool_requests` has two `create_ticket` rows both `ok:true`, tickets `T-0045` and `T-0046` with ticket ids present; duplicate-key query returned zero rows; (b) tool tickets have `source='tool'`; estimate ticket linked after signed post-call webhook (`source_call_id` set, `calls.ticket_id` set, zero duplicate `post_call` tickets); complaint ticket unlinked before webhook as expected; (c) `v_review_block_suggestions` for synthetic pattern returned 0 rows (single probe call, below strict >10/day threshold); (d) `caller_context_bundle` returned exactly the six keys with synthetic contact, open ticket `T-0045`, empty hours/holidays/staff, settings timezone `Asia/Kolkata` and `transfer_enabled` false; (e) settings `start_hook_mode='off'`, `ticket_tool_mode='on'`, `transfer_enabled=false`; (f) no keep-warm cron job (`cron.job` matches 0; Phase 8 JOB-10) | pass |
+| 8 | Confirmation no secret values were pasted | Only non-secret observations/names recorded; no secret values, signing secret, `TOOL_SECRET`, `CRON_SECRET`, service-role key, real caller PII/transcripts or raw hosted config contents were pasted or committed | pass |
 
 > **Honesty note:** only reported observations are recorded here; unreported rows stay `Pending` / `OPEN`; reported failures stay `fail`; real-phone rows remain `Pending`/`BLOCKED` when the Phase 2 Vobiz staging number/deployment is missing. Phase 4 does not re-run Phase 3 steps — the Phase 3 `webhook-sarvam` function must already be deployed for post-call ticket creation/linking checks.
 

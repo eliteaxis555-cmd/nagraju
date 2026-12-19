@@ -16,9 +16,10 @@
       "ticket_tool": "not_installed",
       "is_launch": true,
       "instructions_file": "supabase/agent/staging/generated/agent-instructions-v1-hook-off.md",
-      "sarvam_app_version": null,
-      "committed_at": null,
-      "status": "pending-commit"
+      "sarvam_app_id": "AI-Inbound--c6b96606-9b6e",
+      "sarvam_app_version": 1,
+      "committed_at": "2026-12-19T05:49:06.950768Z",
+      "status": "committed"
     },
     {
       "id": "v2-hook-on",

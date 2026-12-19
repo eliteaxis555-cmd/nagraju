@@ -292,35 +292,35 @@ Record **only** user/orchestrator-reported non-secret observations in this table
 
 | Step | Item | Reported result (fill only from reported observations) | Status |
 |---|---|---|---|
-| 1 | 010 applied (`010_pipeline_schema_additions.sql`) | not reported | Pending |
-| 1 | 011 applied (`011_apply_inbound_result.sql`) | not reported | Pending |
-| 1 | Verification SQL PASS (`phase3_verification.sql`) | not reported | Pending |
-| 2 | `webhook-sarvam` deployed with JWT verification disabled | not reported | Pending |
-| 2 | `retry-events` deployed with JWT verification disabled | not reported | Pending |
-| 2 | Edge secret names confirmed (`SARVAM_WEBHOOK_SIGNING_SECRET`, `CRON_SECRET`; names only) | not reported | Pending |
-| 3 | Fixture send: `basic_branch_info` | not reported | Pending |
-| 3 | Fixture send: `normal_price_enquiry_legrand_allzy` | not reported | Pending |
-| 3 | Fixture send: `normal_house_construction_estimate` | not reported | Pending |
-| 3 | Fixture send: `complaint_urgent_negative` | not reported | Pending |
-| 3 | Fixture send: `callback_requested_manual` | not reported | Pending |
-| 3 | Fixture send: `visit_planned_purchase` | not reported | Pending |
-| 3 | Fixture send: `withheld_number_callback` | not reported | Pending |
-| 3 | Fixture send: `empty_extraction_abandoned` | not reported | Pending |
-| 3 | Fixture send: `spam_call` | not reported | Pending |
-| 3 | Fixture send: `do_not_call_requested` | not reported | Pending |
-| 3 | Fixture send: `quoted_price_mismatch` | not reported | Pending |
-| 3 | Fixture send: `out_of_enum_extraction` | not reported | Pending |
-| 3 | Fixture send: `unknown_item_product_followup` | not reported | Pending |
-| 3 | Fixture send: `transferred_call` | not reported | Pending |
-| 3 | Fixture send: `callback_requested_time_unclear` | not reported | Pending |
-| 3 | Duplicate `basic_branch_info` returns 200 `{ok:true,duplicate:true}` | not reported | Pending |
-| 3 | `--tamper` returns 401 and no new webhook_events row | not reported | Pending |
-| 3 | `--expired` returns 401 and no new webhook_events row | not reported | Pending |
-| 3 | `--no-signature` returns 401 and no new webhook_events row | not reported | Pending |
-| 3 | Transcript masking check (masked card and OTP digits stored, no raw digits) | not reported | Pending |
-| 4 | Optional synthetic rate row + `callback_requested_manual` wallet charge (2 billed minutes, 10.00, one -10.00 usage row) | not reported | Pending |
-| 5 | Read-only verification queries match fixture expectations | not reported | Pending |
-| 6 | `retry-events` curl: 401 without/wrong `x-cron-secret`, 200 counts JSON with header | not reported | Pending |
+| 1 | 010 applied (`010_pipeline_schema_additions.sql`) | Management API apply -> HTTP 201; schema objects confirmed | pass |
+| 1 | 011 applied (`011_apply_inbound_result.sql`) | Management API apply -> HTTP 201; updated post-review version re-applied -> HTTP 201 | pass |
+| 1 | Verification SQL PASS (`phase3_verification.sql`) | Rolled-back script -> HTTP 201, no exceptions (all PASS checks); re-ran after cleanup and after updated 011 -> HTTP 201 | pass |
+| 2 | `webhook-sarvam` deployed with JWT verification disabled | Deployed via Management API, ACTIVE, `verify_jwt: false`; updated version 4 redeployed | pass |
+| 2 | `retry-events` deployed with JWT verification disabled | Deployed via Management API, ACTIVE, `verify_jwt: false`; updated version 4 redeployed | pass |
+| 2 | Edge secret names confirmed (`SARVAM_WEBHOOK_SIGNING_SECRET`, `CRON_SECRET`; names only) | Both secret names present (values never printed/pasted); stored Sarvam webhook config rotated to `ai-inbound--31666032-3218` (same name/URL, old config deleted) and docs updated in `21d8f7f` | pass |
+| 3 | Fixture send: `basic_branch_info` | HTTP 200, `ok:true`, `state:"processed"` (post-redeploy smoke also 200 processed) | pass |
+| 3 | Fixture send: `normal_price_enquiry_legrand_allzy` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `normal_house_construction_estimate` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `complaint_urgent_negative` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `callback_requested_manual` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `visit_planned_purchase` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `withheld_number_callback` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `empty_extraction_abandoned` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `spam_call` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `do_not_call_requested` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `quoted_price_mismatch` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `out_of_enum_extraction` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `unknown_item_product_followup` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `transferred_call` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Fixture send: `callback_requested_time_unclear` | HTTP 200, `ok:true`, `state:"processed"` | pass |
+| 3 | Duplicate `basic_branch_info` returns 200 `{ok:true,duplicate:true}` | Second send HTTP 200 `{ok:true,duplicate:true}`; no second call/wallet/ticket/follow-up; `webhook_events` stayed 15 processed (0 failed/ignored) | pass |
+| 3 | `--tamper` returns 401 and no new webhook_events row | HTTP 401 `unauthorized`, reason `bad_signature`; no new row | pass |
+| 3 | `--expired` returns 401 and no new webhook_events row | After CLI margin fix (330 s old) HTTP 401 `unauthorized`, reason `expired`; no new row (pre-fix 301 s attempt accepted at exactly 300 s due <1 s clock skew; fixed in `346a2c0`) | pass |
+| 3 | `--no-signature` returns 401 and no new webhook_events row | HTTP 401 `unauthorized`, reason `missing_signature`; no new row | pass |
+| 3 | Transcript masking check (masked card and OTP digits stored, no raw digits) | Stored `normal_price_enquiry_legrand_allzy` transcript jsonb contains masked card `**** **** **** ****` and `OTP is ******`; no raw card/OTP digits (`482913` absent) | pass |
+| 4 | Optional synthetic rate row + `callback_requested_manual` wallet charge (2 billed minutes, 10.00, one -10.00 usage row) | Synthetic `rates` row (`2026-01-01`, 5.00/min, 60 s increment): `callback_requested_manual` 61 s -> `billed_minutes` 2, `charge` 10.00, one `usage` row -10.00 with `gst_amount` 0; later calls one row each; duplicate re-send did not re-charge | pass |
+| 5 | Read-only verification queries match fixture expectations | 15 `webhook_events` all processed (0 failed/ignored); 15 synthetic calls, scores/bands, 7 tickets, 3 manual callbacks, 15 wallet usage rows and 2 masked view columns matched expectations; `normal_price_enquiry_legrand_allzy` `quoted_mismatch` per documented default unconfirmed-catalog note; masked transcript stored; synthetic fixture rows and synthetic rate cleaned back to seed baseline (events 0, synthetic_calls 0, synthetic_contacts 0, rates 0) and `phase3_verification.sql` passed HTTP 201 on clean baseline | pass |
+| 6 | `retry-events` curl: 401 without/wrong `x-cron-secret`, 200 counts JSON with header | Without header HTTP 401 `{"ok":false,"error":"unauthorized"}`; with `x-cron-secret` HTTP 200 `{"ok":true,"scanned":0,"processed":0,"failed":0,"ignored":0,"exhausted":0}` (counts only) | pass |
 
 ---
 

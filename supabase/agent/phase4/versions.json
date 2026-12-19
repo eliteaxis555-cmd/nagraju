@@ -1,0 +1,63 @@
+{
+  "agent_key": "phase4-staging",
+  "sarvam_app_id": "AI-Inbound--c6b96606-9b6e",
+  "baseline_hosted_version": {
+    "app_version": 3,
+    "status": "observed-hosted-2026-12-19",
+    "prompt": "Nagaraj prompt retained (25,207 chars; Aparna persona; no AI disclosure; no recording disclosure)",
+    "output_variables": "exact 26 from supabase/agent/staging/generated/output-variables.json",
+    "tools": "no custom/API tools; placeholder create_ticket deleted in v3",
+    "hooks": "on_start_config null; on_end_config null",
+    "transfer": null,
+    "flagged_deviations": [
+      "no AI disclosure in prompt/greeting (conflicts PDF/ROADMAP Phase 2 SC1)",
+      "no recording disclosure in greeting/prompt",
+      "Nagaraj prompt carries unconfirmed branch/phone/price specifics vs confirmed-only rule",
+      "needs explicit user/client sign-off before launch/publish"
+    ]
+  },
+  "launch_version": "launch-ticket-tool-hook-off",
+  "versions": [
+    {
+      "id": "launch-ticket-tool-hook-off",
+      "label": "Phase 4 launch candidate - create_ticket tool on, start hook off",
+      "hook_mode": "off",
+      "hook_attached": false,
+      "ticket_tool": "create_ticket",
+      "tool_attached": true,
+      "is_launch": true,
+      "tool_config": "supabase/agent/phase4/tool-config.json",
+      "hook_config": null,
+      "prompt_policy": "Keep the Nagaraj prompt unchanged (user-directed); add ONLY the approved minimal tool-use instruction overlay from tool-config.json prompt_instruction via user-approved MCP/console edit; do not silently rewrite or revert",
+      "requires_approval": [
+        "minimal tool-use instruction overlay",
+        "disclosure/unconfirmed-specifics deviation sign-off before launch"
+      ],
+      "sarvam_app_version": null,
+      "committed_at": null,
+      "status": "pending-commit"
+    },
+    {
+      "id": "probe-ticket-tool-hook-on",
+      "label": "Hook timing/schema probe - create_ticket tool + on_start hook attached (not launch)",
+      "hook_mode": "attached",
+      "hook_attached": true,
+      "ticket_tool": "create_ticket",
+      "tool_attached": true,
+      "is_launch": false,
+      "requires_hook_timing_probe": true,
+      "tool_config": "supabase/agent/phase4/tool-config.json",
+      "hook_config": "supabase/agent/phase4/hook-config.json",
+      "endpoint_mode_note": "START_HOOK_MODE selects off/lite/full on the endpoint; enable only after timed off/lite/full calls pass; launch stays hook-off",
+      "sarvam_app_version": null,
+      "committed_at": null,
+      "status": "pending-commit"
+    }
+  ],
+  "no_on_end_hook": true,
+  "notes": [
+    "two committed versions with/without hook are kept (LIVE-07)",
+    "launch is always the hook-off version",
+    "app_version values stay null until reported at the Plan 04-04 checkpoint"
+  ]
+}

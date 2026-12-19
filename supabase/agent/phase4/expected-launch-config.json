@@ -1,0 +1,61 @@
+{
+  "snapshot_kind": "expected_contract_not_hosted_observation",
+  "profile": "launch_hook_off",
+  "version_id": "launch-ticket-tool-hook-off",
+  "agent_id": "AI-Inbound--c6b96606-9b6e",
+  "app_version": null,
+  "output_variables": [
+    "call_intent",
+    "call_outcome",
+    "product_category",
+    "brand",
+    "series",
+    "quantity_text",
+    "customer_name",
+    "site_place",
+    "site_in_vizag",
+    "estimate_required",
+    "requirements_text",
+    "visit_branch",
+    "visit_time_text",
+    "quoted_items",
+    "ticket_needed",
+    "ticket_type",
+    "ticket_summary",
+    "unanswered_question",
+    "sentiment",
+    "urgency",
+    "callback_requested",
+    "callback_time_text",
+    "callback_datetime",
+    "callback_number",
+    "do_not_call",
+    "call_summary"
+  ],
+  "built_in_tools": {
+    "end_interaction": true,
+    "handle_voicemail": true,
+    "change_output_language": true,
+    "query_knowledge_base": false,
+    "call_transfer": false
+  },
+  "custom_tools": [
+    {
+      "name": "create_ticket",
+      "type": "api",
+      "enabled": true,
+      "method": "POST",
+      "url": "https://<project-ref>.supabase.co/functions/v1/live-call/tool-create-ticket",
+      "auth": {
+        "type": "api_key",
+        "header_name": "x-tool-secret"
+      },
+      "max_wait_ms": 3000,
+      "if_it_fails": "I have noted your request, the team will contact you.",
+      "save_reply_into_variable": "ticket_number"
+    }
+  ],
+  "start_hook": null,
+  "on_end_hook": null,
+  "transfer": null
+}

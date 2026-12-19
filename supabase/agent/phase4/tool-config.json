@@ -1,0 +1,49 @@
+{
+  "tool_name": "create_ticket",
+  "type": "api",
+  "enabled": true,
+  "method": "POST",
+  "url": "https://<project-ref>.supabase.co/functions/v1/live-call/tool-create-ticket",
+  "auth": {
+    "type": "api_key",
+    "header_name": "x-tool-secret",
+    "secret_env": "TOOL_SECRET",
+    "value_location": "Sarvam workspace secret store / masked input; never inline in config or repo"
+  },
+  "max_wait_ms": 3000,
+  "if_it_fails": "I have noted your request, the team will contact you.",
+  "save_reply_into_variable": "ticket_number",
+  "call_context": {
+    "interaction_id": "Interaction ID",
+    "caller_number": "User Identifier"
+  },
+  "body_fields": [
+    "interaction_id",
+    "caller_number",
+    "ticket_type",
+    "summary",
+    "priority",
+    "call_intent",
+    "urgency",
+    "sentiment",
+    "customer_name",
+    "site_place",
+    "site_in_vizag",
+    "estimate_required",
+    "requirements_text",
+    "product_category",
+    "brand",
+    "series",
+    "quantity_text",
+    "callback_time_text",
+    "unanswered_question"
+  ],
+  "prompt_instruction": "Say a short line first before calling create_ticket. Call create_ticket only when the ticket decision table calls for a ticket. Repeat back only the ticket number the tool returns. If the tool fails or returns no ticket number, say exactly: I have noted your request, the team will contact you.",
+  "only_allowed_live_tool": true,
+  "notes": [
+    "create_ticket is the only mid-call API tool",
+    "no branch/price lookup tool",
+    "no callback tool",
+    "no on-end hook"
+  ]
+}

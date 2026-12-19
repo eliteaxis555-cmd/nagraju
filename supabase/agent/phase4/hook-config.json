@@ -1,0 +1,37 @@
+{
+  "hook_timing": "on_start",
+  "method": "POST",
+  "url": "https://<project-ref>.supabase.co/functions/v1/live-call/caller-context",
+  "auth": {
+    "type": "api_key",
+    "header_name": "x-tool-secret",
+    "secret_env": "TOOL_SECRET"
+  },
+  "variables": [
+    "caller_name",
+    "caller_known",
+    "language",
+    "previous_summary",
+    "open_ticket",
+    "business_status",
+    "transfer_available",
+    "transfer_number",
+    "is_blocked"
+  ],
+  "modes": ["off", "lite", "full"],
+  "endpoint_mode_env": "START_HOOK_MODE",
+  "default_mode": "off",
+  "launch_attached": false,
+  "probe_attached": true,
+  "on_end_hook": null,
+  "transfer_config": null,
+  "rules": [
+    "Use caller_name only when non-empty; otherwise plain greeting",
+    "Use language only for the first sentence when non-empty",
+    "business_status unknown means hours are not entered: never state hours",
+    "transfer_available/transfer_number used only when transfers are ON in the confirmed knowledge block; otherwise never transfer",
+    "If is_blocked is yes, politely end the call; do not help further; the call is still logged by the post-call webhook"
+  ],
+  "response_schema_note": "S10/PU-06 UNVERIFIED: request/response schema, timeout and greeting delay must be confirmed by timed off/lite/full test calls before enabling; endpoint returns a flat nine-key JSON object as a conservative shell",
+  "no_on_end_hook": true
+}

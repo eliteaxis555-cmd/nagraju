@@ -1,0 +1,49 @@
+[
+  {
+    "id": "ticket_estimate",
+    "description": "Synthetic live-probe fixture: create_ticket estimate_request body for the tool-create-ticket route.",
+    "synthetic_test_only": true,
+    "route": "tool-create-ticket",
+    "body": {
+      "interaction_id": "20261218/synthetic-probe-estimate",
+      "caller_number": "+919000000001",
+      "ticket_type": "estimate_request",
+      "priority": "high",
+      "summary": "Synthetic estimate probe request",
+      "call_intent": "house_construction",
+      "urgency": "normal",
+      "sentiment": "neutral",
+      "customer_name": "Synthetic Probe Caller",
+      "site_place": "Synthetic Vizag Layout",
+      "site_in_vizag": "yes",
+      "estimate_required": "yes",
+      "requirements_text": "Synthetic requirements only"
+    }
+  },
+  {
+    "id": "ticket_complaint",
+    "description": "Synthetic live-probe fixture: create_ticket complaint body for the tool-create-ticket route.",
+    "synthetic_test_only": true,
+    "route": "tool-create-ticket",
+    "body": {
+      "interaction_id": "20261218/synthetic-probe-complaint",
+      "caller_number": "+919000000002",
+      "ticket_type": "complaint",
+      "priority": "urgent",
+      "summary": "Synthetic complaint probe request",
+      "call_intent": "complaint",
+      "urgency": "high",
+      "sentiment": "negative",
+      "customer_name": "Synthetic Probe Caller Two"
+    }
+  },
+  {
+    "id": "hook_probe",
+    "description": "Synthetic live-probe fixture: caller-context hook request body with a synthetic caller number.",
+    "synthetic_test_only": true,
+    "route": "caller-context",
+    "body": {
+      "user_phone_number": "+919000000001"
+    }
+  }
+]

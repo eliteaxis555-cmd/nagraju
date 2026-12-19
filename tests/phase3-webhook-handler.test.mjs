@@ -861,7 +861,7 @@ test('13. retry handler reprocesses failed and stale received candidates, marks 
     },
     markEventFailed: async (eventId) => {
       failedEventIds.push(eventId);
-      return { tries: 2 };
+      return { tries: eventId === 103 ? MAX_EVENT_TRIES : 2 };
     },
   });
   const handler = createRetryHandler({
@@ -915,6 +915,64 @@ test('13. retry handler reprocesses failed and stale received candidates, marks 
   ]) {
     assert.ok(!all.includes(forbidden), `retry response/logs must not include ${forbidden}`);
   }
+});
+
+test('13b. retry exhaustion uses persisted mark tries and logs id-only when marking fails', async () => {
+  const candidates = [
+    {
+      id: 301,
+      interaction_id: '20261219/retry-persisted-low',
+      payload: makePayload({ interaction_id: '20261219/retry-persisted-low' }),
+      tries: 4,
+      state: 'failed',
+    },
+    {
+      id: 302,
+      interaction_id: '20261219/retry-persisted-high',
+      payload: makePayload({ interaction_id: '20261219/retry-persisted-high' }),
+      tries: 0,
+      state: 'failed',
+    },
+    {
+      id: 303,
+      interaction_id: '20261219/retry-mark-error',
+      payload: makePayload({ interaction_id: '20261219/retry-mark-error' }),
+      tries: 4,
+      state: 'failed',
+    },
+  ];
+  const { store } = makeStore({
+    listRetryCandidates: async () => candidates,
+    applyEvent: async (eventId) => ({ ok: false, error: `apply failed ${TEST_PHONE} ${eventId}` }),
+    markEventFailed: async (eventId) => {
+      if (eventId === 302) return { tries: MAX_EVENT_TRIES };
+      if (eventId === 303) return {}; // simulated RPC error / unpersisted mark
+      return { tries: 4 };
+    },
+  });
+  const handler = createRetryHandler({
+    store,
+    cronSecret: CRON_SECRET,
+    now: () => NOW_SEC,
+  });
+  const request = retryRequest(CRON_SECRET);
+  const { value: res, lines } = await captureLogs(() => handler(request));
+  assert.equal(res.status, 200);
+  const rawText = await res.text();
+  assert.deepEqual(JSON.parse(rawText), {
+    ok: true,
+    scanned: 3,
+    processed: 0,
+    failed: 3,
+    ignored: 0,
+    exhausted: 1, // only event 302's persisted tries reached MAX_EVENT_TRIES
+  });
+  const logText = lines.join('\n');
+  assert.ok(logText.includes('webhook_event_mark_failed_failed'));
+  assert.ok(logText.includes('"event_id":303'));
+  assert.ok(!logText.includes(TEST_PHONE_DIGITS));
+  assert.ok(!logText.includes(TEST_SECRET));
+  assert.ok(!logText.includes(CRON_SECRET));
 });
 
 test('14. retry handler clamps the batch limit, counts ignored events and fails safely when listing fails', async () => {

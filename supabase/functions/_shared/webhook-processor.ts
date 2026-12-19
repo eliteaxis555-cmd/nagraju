@@ -142,23 +142,52 @@ export function sanitiseErrorText(value: unknown): string {
   return text.trim().length > 0 ? text : 'apply_failed';
 }
 
+interface ProcessStoredEventResult {
+  outcome: EventOutcome;
+  tries: number | null;
+}
+
+function persistedTriesFrom(marked: { tries?: number } | void): number | null {
+  if (
+    marked !== null &&
+    typeof marked === 'object' &&
+    typeof marked.tries === 'number' &&
+    Number.isFinite(marked.tries)
+  ) {
+    return marked.tries;
+  }
+  return null;
+}
+
 /**
- * Normalise, plan and apply one stored event through the store port.
- * Returns the outcome; failures are marked on the store and never throw.
+ * Mark an event failed and return the persisted tries count, or null when
+ * marking failed. Only the event id is logged (never content or PII).
  */
-export async function processStoredEvent(
+async function markFailedSafely(
+  store: WebhookStore,
+  eventId: number,
+  message: unknown,
+): Promise<number | null> {
+  try {
+    const marked = await store.markEventFailed(eventId, sanitiseErrorText(message));
+    const tries = persistedTriesFrom(marked);
+    if (tries === null) {
+      safeLog('error', 'webhook_event_mark_failed_failed', { event_id: eventId });
+    }
+    return tries;
+  } catch {
+    safeLog('error', 'webhook_event_mark_failed_failed', { event_id: eventId });
+    return null;
+  }
+}
+
+async function processStoredEventDetailed(
   store: WebhookStore,
   event: { id: number; interaction_id: string; payload: unknown },
-  options?: { now?: () => number },
-): Promise<EventOutcome> {
-  void options;
-  const fail = async (message: unknown): Promise<EventOutcome> => {
-    try {
-      await store.markEventFailed(event.id, sanitiseErrorText(message));
-    } catch {
-      safeLog('error', 'webhook_event_mark_failed_failed', { event_id: event.id });
-    }
-    return 'failed';
+): Promise<ProcessStoredEventResult> {
+  const fail = async (message: unknown): Promise<ProcessStoredEventResult> => {
+    const tries = await markFailedSafely(store, event.id, message);
+    return { outcome: 'failed', tries };
   };
 
   let settings: WebhookSettings | null;
@@ -192,7 +221,7 @@ export async function processStoredEvent(
       state: 'ignored',
       reason: 'unknown_deployment',
     });
-    return 'ignored';
+    return { outcome: 'ignored', tries: null };
   }
 
   const identity = callerIdentity(payload.user_phone_number);
@@ -263,7 +292,21 @@ export async function processStoredEvent(
     event_id: event.id,
     state: 'processed',
   });
-  return 'processed';
+  return { outcome: 'processed', tries: null };
+}
+
+/**
+ * Normalise, plan and apply one stored event through the store port.
+ * Returns the outcome; failures are marked on the store and never throw.
+ */
+export async function processStoredEvent(
+  store: WebhookStore,
+  event: { id: number; interaction_id: string; payload: unknown },
+  options?: { now?: () => number },
+): Promise<EventOutcome> {
+  void options;
+  const result = await processStoredEventDetailed(store, event);
+  return result.outcome;
 }
 
 /**
@@ -365,11 +408,7 @@ export function createWebhookHandler(deps: {
         { now: deps.now },
       );
     } catch {
-      try {
-        await deps.store.markEventFailed(eventId, sanitiseErrorText('process_threw'));
-      } catch {
-        safeLog('error', 'webhook_event_mark_failed_failed', { event_id: eventId });
-      }
+      await markFailedSafely(deps.store, eventId, 'process_threw');
       outcome = 'failed';
     }
 
@@ -427,22 +466,17 @@ export function createRetryHandler(deps: {
 
     for (const event of candidates) {
       let outcome: EventOutcome;
+      let persistedTries: number | null = null;
       try {
-        outcome = await processStoredEvent(
-          deps.store,
-          {
-            id: event.id,
-            interaction_id: event.interaction_id,
-            payload: event.payload,
-          },
-          { now: deps.now },
-        );
+        const result = await processStoredEventDetailed(deps.store, {
+          id: event.id,
+          interaction_id: event.interaction_id,
+          payload: event.payload,
+        });
+        outcome = result.outcome;
+        persistedTries = result.tries;
       } catch {
-        try {
-          await deps.store.markEventFailed(event.id, sanitiseErrorText('process_threw'));
-        } catch {
-          safeLog('error', 'webhook_event_mark_failed_failed', { event_id: event.id });
-        }
+        persistedTries = await markFailedSafely(deps.store, event.id, 'process_threw');
         outcome = 'failed';
       }
 
@@ -452,11 +486,11 @@ export function createRetryHandler(deps: {
         ignored += 1;
       } else {
         failed += 1;
-        const tries =
-          typeof event.tries === 'number' && Number.isFinite(event.tries)
-            ? event.tries + 1
-            : 1;
-        if (tries >= MAX_EVENT_TRIES) exhausted += 1;
+        // Exhaustion is authoritative from the persisted tries returned by
+        // the failure-marking RPC, never from the stale candidate snapshot.
+        if (persistedTries !== null && persistedTries >= MAX_EVENT_TRIES) {
+          exhausted += 1;
+        }
       }
     }
 

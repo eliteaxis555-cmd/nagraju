@@ -46,6 +46,8 @@ Or deploy from the Supabase Dashboard and turn **Verify JWT** off for both funct
 
 **Why JWT verification is off:** Sarvam sends no Supabase JWT. `webhook-sarvam` authenticates every delivery with the raw-body HMAC in `Sarvam-Signature` and the five-minute `Sarvam-Timestamp` window; `retry-events` authenticates the operator/cron caller with the `x-cron-secret` header matched against `CRON_SECRET`. No other public route is deployed in Phase 3.
 
+**Body size cap:** `webhook-sarvam` reads at most **1 MB (1,048,576 bytes)** of request body before signature verification and JSON parsing; a larger `Content-Length` or streamed body is rejected early with HTTP **`413`** and body `{"ok":false,"error":"payload_too_large"}` without any store call. This bounds unauthenticated pre-auth work on the public route.
+
 Confirm the endpoint URLs (replace `<project-ref>` only with the test project ref `wbuqyyyucicobxygadfq`):
 
 - `https://<project-ref>.supabase.co/functions/v1/webhook-sarvam`

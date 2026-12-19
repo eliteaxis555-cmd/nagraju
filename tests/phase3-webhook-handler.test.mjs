@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { computeSarvamSignature } from '../supabase/functions/_shared/webhook-signature.ts';
 import {
   MAX_EVENT_TRIES,
+  MAX_WEBHOOK_BODY_BYTES,
   RETRY_BATCH_LIMIT,
   STALE_RECEIVED_SECONDS,
   WEBHOOK_SOURCE,
@@ -696,6 +697,41 @@ test('9. missing webhook secret returns 500 misconfigured; non-POST returns 405;
     assert.deepEqual(await res.json(), { ok: false, error: 'method_not_allowed' });
     assert.equal(calls.length, 0);
   }
+});
+
+test('9b. oversized webhook body returns 413 before signature/JSON and without store calls', async () => {
+  const { store, calls } = makeStore();
+  const handler = makeWebhookHandler(store);
+  const oversized = JSON.stringify({
+    interaction_id: '20261219/too-large',
+    pad: 'a'.repeat(MAX_WEBHOOK_BODY_BYTES),
+  });
+  assert.ok(Buffer.byteLength(oversized, 'utf8') > MAX_WEBHOOK_BODY_BYTES);
+
+  const request = new Request('https://project.test/functions/v1/webhook-sarvam', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: oversized,
+  });
+  const { value: res, lines } = await captureLogs(() => handler(request));
+  assert.equal(res.status, 413);
+  assert.deepEqual(await res.json(), { ok: false, error: 'payload_too_large' });
+  assert.equal(calls.length, 0);
+  assert.ok(!lines.join('\n').includes('aaaa'));
+
+  // A declared Content-Length above the cap is rejected before reading.
+  const smallRequest = new Request('https://project.test/functions/v1/webhook-sarvam', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'content-length': String(MAX_WEBHOOK_BODY_BYTES + 1),
+    },
+    body: '{}',
+  });
+  const { value: declaredRes } = await captureLogs(() => handler(smallRequest));
+  assert.equal(declaredRes.status, 413);
+  assert.deepEqual(await declaredRes.json(), { ok: false, error: 'payload_too_large' });
+  assert.equal(calls.length, 0);
 });
 
 test('10. signed invalid JSON, non-object JSON or missing interaction_id returns 400 without store calls', async () => {

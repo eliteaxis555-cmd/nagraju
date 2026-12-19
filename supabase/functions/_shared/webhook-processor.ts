@@ -45,6 +45,7 @@ export const MAX_EVENT_TRIES = 5;
 export const RETRY_BATCH_LIMIT = 10;
 export const STALE_RECEIVED_SECONDS = 120;
 export const WEBHOOK_SOURCE = 'sarvam';
+export const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
 
 export interface WebhookSettings {
   deployment_id?: string | null;
@@ -309,6 +310,69 @@ export async function processStoredEvent(
   return result.outcome;
 }
 
+type CappedBodyResult =
+  | { ok: true; text: string }
+  | { ok: false; tooLarge: boolean };
+
+/**
+ * Read the raw request body with an early size cap before signature/JSON
+ * handling. Rejects a declared Content-Length above the cap immediately and
+ * otherwise stops reading the stream once the byte count exceeds the cap.
+ */
+async function readRequestBodyCapped(
+  request: Request,
+  maxBytes: number,
+): Promise<CappedBodyResult> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    const declared = Number(contentLengthHeader.trim());
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false, tooLarge: true };
+    }
+  }
+  if (request.body === null || typeof request.body.getReader !== 'function') {
+    let text: string;
+    try {
+      text = await request.text();
+    } catch {
+      return { ok: false, tooLarge: false };
+    }
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      return { ok: false, tooLarge: true };
+    }
+    return { ok: true, text };
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Reject regardless of cancel outcome.
+        }
+        return { ok: false, tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, tooLarge: false };
+  }
+  const decoder = new TextDecoder();
+  let text = '';
+  for (const chunk of chunks) {
+    text += decoder.decode(chunk, { stream: true });
+  }
+  text += decoder.decode();
+  return { ok: true, text };
+}
+
 /**
  * Create the public webhook HTTP handler for Sarvam signed deliveries.
  */
@@ -331,12 +395,14 @@ export function createWebhookHandler(deps: {
       return json(405, { ok: false, error: 'method_not_allowed' });
     }
 
-    let rawBody: string;
-    try {
-      rawBody = await request.text();
-    } catch {
+    const bodyResult = await readRequestBodyCapped(request, MAX_WEBHOOK_BODY_BYTES);
+    if (!bodyResult.ok) {
+      if (bodyResult.tooLarge) {
+        return json(413, { ok: false, error: 'payload_too_large' });
+      }
       return json(400, { ok: false, error: 'invalid_json' });
     }
+    const rawBody = bodyResult.text;
 
     const verified = await verifySarvamSignature({
       rawBody,

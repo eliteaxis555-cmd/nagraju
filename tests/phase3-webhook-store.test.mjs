@@ -280,7 +280,7 @@ test('6. getRates selects the three allowlisted columns ordered ascending by eff
   await assertSanitisedError(errorStore.getRates(), 'rates down');
 });
 
-test('7. getConfirmedCatalog selects catalog columns filtered to confirmed active rows', async () => {
+test('7. getConfirmedCatalog selects all catalog columns without filters for quote checking', async () => {
   const catalog = [
     {
       category: 'switches',
@@ -292,18 +292,30 @@ test('7. getConfirmedCatalog selects catalog columns filtered to confirmed activ
       needs_confirmation: false,
       active: true,
     },
+    {
+      category: 'switches',
+      brand: 'Schneider',
+      series: 'Zencelo',
+      price: 220,
+      price_approx: false,
+      price_unit: null,
+      needs_confirmation: true,
+      active: false,
+    },
   ];
   const client = makeFakeClient([{ data: catalog, error: null }]);
   const store = createSupabaseWebhookStore(client);
   assert.deepEqual(await store.getConfirmedCatalog(), catalog);
 
-  assert.deepEqual(client.calls.map((call) => call.op), ['select', 'eq', 'eq']);
+  assert.deepEqual(client.calls.map((call) => call.op), ['select']);
   assert.ok(client.calls.every((call) => call.table === 'catalog_items'));
   assert.deepEqual(client.calls[0].args, [
     'category, brand, series, price, price_approx, price_unit, needs_confirmation, active',
   ]);
-  assert.deepEqual(client.calls[1].args, ['needs_confirmation', false]);
-  assert.deepEqual(client.calls[2].args, ['active', true]);
+  assert.ok(
+    !client.calls.some((call) => call.op === 'eq'),
+    'catalog query must not filter out unconfirmed/inactive rows before quote-check',
+  );
 
   const nonArrayStore = createSupabaseWebhookStore(
     makeFakeClient([{ data: 'not-an-array', error: null }]),

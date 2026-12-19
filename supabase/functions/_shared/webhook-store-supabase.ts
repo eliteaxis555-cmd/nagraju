@@ -8,7 +8,7 @@
  *
  * Direct table access is limited to inserting raw deliveries into
  * webhook_events and column-allowlisted context reads (settings, contacts,
- * rates, confirmed catalog_items). All pipeline writes go through the three
+ * rates, catalog_items). All pipeline writes go through the three
  * service-role RPCs:
  *   - apply_inbound_result           (atomic apply)
  *   - mark_webhook_event_failed      (failure bookkeeping)
@@ -122,13 +122,15 @@ export function createSupabaseWebhookStore(
     },
 
     async getConfirmedCatalog() {
+      // Retained port name for compatibility: returns ALL catalog_items rows
+      // (including unconfirmed/inactive/unitless ones) so quote-check can
+      // detect name mentions of ineligible items; its isEligible filter
+      // decides which rows contribute published prices.
       const res = await client
         .from('catalog_items')
         .select(
           'category, brand, series, price, price_approx, price_unit, needs_confirmation, active',
-        )
-        .eq('needs_confirmation', false)
-        .eq('active', true);
+        );
       if (res?.error) throw new Error(sanitise(res.error.message));
       return Array.isArray(res?.data) ? res.data : [];
     },

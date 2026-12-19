@@ -343,6 +343,70 @@ test('3. repeat-caller scoring, languages and confirmed catalog context reach no
   assert.deepEqual(envelope.quote_check.matched_series, ['Allzy']);
 });
 
+test('3a. quote-check sees unconfirmed/inactive catalog rows for mention-only and priced quotes', async () => {
+  const catalogWithIneligible = [
+    CATALOG[0],
+    {
+      category: 'switches',
+      brand: 'Schneider',
+      series: 'Zencelo',
+      price: 220,
+      price_approx: false,
+      price_unit: null,
+      needs_confirmation: true,
+      active: true,
+    },
+    {
+      category: 'switches',
+      brand: 'Anchor',
+      series: 'Roma',
+      price: 50,
+      price_approx: false,
+      price_unit: 'per module',
+      needs_confirmation: false,
+      active: false,
+    },
+  ];
+  const scenarios = [
+    { quoted_items: 'Schneider Zencelo', quoted_amounts: [] },
+    { quoted_items: 'Schneider Zencelo ₹220', quoted_amounts: [220] },
+    { quoted_items: 'Anchor Roma', quoted_amounts: [] },
+  ];
+
+  for (const scenario of scenarios) {
+    const payload = makePayload({
+      output_agent_variables: makeVars({
+        call_intent: 'price_enquiry',
+        call_outcome: 'info_given',
+        brand: scenario.quoted_items.split(' ')[0],
+        series: scenario.quoted_items.split(' ')[1],
+        quoted_items: scenario.quoted_items,
+      }),
+    });
+    const { store, calls } = makeStore({
+      getConfirmedCatalog: async () => catalogWithIneligible,
+    });
+    const handler = makeWebhookHandler(store);
+    const request = await signedRequest({ body: payload });
+    const { value: res } = await captureLogs(() => handler(request));
+    assert.equal(res.status, 200, scenario.quoted_items);
+    const applyCall = calls.find((call) => call.method === 'applyEvent');
+    assert.ok(applyCall, scenario.quoted_items);
+    const envelope = applyCall.args[1];
+    assert.equal(envelope.quote_check.mismatch, true, scenario.quoted_items);
+    assert.equal(
+      envelope.quote_check.reason,
+      'quoted_item_unconfirmed_or_unitless',
+      scenario.quoted_items,
+    );
+    assert.deepEqual(envelope.quote_check.quoted_amounts, scenario.quoted_amounts);
+    assert.ok(
+      envelope.review_flags.includes('quoted_mismatch'),
+      `${scenario.quoted_items} should flag quoted_mismatch`,
+    );
+  }
+});
+
 test('3b. withheld caller skips the contact lookup and produces no phone number', async () => {
   const payload = makePayload({ user_phone_number: 'Withheld' });
   const { store, calls } = makeStore();

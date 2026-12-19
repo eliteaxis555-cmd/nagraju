@@ -73,6 +73,11 @@ export interface WebhookStore {
     phone_e164: string,
   ): Promise<{ id: string; last_call_at?: string | null } | null>;
   getRates(): Promise<unknown[]>;
+  /**
+   * Returns all catalog_items rows (confirmed and unconfirmed/inactive) for
+   * quote checking; quote-check's eligibility filter decides published prices
+   * while ineligible rows still drive name-mention mismatch detection.
+   */
   getConfirmedCatalog(): Promise<unknown[]>;
   applyEvent(
     eventId: number,
@@ -213,6 +218,8 @@ export async function processStoredEvent(
   }
   let catalog: unknown[];
   try {
+    // All catalog rows (not only confirmed+active): quote-check detects
+    // unconfirmed/inactive brand/series mentions without an amount too.
     catalog = await store.getConfirmedCatalog();
   } catch {
     return fail('context_load_failed');

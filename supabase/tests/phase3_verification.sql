@@ -1452,6 +1452,7 @@ $$;
 -- Expected output: NOTICEs -
 --   PASS: callback created one manual scheduled followup linked to callback ticket
 --   PASS: newer callback superseded older open callback (one open callback for contact)
+--   PASS: late older callback event kept the newer open callback and inserted none
 --   PASS: do_not_call flagged contact, cancelled open outbound followups and suppressed new callback
 -- ----------------------------------------------------------------------------
 do $$
@@ -1463,6 +1464,7 @@ declare
   v_call1 public.calls%rowtype;
   v_call2 public.calls%rowtype;
   v_call3 public.calls%rowtype;
+  v_call_late public.calls%rowtype;
   v_ticket public.tickets%rowtype;
   v_followup public.followups%rowtype;
 begin
@@ -1588,6 +1590,67 @@ begin
       (select count(*)::int from public.followups f
         where f.contact_id = v_call1.contact_id and f.kind = 'callback'
           and f.status in ('scheduled','dialing','needs_review'));
+  end if;
+
+  -- late out-of-order older call (started 09:05, before call 2 at 09:10): it
+  -- must not supersede call 2's newer open callback and must not insert its
+  -- own callback while the newer open callback exists.
+  v_result := jsonb_build_object(
+    'interaction_id', '20261218/test-callback-late-older',
+    'phone_e164', '+919000000019',
+    'withheld', false,
+    'customer_name', 'Synthetic Callback Caller',
+    'started_at', '2026-12-18T09:05:00Z',
+    'ended_at', '2026-12-18T09:05:30Z',
+    'duration_sec', 30,
+    'variables', jsonb_build_object(
+      'call_intent', 'callback_request', 'call_outcome', 'callback_requested',
+      'callback_requested', 'yes', 'callback_time_text', 'late older request',
+      'call_summary', 'Synthetic late older callback call'
+    ),
+    'call_intent', 'callback_request',
+    'call_outcome', 'callback_requested',
+    'sentiment', 'neutral',
+    'urgency', 'normal',
+    'summary', 'Synthetic late older callback call',
+    'ticket_plan', jsonb_build_object(
+      'action', 'none', 'ticket_type', null, 'priority', null,
+      'summary', '', 'reason', 'none'
+    ),
+    'callback', jsonb_build_object(
+      'requested', true, 'time_text', 'late older request',
+      'due_at', '2026-12-20T10:00:00Z', 'number_e164', null
+    ),
+    'score_plan', jsonb_build_object('computed', false, 'reason', 'not_computed'),
+    'review_flags', jsonb_build_array()
+  );
+  execute $q$insert into public.webhook_events (source, interaction_id, payload, state)
+    values ('sarvam', '20261218/test-callback-late-older', $1::jsonb, 'received') returning id$q$
+    into v_event_id using v_result;
+  v_summary := public.apply_inbound_result(v_event_id, v_result);
+
+  select * into v_call_late
+    from public.calls where interaction_id = '20261218/test-callback-late-older';
+  select * into v_followup
+    from public.followups where source_call_id = v_call2.id;
+  if v_call_late.id is not null
+     and v_call_late.contact_id = v_call1.contact_id
+     and coalesce((v_summary->>'callback_created')::boolean, false) = false
+     and v_followup.status = 'scheduled'
+     and v_followup.requested_text = 'next week Monday'
+     and (select count(*)::int from public.followups f where f.source_call_id = v_call_late.id) = 0
+     and (select count(*)::int from public.followups f
+           where f.contact_id = v_call1.contact_id and f.kind = 'callback'
+             and f.status in ('scheduled','dialing','needs_review')) = 1 then
+    raise notice 'PASS: late older callback event kept the newer open callback and inserted none';
+  else
+    raise exception 'FAIL: late older callback handling wrong (late_call=%, callback_created=%, call2_status=%, requested=%, open_count=%, late_followups=%)',
+      v_call_late.id, v_summary->>'callback_created', v_followup.status,
+      v_followup.requested_text,
+      (select count(*)::int from public.followups f
+        where f.contact_id = v_call1.contact_id and f.kind = 'callback'
+          and f.status in ('scheduled','dialing','needs_review')),
+      (select count(*)::int from public.followups f where f.source_call_id = v_call_late.id);
   end if;
 
   -- synthetic open message follow-up for the same contact

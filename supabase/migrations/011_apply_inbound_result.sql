@@ -732,8 +732,10 @@ begin
 
   -- ==========================================================================
   -- (6) Callback follow-up (PIPE-06): one manual callback per call with the
-  -- verbatim requested_text and resolved due_at (nullable); the caller's
-  -- older open callbacks are superseded first. Suppressed when do_not_call.
+  -- verbatim requested_text and resolved due_at (nullable); only older open
+  -- callbacks (source call started before this call) are superseded, and no
+  -- row is inserted while a newer open callback exists. Suppressed when
+  -- do_not_call.
   -- ==========================================================================
   if coalesce((p_result->'callback'->>'requested')::boolean, false) and not v_do_not_call then
     if not exists (
@@ -748,20 +750,37 @@ begin
        where f.contact_id = v_contact_id
          and f.kind = 'callback'
          and f.status in ('scheduled','dialing','needs_review')
-         and f.source_call_id is distinct from v_call_id;
+         and f.source_call_id is distinct from v_call_id
+         and coalesce(
+               (
+                 select ca.started_at
+                   from public.calls ca
+                  where ca.id = f.source_call_id
+               ),
+               f.created_at
+             ) < coalesce(v_started_at, v_event_time);
 
       insert into public.followups (
         contact_id, ticket_id, kind, status, mode, phone_e164,
         requested_text, due_at, source_call_id, attempts
       )
-      values (
+      select
         v_contact_id, v_ticket_id, 'callback', 'scheduled', 'manual',
         coalesce(nullif(p_result->'callback'->>'number_e164',''), v_phone),
         nullif(btrim(p_result->'callback'->>'time_text'), ''),
         nullif(p_result->'callback'->>'due_at','')::timestamptz,
         v_call_id, 0
+      where not exists (
+        select 1
+          from public.followups f
+         where f.contact_id = v_contact_id
+           and f.kind = 'callback'
+           and f.status in ('scheduled','dialing','needs_review')
       );
-      v_callback_created := true;
+
+      if found then
+        v_callback_created := true;
+      end if;
     end if;
   end if;
 

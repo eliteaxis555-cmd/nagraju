@@ -4,7 +4,7 @@
 // Run with: node --test tests/phase4-caller-context.test.mjs
 //
 // Mock stores only; no network, database, credentials or env file reads.
-// Fixture secrets/phones are synthetic test literals (+9190000000xx range).
+// Fixture secrets/phones are synthetic test literals only (no real PII).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

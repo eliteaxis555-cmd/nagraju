@@ -374,6 +374,35 @@ test('5. empty extraction, abandoned (<10 s) override and duration 10 boundary',
   assert.equal(tenSecondsEmpty.abandoned, false);
   assert.equal(tenSecondsEmpty.call_outcome, '');
   assert.deepEqual(tenSecondsEmpty.review_flags, ['empty_extraction', 'unclear_transcript']);
+
+  // Numeric-string durations are parsed (score/wallet/abandoned signals kept);
+  // invalid values are null.
+  const stringDuration = normaliseInboundPayload(
+    makePayload({ duration: '61' }),
+    ctx({ rates: RATES }),
+  );
+  assert.equal(stringDuration.duration_sec, 61);
+  assert.equal(stringDuration.wallet_plan.billable, true);
+  assert.equal(stringDuration.wallet_plan.billed_minutes, 2);
+  assert.ok(stringDuration.score_plan.signals.some((s) => s.name === 'talk_time_ge_60s'));
+  assert.equal(
+    normaliseInboundPayload(makePayload({ duration: '61.2' }), ctx()).duration_sec,
+    61.2,
+  );
+  for (const bad of ['', '   ', 'abc', '-1', 'Infinity', 'NaN', '1e3']) {
+    assert.equal(
+      normaliseInboundPayload(makePayload({ duration: bad }), ctx()).duration_sec,
+      null,
+      `duration string ${JSON.stringify(bad)}`,
+    );
+  }
+  for (const bad of [-1, Infinity, NaN, null, undefined, {}, []]) {
+    assert.equal(
+      normaliseInboundPayload(makePayload({ duration: bad }), ctx()).duration_sec,
+      null,
+      `duration value ${String(bad)}`,
+    );
+  }
 });
 
 test('6. transferred derives from outcome or CALL_TRANSFER end reason only', () => {

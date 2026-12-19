@@ -143,8 +143,16 @@ function parseIntegerOrNull(value: unknown): number | null {
 }
 
 function parseDurationSec(value: unknown): number | null {
-  if (typeof value !== 'number') return null;
-  return Number.isFinite(value) && value >= 0 ? value : null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || !/^\d+(?:\.\d+)?$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
 }
 
 function hasReadableTranscript(transcript: unknown): boolean {

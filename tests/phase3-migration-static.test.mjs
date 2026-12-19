@@ -28,6 +28,13 @@ const frozenMigrations = [
 ].map((name) => ({ name, sql: read(`supabase/migrations/${name}`) }));
 
 const migration010 = read('supabase/migrations/010_pipeline_schema_additions.sql');
+const migration011 = read('supabase/migrations/011_apply_inbound_result.sql');
+
+const functionBlock = (sql, name) => {
+  const match = sql.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`, 'i'));
+  assert.ok(match, `function ${name} must exist`);
+  return match[0];
+};
 
 test('migration 010 is a new re-runnable migration and leaves frozen migrations 001-009 untouched', () => {
   assert.ok(migration010.length > 0, '010_pipeline_schema_additions.sql must exist and be non-empty');
@@ -161,4 +168,164 @@ test('migration 010 re-creates both masked views with only appended columns and 
     !/grant\s+[^;]*\bon\s+table\s+public\.v_(contacts|calls)_masked\s+to\s+anon/i.test(cleaned010),
     'anon must hold no privilege on the re-created masked views',
   );
+});
+
+test('migration 011 defines the service-role-only SECURITY DEFINER apply_inbound_result and helpers with pinned search_path', () => {
+  assert.ok(migration011.length > 0, '011_apply_inbound_result.sql must exist and be non-empty');
+  assert.match(migration011, /Re-runnable/i, '011 must carry a re-runnable header note');
+  assert.match(migration011, /Expected result:\s*"Success\. No rows returned"/i, '011 must state the expected result');
+
+  assert.match(
+    migration011,
+    /create or replace function public\.apply_inbound_result\(p_event_id bigint, p_result jsonb\)\s+returns jsonb\s+language plpgsql\s+security definer\s+set search_path = ''/i,
+    'apply_inbound_result must be a SECURITY DEFINER plpgsql function with pinned empty search_path',
+  );
+  assert.match(
+    migration011,
+    /create or replace function public\.mark_webhook_event_failed\(p_event_id bigint, p_error text\)\s+returns integer\s+language plpgsql\s+security definer\s+set search_path = ''/i,
+    'mark_webhook_event_failed must be SECURITY DEFINER plpgsql with pinned empty search_path',
+  );
+  assert.match(
+    migration011,
+    /create or replace function public\.mark_webhook_event_ignored\(p_event_id bigint, p_reason text\)\s+returns void\s+language plpgsql\s+security definer\s+set search_path = ''/i,
+    'mark_webhook_event_ignored must be SECURITY DEFINER plpgsql with pinned empty search_path',
+  );
+
+  for (const [name, signature] of [
+    ['apply_inbound_result', 'apply_inbound_result(bigint, jsonb)'],
+    ['mark_webhook_event_failed', 'mark_webhook_event_failed(bigint, text)'],
+    ['mark_webhook_event_ignored', 'mark_webhook_event_ignored(bigint, text)'],
+  ]) {
+    assert.ok(
+      migration011.includes(
+        `revoke all on function public.${signature} from public, anon, authenticated;`,
+      ),
+      `${name} must revoke execute from public/anon/authenticated`,
+    );
+    assert.ok(
+      migration011.includes(
+        `grant execute on function public.${signature} to service_role;`,
+      ),
+      `${name} must grant execute only to service_role`,
+    );
+  }
+
+  const cleaned011 = stripSqlComments(migration011);
+  assert.ok(
+    !/grant\s+execute\b[^;]*\bto\b[^;]*\b(anon|authenticated)\b/i.test(cleaned011),
+    '011 must never grant execute to anon or authenticated',
+  );
+  assert.ok(!/reset role|set role/i.test(cleaned011), '011 must not contain reset role / set role');
+  assert.ok(
+    !/\b(cost|margin|provider)\b/i.test(migration011),
+    '011 must not mention cost, margin or provider anywhere (client rate only)',
+  );
+  assert.ok(
+    !/\b(transfer_answered|human_override|starred_for_archive|audio_path|triggered_by|followup_id)\b/i.test(cleaned011),
+    'call upsert must never touch transfer_answered, human_override, starred_for_archive, audio_path, triggered_by or followup_id',
+  );
+  assert.ok(
+    !/^\s*(truncate|delete from public\.contacts)\b/im.test(cleaned011),
+    '011 must not contain truncate or delete-from-contacts statements',
+  );
+
+  // Top-level statements outside the function bodies: only revoke/grant lines.
+  const outsideBodies = cleaned011.replace(/create or replace function[\s\S]*?\$\$;/gi, '');
+  for (const line of outsideBodies.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+    assert.match(
+      line,
+      /^(revoke all on function public\.(apply_inbound_result|mark_webhook_event_failed|mark_webhook_event_ignored)\([^)]+\) from public, anon, authenticated;|grant execute on function public\.(apply_inbound_result|mark_webhook_event_failed|mark_webhook_event_ignored)\([^)]+\) to service_role;)$/,
+      `top-level statement outside function bodies must be an allowed revoke/grant line, got: ${line}`,
+    );
+  }
+  assert.ok(
+    !/^\s*(insert|update|create table)\b/im.test(outsideBodies),
+    '011 must not contain top-level insert/update/create table statements',
+  );
+
+  // Every pipeline step and guard identifier must be present.
+  for (const needle of [
+    'webhook_event_not_found',
+    'interaction_id_mismatch',
+    'already_processed',
+    'for update',
+    'on conflict (interaction_id) do nothing',
+    'on conflict (phone_e164) do nothing',
+    'lower(btrim(',
+    'do_not_call',
+    "status = 'superseded'",
+    "kind = 'missed_call'",
+    'missed_call_task',
+    'tool_requests',
+    "response->>'ticket_id'",
+    'one_ticket_per_call_type',
+    'not exists (select 1 from public.tickets where source_call_id',
+    'merge_tickets_hours',
+    'repeat_call',
+    'repeat_count',
+    'reopened',
+    'resolved_at = null',
+    'sla_hours',
+    "interval '1 hour'",
+    'due_at',
+    'wallet_entries',
+    'call_id = v_call_id',
+    "'usage'",
+    'gst_amount',
+    'score_locked',
+    'score_history',
+    'stale',
+    'score_breakdown',
+    'review_flags',
+    'raw_out_of_enum',
+    'archive_pending',
+    "audio_mode = 'flagged_only'",
+    "state = 'processed'",
+    'processed_at = now()',
+  ]) {
+    assert.ok(migration011.includes(needle), `011 must contain the pipeline identifier: ${needle}`);
+  }
+
+  const applyBlock = functionBlock(migration011, 'apply_inbound_result');
+  const flatApply = flatten(stripSqlComments(applyBlock)).toLowerCase();
+  assert.ok(
+    flatApply.includes(
+      "insert into public.wallet_entries (kind, amount, gst_amount, reference, note, call_id, created_by) values ('usage', -1 * v_final_charge, 0, null, 'per-call charge', v_call_id, null);",
+    ),
+    'wallet usage insert must store the negative charge with gst_amount 0 and call_id = v_call_id',
+  );
+  assert.ok(
+    flatApply.includes(
+      "coalesce(v_priority, 'normal'::public.ticket_priority), 'open', v_summary, v_details, 'post_call', v_due_at",
+    ),
+    'post_call ticket creation must use the computed due_at (NULL unless sla_hours configures the priority)',
+  );
+  assert.ok(
+    applyBlock.includes('insert into public.contacts (phone_e164, name)') &&
+      applyBlock.includes('returning * into v_contact'),
+    'withheld callers must insert a new anonymous contact per call',
+  );
+  assert.ok(
+    applyBlock.includes('v_phone := nullif(btrim(coalesce(p_result->>\'phone_e164\',\'\')),\'\');') &&
+      applyBlock.indexOf("v_phone := nullif") < applyBlock.indexOf("v_withheld := coalesce"),
+    'v_phone must be assigned before v_withheld in the initialisation block',
+  );
+  assert.ok(
+    applyBlock.indexOf("v_do_not_call := coalesce") < applyBlock.indexOf('-- (3) Contact counters') &&
+      applyBlock.indexOf("v_visit_planned := coalesce") < applyBlock.indexOf('-- (3) Contact counters'),
+    'v_do_not_call and v_visit_planned must be initialised before steps (3)/(6)/(7)/(8) consume them',
+  );
+
+  const failedBlock = functionBlock(migration011, 'mark_webhook_event_failed');
+  assert.ok(failedBlock.includes("set state = 'failed'"), 'failed helper must set state failed');
+  assert.ok(failedBlock.includes("'apply_failed'"), 'failed helper must default empty error text to apply_failed');
+  assert.ok(failedBlock.includes('500'), 'failed helper must truncate error to 500 chars');
+  assert.ok(failedBlock.includes('coalesce(tries, 0) + 1'), 'failed helper must increment tries');
+  assert.ok(failedBlock.includes('returning tries into v_tries'), 'failed helper must return new tries');
+  assert.ok(failedBlock.includes('v_tries int;'), 'failed helper must declare v_tries');
+
+  const ignoredBlock = functionBlock(migration011, 'mark_webhook_event_ignored');
+  assert.ok(ignoredBlock.includes("set state = 'ignored'"), 'ignored helper must set state ignored');
+  assert.ok(ignoredBlock.includes('200'), 'ignored helper must truncate reason to 200 chars');
+  assert.ok(ignoredBlock.includes('processed_at = now()'), 'ignored helper must set processed_at');
 });

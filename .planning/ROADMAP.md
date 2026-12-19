@@ -14,7 +14,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Day-0 Setup, Secure Schema & Seed Foundation** - Vendor wiring, stored webhook config, RLS-protected schema and unconfirmed seed data in place *(closed 2026-12-18 — local build/verification complete; manual/vendor confirmations and accepted deviations tracked in STATE.md / runbook)*
 - [ ] **Phase 2: Staging Voice Agent & Test-Call Verification** - Real staging calls prove agent behaviour and settle Sarvam/Vobiz unknowns
-- [ ] **Phase 3: Atomic Post-Call Pipeline & Call Recording** - Every completed call recorded exactly once with caller, ticket fallback, score, charge and flags
+- [x] **Phase 3: Atomic Post-Call Pipeline & Call Recording** - Every completed call recorded exactly once with caller, ticket fallback, score, charge and flags *(closed 2026-12-19 — 4/4 plans, verifier passed 5/5 criteria & 21/21 requirements, 116/116 Phase 3 tests, review 12/12 fixed, hosted checkpoint 29/29 pass on test project; production Mumbai project + real Sarvam calls pending manual/Phase 2 telephony)*
 - [ ] **Phase 4: Live Ticket Tool, Hook Shell & Call-Path Safety** - Mid-call ticket with calm fallback; hook off at launch, lite/full shells staged
 - [ ] **Phase 5: Dashboard Reads — Today, Calls, Contacts & Tickets** - Staff work the live queue: Today, call pages with audio, caller timelines, ticket board
 - [ ] **Phase 6: Editors, Knowledge Publish & Guarded Release** - Branch/catalog/hours editors, confirmed-only publish (manual paste/MCP), guarded release and rollback
@@ -178,7 +178,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 |-------|----------------|--------|-----------|
 | 1. Day-0 Setup, Secure Schema & Seed Foundation | 4/4 | Complete (manual/vendor confirmations tracked open; OPS-06/OPS-07 accepted deviations) | 2026-12-18 |
 | 2. Staging Voice Agent & Test-Call Verification | 3/4 | In Progress | - |
-| 3. Atomic Post-Call Pipeline & Call Recording | 4/4 | In Progress | - |
+| 3. Atomic Post-Call Pipeline & Call Recording | 4/4 | Complete (verifier passed 5/5 criteria, 21/21 reqs; review 12/12 fixed; hosted 29/29 on test project; prod Mumbai + real calls pending manual) | 2026-12-19 |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 0/4 | Not started | - |
 | 5. Dashboard Reads — Today, Calls, Contacts & Tickets | 0/TBD | Not started | - |
 | 6. Editors, Knowledge Publish & Guarded Release | 0/TBD | Not started | - |

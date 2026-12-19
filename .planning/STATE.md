@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 02
-current_phase_name: Staging Voice Agent & Test-Call Verification
+current_phase: 04
+current_phase_name: Live Ticket Tool, Hook Shell & Call-Path Safety
 status: executing
-stopped_at: "Phase 1 closed 2026-12-18 (local build/reviews/tests complete; manual/console items tracked as open/accepted); Phase 2 plans drafted, plan-checker running"
-last_updated: "2026-12-18T18:00:00.000Z"
-last_activity: 2026-12-18
-last_activity_desc: Phase 1 closed; Phase 2 planning in progress
-state_head: "acf3c5c"
+stopped_at: "Phase 3 closed 2026-12-19 (verifier passed 5/5 criteria, 21/21 reqs; review 12/12 fixed; hosted checkpoint 29/29 pass); Phase 4 executing (04-01 live ticket tool in progress; 04-02/04-03 parallel next; 04-04 runbook/checkpoint); Phase 2 code complete at manual telephony checkpoint"
+last_updated: "2026-12-19T10:35:00.000Z"
+last_activity: 2026-12-19
+last_activity_desc: Phase 3 closed (verified); Phase 4 autonomous execution in progress
+state_head: "7be09ba"
 progress:
   total_phases: 9
-  completed_phases: 1
-  total_plans: 4
-  completed_plans: 4
-  percent: 11
+  completed_phases: 2
+  total_plans: 16
+  completed_plans: 11
+  percent: 22
 ---
 
 # Project State
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-17)
 
 **Core value:** Every inbound call is answered, correctly understood, and turned into either a right answer or a staff action — with nothing invented, nothing lost, and no server to babysit.
-**Current focus:** Phase 02 — Staging Voice Agent & Test-Call Verification
+**Current focus:** Phase 04 — Live Ticket Tool, Hook Shell & Call-Path Safety
 
 ## Current Position
 
-Phase: 02 (Staging Voice Agent & Test-Call Verification) — PLANNING
-Plan: 0 of 4 drafted (02-01..02-04, plan-checker running)
-Status: Phase 2 plans drafted; execution starts after plan-checker PASS
-Last activity: 2026-12-18 — Phase 1 closed (local build/reviews/tests complete; manual/console items tracked as open/accepted deviations); Phase 2 planning
+Phase: 04 (Live Ticket Tool, Hook Shell & Call-Path Safety) — EXECUTING AUTONOMOUSLY
+Plan: 04-01 in progress (live ticket tool + migration 012); 04-02 + 04-03 parallel next; 04-04 runbook/checkpoint; final verify/review after
+Status: Phase 3 CLOSED 2026-12-19 (4/4 plans, verifier passed 5/5 criteria & 21/21 requirements, 116/116 Phase 3 tests, review 12/12 fixed, hosted checkpoint 29/29 pass on non-production test project; synthetic fixture rows cleaned to seed baseline); Phase 2 code complete 3/4 plans at manual Vobiz/number/test-call checkpoint; Phase 1 closed
+Last activity: 2026-12-19 — Phase 3 verified & closed; Phase 4 plans committed (`a5d3e28`) & execution started; Sarvam stored webhook config rotated to `ai-inbound--31666032-3218` (docs/STATE updated `21d8f7f`); Phase 4 hosted steps will be executed by orchestrator on test project (012 + verification SQL + deploys + probes)
 Phase 1 (Day-0 Setup, Secure Schema & Seed Foundation): CLOSED 2026-12-18 — 4/4 plans, 57/57 local tests green, code review 0 critical / 8 warnings fixed, security threats_open 0 (T-1-13 closed 2026-12-19: stored webhook config `ai-inbound--31666032-3218` + Edge secret `SARVAM_WEBHOOK_SIGNING_SECRET` stored). Open manual/vendor items (Vobiz wiring, usage alerts, §21 client answers, production Mumbai project) are tracked in docs/runbook-phase1.md Step 3 and 01-VERIFICATION.md; SQL migrations 001-009 are FROZEN (no further edits).
 
 Progress: [█░░░░░░░░░] 11%

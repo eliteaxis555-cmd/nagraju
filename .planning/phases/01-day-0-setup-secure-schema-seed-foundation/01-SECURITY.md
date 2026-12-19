@@ -1,11 +1,12 @@
 ---
 phase: "01"
 slug: "day-0-setup-secure-schema-seed-foundation"
-status: draft
+status: verified
 # threats_open = count of OPEN threats at or above workflow.security_block_on severity (the blocking gate)
-threats_open: 1
+threats_open: 0
 asvs_level: 1
 created: "2026-12-18"
+verified: "2026-12-19"
 ---
 
 # Phase 01 — Security
@@ -42,7 +43,7 @@ created: "2026-12-18"
 | T-1-10 | Spoofing | `profiles.active` deactivation path | medium | mitigate | `is_active_user()` requires `active = true`; all 006 SELECT policies gated on it; 007 views embed the same gate; inactive read denied per verification snippet 16; Realtime socket revocation deferred to Phase 5 | closed |
 | T-1-11 | Information Disclosure | `docs/runbook-phase1.md` + pasted-back outputs | high | mitigate | Secret names only, never values; Step 0 queries return only version/extension info; `.gitignore` ignores `.env*` local files; static tests assert no secret-assignment-shaped literal | closed |
 | T-1-12 | Tampering | `supabase/migrations/008_seed.sql` | high | mitigate | All 22 seeded branch/catalog rows `needs_confirmation = true`; all 18 catalog rows `price_unit = null`; prices exactly as written; only Zencelo `price_approx = true`; illegible/unwritten values NULL; static tests + verification snippets 23–27 | closed |
-| T-1-13 | Spoofing | Sarvam stored webhook config (Day-0 step) | high | mitigate | Runbook requires a stored config referenced by `webhook_id` (inline URL marked unsigned/non-compliant) and immediate one-time signing-secret capture into Edge Function secrets — but the hosted configuration/secret capture is **not yet confirmed** (runbook Step 3 OPEN) | open |
+| T-1-13 | Spoofing | Sarvam stored webhook config (Day-0 step) | high | mitigate | **Closed 2026-12-19:** stored Sarvam webhook config `ai-inbound-call-dashboard` created via API referenced by `webhook_id` `ai-inbound--67d35c87-4d76` with HTTPS callback `https://wbuqyyyucicobxygadfq.supabase.co/functions/v1/webhook-sarvam` (never inline URL); one-time signing secret captured directly into Supabase Edge Function secrets as `SARVAM_WEBHOOK_SIGNING_SECRET` (verified secret name present; value never printed/persisted in repo). Runbook Step 3 / D-08 updated | closed |
 | T-1-14 | Tampering | hosting decision (Vercel Hobby) | medium | accept | Decision recorded 2026-12-18: user requires $0 hosting and explicitly chose **"Keep Vercel free, accept licence risk"** (Vercel Hobby/free tier) over compliant alternatives (Vercel Pro / free-commercial host such as Cloudflare Pages free). Recorded as a **user-accepted licence-risk deviation** — Hobby is non-commercial-only and NOT compliant with the plan's licence boundary; accepted risk logged below (AR-2) | closed |
 | T-1-SC (01-01) | Tampering | package installs | low | accept | Zero-dependency design verified: no package.json/lockfile, Node built-ins + native fetch only; accepted risk logged below | closed |
 | T-1-SC (01-02) | Tampering | package installs | low | accept | Zero-dependency design verified: no package.json/lockfile, Node built-ins only; accepted risk logged below | closed |
@@ -57,11 +58,7 @@ created: "2026-12-18"
 
 ## Open Threats
 
-| Threat ID | Severity | Blocking? | What is needed to close |
-|-----------|----------|-----------|--------------------------|
-| T-1-13 | high | **YES** (>= high) | User confirmation that a stored Sarvam webhook config referenced by `webhook_id` exists and its one-time signing secret was captured into Edge Function secrets (confirm captured only — never paste the value); or explicit accepted-risk sign-off. User reported 2026-12-18 "Not yet — do it now" — still OPEN pending confirmation. |
-
-`threats_open: 1` — the single blocking open threat is T-1-13. Any newly reported confirmation that is "not done yet" keeps this gate open; do not wave through on assumption. T-1-14 is closed via the user-accepted licence-risk deviation recorded in the runbook (AR-2).
+None — `threats_open: 0`. T-1-13 was closed on 2026-12-19 when the stored Sarvam webhook config + Supabase Edge secret capture were verified directly. T-1-14 is closed via the user-accepted licence-risk deviation recorded in the runbook (AR-2).
 
 ---
 
@@ -80,6 +77,7 @@ created: "2026-12-18"
 |------------|---------------|--------|------|--------|
 | 2026-12-18 | 18 | 16 | 2 (1 at/above high — T-1-13 blocking; 1 medium below threshold — T-1-14) | gsd-security-auditor |
 | 2026-12-18 | 18 | 17 | 1 (T-1-13 at/above high — blocking) | orchestrator update: T-1-14 closed via user-accepted licence-risk deviation AR-2 |
+| 2026-12-19 | 18 | 18 | 0 | orchestrator update: T-1-13 closed — stored webhook config `ai-inbound--67d35c87-4d76` created and signing secret stored in Supabase Edge secrets `SARVAM_WEBHOOK_SIGNING_SECRET` (verified name present) |
 
 ---
 
@@ -87,7 +85,7 @@ created: "2026-12-18"
 
 - [x] All threats have a disposition (mitigate / accept / transfer)
 - [x] Accepted risks documented in Accepted Risks Log
-- [ ] `threats_open: 0` confirmed — **currently 1 (T-1-13)**
-- [ ] `status: verified` set in frontmatter
+- [x] `threats_open: 0` confirmed — T-1-13 closed 2026-12-19
+- [x] `status: verified` set in frontmatter
 
-**Approval:** pending — blocked only on T-1-13 confirmation (stored Sarvam webhook config by `webhook_id` + one-time signing-secret capture into Edge Function secrets)
+**Approval:** verified 2026-12-19 — `threats_open: 0` (T-1-13 closed with stored webhook config + signing secret captured in Edge Function secrets; T-1-14 closed as user-accepted licence-risk deviation AR-2)

@@ -231,6 +231,35 @@ test('5. explicit timestamp wins and --expired signs a safe-margin old timestamp
   assert.deepEqual(expiredWithSkew, { ok: false, reason: 'expired' });
 });
 
+test('5b. explicit --timestamp is canonicalised before signing so leading zeros verify under server rules', async () => {
+  const parsed = parseFixtureCliArgs([
+    '--fixture=basic_branch_info',
+    '--url=https://project.test/functions/v1/webhook-sarvam',
+    '--timestamp=01766100000',
+  ]);
+  assert.equal(parsed.timestamp, '1766100000');
+
+  const request = await buildSignedFixtureRequest({
+    fixture: BASIC_FIXTURE,
+    secret: TEST_SECRET,
+    nowSec: NOW_SEC,
+    timestamp: '01766100000',
+    tamper: false,
+    expired: false,
+    noSignature: false,
+  });
+  assert.equal(request.timestamp, '1766100000');
+  assert.equal(request.headers['sarvam-timestamp'], '1766100000');
+  const verified = await verifySarvamSignature({
+    rawBody: request.body,
+    signature: request.headers['sarvam-signature'],
+    timestamp: request.headers['sarvam-timestamp'],
+    secret: TEST_SECRET,
+    nowSec: 1766100000,
+  });
+  assert.deepEqual(verified, { ok: true, reason: 'ok' });
+});
+
 test('6. --tamper signs the original body, sends one trailing space and fails verification as bad_signature', async () => {
   const originalBody = JSON.stringify(BASIC_FIXTURE.raw);
   const tampered = await buildSignedFixtureRequest({

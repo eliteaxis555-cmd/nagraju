@@ -167,8 +167,17 @@ export function parseFixtureCliArgs(argv: string[]): FixtureCliArgs {
   if (!url.startsWith('https://')) {
     throw new Error('Flag --url must start with https://');
   }
-  if (timestamp !== undefined && !/^\d+$/.test(timestamp)) {
-    throw new Error('Flag --timestamp must be an integer number of unix seconds');
+  if (timestamp !== undefined) {
+    if (!/^\d+$/.test(timestamp)) {
+      throw new Error('Flag --timestamp must be an integer number of unix seconds');
+    }
+    const numericTimestamp = Number(timestamp);
+    if (!Number.isFinite(numericTimestamp) || !Number.isInteger(numericTimestamp)) {
+      throw new Error('Flag --timestamp must be an integer number of unix seconds');
+    }
+    // Canonicalise (strip leading zeros) so the signed timestamp string matches
+    // the verifier's canonical integer string.
+    timestamp = String(numericTimestamp);
   }
 
   const parsed: FixtureCliArgs = {
@@ -241,9 +250,18 @@ export async function buildSignedFixtureRequest(
   const originalBody = JSON.stringify(fixture.raw);
 
   // Explicit timestamp wins; --expired only shifts the default timestamp.
+  // A decimal-integer explicit timestamp is canonicalised before signing so
+  // leading zeros cannot produce a signature over a non-canonical string.
   let timestamp: string;
   if (typeof safe.timestamp === 'string' && safe.timestamp.trim() !== '') {
-    timestamp = safe.timestamp.trim();
+    const trimmedTimestamp = safe.timestamp.trim();
+    const numericTimestamp = Number(trimmedTimestamp);
+    timestamp =
+      /^\d+$/.test(trimmedTimestamp) &&
+      Number.isFinite(numericTimestamp) &&
+      Number.isInteger(numericTimestamp)
+        ? String(numericTimestamp)
+        : trimmedTimestamp;
   } else if (safe.expired === true) {
     timestamp = String(
       Math.trunc(Number(safe.nowSec)) - EXPIRED_TIMESTAMP_MARGIN_SEC,

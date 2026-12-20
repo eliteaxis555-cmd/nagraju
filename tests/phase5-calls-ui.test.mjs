@@ -954,3 +954,215 @@ test('Calls list page renders labelled filters, lightweight RLS query, paginatio
   assert.ok(!/Bearer [A-Za-z0-9._~-]{10,}/.test(source));
   assert.ok(!/apps\.sarvam\.ai/.test(source));
 });
+
+// ---------------------------------------------------------------------------
+// Task 3 - Call page static contract
+// ---------------------------------------------------------------------------
+
+test('Call page loads masked row/ticket/catalog, renders blocks and guards states accessibly', () => {
+  const source = read('src/app/call/page.jsx');
+
+  assert.ok(source.includes("'use client'"));
+  assert.ok(source.includes('Suspense'));
+  assert.ok(source.includes('useSearchParams'));
+  assert.ok(source.includes("const id = searchParams.get('id') || '';"));
+  assert.match(source, /<Suspense[\s\S]*<CallView\s*\/>[\s\S]*<\/Suspense>/);
+  assert.ok(source.includes('from \'../../lib/session-context.jsx\''));
+  assert.ok(source.includes('from \'../../lib/session.mjs\''));
+  assert.ok(source.includes('getBrowserConfig'));
+  assert.ok(source.includes('invokeDashboardFunction'));
+  assert.ok(source.includes('formatIst('));
+  assert.ok(source.includes('comparisonSummary'));
+  assert.ok(source.includes('formatExtractedAnswers'));
+  assert.ok(source.includes('formatTranscriptTurns'));
+  assert.ok(source.includes('buildRecordingRequest('));
+  assert.ok(source.includes('useLiveRefresh(client, [\'calls\', \'tickets\'],'));
+  assert.ok(source.includes('can('));
+  assert.ok(source.includes('recording-stream'));
+
+  // Reads: single masked row incl. transcript, linked ticket, publishable catalog rows.
+  assert.ok(source.includes('v_calls_masked'));
+  assert.ok(source.includes('catalog_items'));
+  assert.ok(source.includes("from('tickets')"));
+  assert.ok(!/from\('calls'\)/.test(source), 'must read the masked view, not the calls base table');
+  for (const field of [
+    'transcript',
+    'human_override',
+    'review_flags',
+    'starred_for_archive',
+    'transfer_answered',
+    'catalog_version',
+    'quoted_items',
+    'billed_minutes',
+    'charge',
+    'ticket_id',
+  ]) {
+    assert.ok(source.includes(field), `call page query/select contract must reference ${field}`);
+  }
+  for (const field of [
+    'price_unit',
+    'price_approx',
+    'needs_confirmation',
+    'active',
+    'needs_confirmation',
+  ]) {
+    assert.ok(source.includes(field), `catalog_items select must reference ${field}`);
+  }
+  assert.ok(source.includes('.eq(\'id\', id)'));
+  assert.ok(source.includes('call.transcript'));
+  assert.ok(source.includes('call.phone_e164 || \'—\''));
+
+  // Sections and copy.
+  for (const text of [
+    'Back to calls',
+    'Call — ',
+    'Caller',
+    'Started',
+    'Ended',
+    'Duration',
+    'Direction',
+    'Cost',
+    'formatCurrencyINR',
+    'Catalog version',
+    'Review flags',
+    'Recording',
+    'Play recording',
+    'Stop',
+    'No recording is available for this call.',
+    'You do not have access to call audio.',
+    'Could not load the recording. Try again.',
+    'Transcript',
+    'No transcript available.',
+    'Extracted answers',
+    'Quoted vs published list',
+    'Quoted by agent',
+    'Published list (current confirmed catalog)',
+    'Catalog version in force',
+    'No quoted items recorded.',
+    'No matching published catalog rows.',
+    'Match',
+    'Mismatch',
+    'No quote',
+    'quoted_mismatch flagged',
+    'Quoted amount is not on the published list.',
+    'Quoted item is unconfirmed or has no unit.',
+    'Confirmed',
+    'Unconfirmed',
+    'Unit missing',
+    'Inactive',
+    'current confirmed catalog',
+    'No auto-correction is applied.',
+    'Linked ticket',
+    'No linked ticket.',
+    'T-',
+    'padStart(4, \'0\')',
+    '/tickets',
+    'Staff actions',
+    'Viewer accounts are read-only.',
+    'Correct outcome',
+    'Choose outcome',
+    'CALL_OUTCOMES',
+    'Reason (optional)',
+    'Save outcome',
+    'Transfer answered?',
+    'Not a transferred call.',
+    'Star for archive',
+    'Remove star',
+    'aria-pressed',
+    'Recorded overrides',
+    'Outcome corrected:',
+    'Transfer answered:',
+    'human_override',
+    'No call selected.',
+    'Call not found.',
+    'Loading call…',
+    'Retry',
+    'role="status"',
+    'role="alert"',
+    '/contacts?id=',
+    '/calls',
+  ]) {
+    assert.ok(source.includes(text), `call page must contain ${text}`);
+  }
+  assert.ok(source.includes('htmlFor="call-outcome-select"'));
+  assert.ok(source.includes('htmlFor="call-outcome-reason"'));
+  assert.ok(source.includes('maxLength={500}'));
+
+  // Transcript rendered as safe text nodes only.
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
+  assert.ok(source.includes('turn.displayText'));
+  assert.ok(source.includes('turn.secondaryText'));
+
+  // Audio: role-gated on-demand GET via buildRecordingRequest -> blob -> object URL,
+  // revoked on Stop/unmount, viewer disabled control with explanation and no fetch.
+  assert.ok(source.includes("can(profile?.role, 'streamAudio')"));
+  assert.ok(source.includes("can(profile?.role, 'reviewCalls')"));
+  assert.ok(source.includes('const { data } = await client.auth.getSession();'));
+  assert.ok(source.includes('data?.session?.access_token'));
+  assert.ok(source.includes('buildRecordingRequest({'));
+  assert.ok(source.includes('accessToken,'));
+  assert.match(source, /fetch\(request\.url,\s*\{\s*method:\s*'GET',\s*headers:\s*request\.headers,?\s*\}\)/);
+  assert.ok(!source.includes('body:'), 'audio fetch must not send a body');
+  assert.ok(source.includes('.blob()'));
+  assert.ok(source.includes('URL.createObjectURL(blob)'));
+  assert.ok(source.includes('URL.revokeObjectURL('));
+  assert.ok(source.includes('onClick={stopAudio}'));
+  assert.ok(source.includes('<audio controls autoPlay src={audioUrl} />'));
+  assert.match(source, /return \(\) => \{[\s\S]*URL\.revokeObjectURL\(audioUrlRef\.current\)/);
+  assert.ok(source.includes('disabled={audioStatus === \'loading\'}'));
+  assert.match(source, /<button[^>]*disabled[^>]*>\s*Play recording\s*<\/button>/);
+  assert.ok(source.includes('Audio is available to staff roles'));
+  assert.ok(source.includes('Viewer accounts see masked phone numbers.'));
+
+  // Staff actions: enum outcomes, transfer yes/no, star toggle and call-review only.
+  for (const text of [
+    "'correct_outcome'",
+    "'transfer_answered'",
+    "'star'",
+    "'unstar'",
+    "invokeDashboardFunction(client, 'call-review',",
+    'reason: trimmedReason ? trimmedReason : null',
+    'Choose an outcome.',
+    'You do not have permission to change this call.',
+    'This call no longer exists.',
+    'Could not save the change. Try again.',
+    'aria-pressed={call.transfer_answered === true}',
+    'aria-pressed={call.transfer_answered === false}',
+    'aria-pressed={Boolean(call.starred_for_archive)}',
+    'disabled={savingAction !== null}',
+    'formatIst(call.human_override.outcome.at)',
+  ]) {
+    assert.ok(source.includes(text), `call page staff actions must contain ${text}`);
+  }
+  assert.ok(source.includes('transfer_answered: true'));
+  assert.ok(source.includes('transfer_answered: false'));
+  assert.ok(source.includes('outcome: outcomeValue'));
+  assert.ok(source.includes('call_id: call.id'));
+
+  // Viewer masking relies only on the SQL view; never mask/mangle in React.
+  assert.ok(!/\.slice\(-4\)/.test(source));
+  assert.ok(!source.includes('***'));
+  assert.ok(!/mask_phone|maskPhone/.test(source));
+
+  // Hygiene: no writes, logging, storage, secrets, direct Sarvam calls, signed URLs,
+  // timezone-local formatting or HTML injection. Uses next/link for navigation.
+  assert.ok(!/console\s*\./.test(source), 'no console logging');
+  assert.ok(!source.includes('localStorage'));
+  assert.ok(!source.includes('sessionStorage'));
+  assert.ok(!source.includes('indexedDB'));
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
+  assert.ok(!/\.(insert|update|delete|upsert|rpc)\(/.test(source), 'no direct table writes or rpc');
+  assert.ok(!/service_role/i.test(source));
+  assert.ok(!source.includes("'use server'"));
+  assert.ok(!/cookies\s*\(/.test(source));
+  assert.ok(!source.includes('toLocaleString('));
+  assert.ok(!/SUPABASE_SERVICE_ROLE_KEY|SARVAM_API_KEY|TOOL_SECRET|CRON_SECRET/.test(source));
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/Bearer [A-Za-z0-9._~-]{10,}/.test(source));
+  assert.ok(!/apps\.sarvam\.ai/.test(source));
+  assert.ok(!/createSignedUrl|signed[_ ]?url/i.test(source));
+  assert.ok(!source.includes('type="password"'));
+  assert.ok(source.includes("from 'next/link'"));
+  assert.ok(source.includes('<Link '));
+});

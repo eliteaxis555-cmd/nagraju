@@ -942,6 +942,20 @@ test('Contacts page renders states, profile, timeline, score panel and role-gate
   assert.ok(source.includes('Note added.'));
 });
 
+test('Contacts page separates initial loading from background refresh without unmounting the detail view', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes('const listLoadedRef = useRef(false);'));
+  assert.ok(source.includes('const detailLoadedIdRef = useRef(\'\');'));
+  assert.match(source, /const initial = !listLoadedRef\.current;\s*if \(initial\) \{\s*setLoading\(true\);/);
+  assert.match(
+    source,
+    /const initial = detailLoadedIdRef\.current !== contactId;\s*if \(initial\) \{\s*setLoading\(true\);/,
+  );
+  assert.equal((source.match(/setLoading\(true\)/g) || []).length, 2);
+  assert.ok(source.includes('listLoadedRef.current = true;'));
+  assert.ok(source.includes('detailLoadedIdRef.current = contactId;'));
+});
+
 test('Contacts page reads masked views only, renders view phone without client masking and stays write-free', () => {
   const source = read('src/app/contacts/page.jsx');
   assert.ok(source.includes('useDashboardSession'));

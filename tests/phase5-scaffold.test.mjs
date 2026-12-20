@@ -1157,6 +1157,18 @@ test('Today page renders loading, error/Retry, empty and low-balance/SLA conditi
   assert.ok(!source.includes('error.message'));
 });
 
+test('Today page separates initial loading from background Realtime refresh', () => {
+  const source = read('src/app/page.jsx');
+  assert.ok(source.includes('const loadedRef = useRef(false);'));
+  assert.match(
+    source,
+    /const initial = !loadedRef\.current;\s*if \(initial\) \{\s*setLoading\(true\);/,
+  );
+  assert.equal((source.match(/setLoading\(true\)/g) || []).length, 1);
+  assert.ok(source.includes('loadedRef.current = true;'));
+  assert.ok(source.includes("useLiveRefresh(client, ['calls', 'tickets', 'followups', 'wallet_entries'], load)"));
+});
+
 test('Today page and globals.css keep write-free, secret-free, static-export-safe hygiene', () => {
   const source = read('src/app/page.jsx');
   assert.ok(!source.includes('console.'));

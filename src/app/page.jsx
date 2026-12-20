@@ -141,12 +141,16 @@ export default function TodayPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const requestSeqRef = useRef(0);
+  const loadedRef = useRef(false);
 
   const load = useCallback(async () => {
     if (!client || status !== 'active') return;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
-    setLoading(true);
+    const initial = !loadedRef.current;
+    if (initial) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const now = new Date();
@@ -195,11 +199,14 @@ export default function TodayPage() {
         { now: new Date() },
       );
       setView(nextView);
+      loadedRef.current = true;
       setLoading(false);
     } catch {
       if (seq !== requestSeqRef.current) return;
-      setLoading(false);
-      setError('Could not load Today. Please try again.');
+      if (!loadedRef.current) {
+        setLoading(false);
+        setError('Could not load Today. Please try again.');
+      }
     }
   }, [client, status]);
 

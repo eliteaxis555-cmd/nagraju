@@ -45,12 +45,15 @@ function CallsView() {
   const requestSeqRef = useRef(0);
 
   const load = useCallback(
-    async (pageIndex, filters) => {
+    async (pageIndex, filters, options = {}) => {
       if (!client || status !== 'active') return;
       const seq = requestSeqRef.current + 1;
       requestSeqRef.current = seq;
-      setLoading(true);
-      setError('');
+      const background = Boolean(options && options.background === true);
+      if (!background) {
+        setLoading(true);
+        setError('');
+      }
       try {
         const spec = buildCallListQuerySpec(filters);
         let query = client.from('v_calls_masked').select(spec.columnList);
@@ -76,13 +79,16 @@ function CallsView() {
         const fetched = Array.isArray(result?.data) ? result.data : [];
         setRows(fetched.slice(0, PAGE_SIZE));
         setHasMore(fetched.length > PAGE_SIZE);
+        setError('');
         setLoading(false);
       } catch {
         if (seq !== requestSeqRef.current) return;
-        setRows([]);
-        setHasMore(false);
-        setLoading(false);
-        setError('Could not load calls. Try again.');
+        if (!background) {
+          setRows([]);
+          setHasMore(false);
+          setLoading(false);
+          setError('Could not load calls. Try again.');
+        }
       }
     },
     [client, status],
@@ -100,7 +106,7 @@ function CallsView() {
     };
   }, []);
 
-  useLiveRefresh(client, ['calls'], () => load(page, applied));
+  useLiveRefresh(client, ['calls'], () => load(page, applied, { background: true }));
 
   const handleDraftChange = (event) => {
     const { name, value } = event.target;

@@ -955,6 +955,32 @@ test('Calls list page renders labelled filters, lightweight RLS query, paginatio
   assert.ok(!/apps\.sarvam\.ai/.test(source));
 });
 
+test('Calls list background Realtime refresh keeps rows mounted without blocking loading', () => {
+  const source = read('src/app/calls/page.jsx');
+  assert.ok(source.includes('async (pageIndex, filters, options = {}) => {'));
+  assert.match(
+    source,
+    /const background = Boolean\(options && options\.background === true\);\s*if \(!background\) \{\s*setLoading\(true\);/,
+  );
+  assert.ok(source.includes("useLiveRefresh(client, ['calls'], () => load(page, applied, { background: true }))"));
+  assert.equal((source.match(/setLoading\(true\)/g) || []).length, 1);
+});
+
+test('Call page keeps audio and rendered call content mounted during background refresh', () => {
+  const source = read('src/app/call/page.jsx');
+  assert.ok(source.includes('const loadedRef = useRef(false);'));
+  assert.match(
+    source,
+    /const initial = !loadedRef\.current;\s*if \(initial\) \{\s*setLoading\(true\);/,
+  );
+  assert.equal((source.match(/setLoading\(true\)/g) || []).length, 1);
+  assert.ok(source.includes('loadedRef.current = true;'));
+  assert.match(source, /useEffect\(\(\) => \{\s*loadedRef\.current = false;[\s\S]*?setLoading\(Boolean\(id\)\);[\s\S]*?\}, \[id\]\);/);
+  assert.ok(source.includes("useLiveRefresh(client, ['calls', 'tickets'], () => load())"));
+  assert.ok(source.includes('<audio controls autoPlay src={audioUrl} />'));
+  assert.ok(!/if \(loading\)\s*\{\s*return[\s\S]{0,160}setAudio/.test(source));
+});
+
 // ---------------------------------------------------------------------------
 // Task 3 - Call page static contract
 // ---------------------------------------------------------------------------

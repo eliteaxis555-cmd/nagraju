@@ -71,12 +71,17 @@ function ContactsView() {
   const [eraseReason, setEraseReason] = useState('');
   const [eraseConfirm, setEraseConfirm] = useState(false);
   const requestSeqRef = useRef(0);
+  const listLoadedRef = useRef(false);
+  const detailLoadedIdRef = useRef('');
 
   const loadRecent = useCallback(async () => {
     if (!client || status !== 'active') return;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
-    setLoading(true);
+    const initial = !listLoadedRef.current;
+    if (initial) {
+      setLoading(true);
+    }
     setError('');
     setNotFound(false);
     try {
@@ -88,11 +93,14 @@ function ContactsView() {
       if (seq !== requestSeqRef.current) return;
       if (queryError) throw new Error('load_failed');
       setRecent(Array.isArray(data) ? data : []);
+      listLoadedRef.current = true;
       setLoading(false);
     } catch {
       if (seq !== requestSeqRef.current) return;
-      setLoading(false);
-      setError('Could not load contacts. Try again.');
+      if (!listLoadedRef.current) {
+        setLoading(false);
+        setError('Could not load contacts. Try again.');
+      }
     }
   }, [client, status]);
 
@@ -100,7 +108,10 @@ function ContactsView() {
     if (!client || status !== 'active' || !contactId) return;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
-    setLoading(true);
+    const initial = detailLoadedIdRef.current !== contactId;
+    if (initial) {
+      setLoading(true);
+    }
     setError('');
     setNotFound(false);
     try {
@@ -151,6 +162,7 @@ function ContactsView() {
       if (contactRes?.error) throw new Error('load_failed');
       if (!contactRes?.data) {
         setContact(null);
+        detailLoadedIdRef.current = contactId;
         setLoading(false);
         setNotFound(true);
         return;
@@ -170,11 +182,14 @@ function ContactsView() {
       setNotes(Array.isArray(notesRes?.data) ? notesRes.data : []);
       setFollowups(Array.isArray(followupsRes?.data) ? followupsRes.data : []);
       setLockAudit(Array.isArray(auditRes?.data) ? auditRes.data : []);
+      detailLoadedIdRef.current = contactId;
       setLoading(false);
     } catch {
       if (seq !== requestSeqRef.current) return;
-      setLoading(false);
-      setError('Could not load this contact. Try again.');
+      if (detailLoadedIdRef.current !== contactId) {
+        setLoading(false);
+        setError('Could not load this contact. Try again.');
+      }
     }
   }, [client, status, contactId, profile?.id, profile?.role]);
 

@@ -52,6 +52,7 @@ function CallView() {
   const [outcomeReason, setOutcomeReason] = useState('');
   const requestSeqRef = useRef(0);
   const audioUrlRef = useRef('');
+  const loadedRef = useRef(false);
 
   const load = useCallback(async () => {
     const seq = requestSeqRef.current + 1;
@@ -66,9 +67,12 @@ function CallView() {
       return;
     }
     if (!client) return;
-    setLoading(true);
-    setError('');
-    setNotFound(false);
+    const initial = !loadedRef.current;
+    if (initial) {
+      setLoading(true);
+      setError('');
+      setNotFound(false);
+    }
     try {
       const callResult = await client
         .from('v_calls_masked')
@@ -84,6 +88,7 @@ function CallView() {
         setCall(null);
         setTicket(null);
         setCatalogRows([]);
+        loadedRef.current = true;
         setNotFound(true);
         setLoading(false);
         return;
@@ -118,17 +123,30 @@ function CallView() {
       setCall(callData);
       setTicket(ticketData);
       setCatalogRows(catalogData);
+      loadedRef.current = true;
       setNotFound(false);
       setLoading(false);
     } catch {
       if (seq !== requestSeqRef.current) return;
-      setCall(null);
-      setTicket(null);
-      setCatalogRows([]);
-      setLoading(false);
-      setError('Could not load this call. Try again.');
+      if (!loadedRef.current) {
+        setCall(null);
+        setTicket(null);
+        setCatalogRows([]);
+        setLoading(false);
+        setError('Could not load this call. Try again.');
+      }
     }
   }, [id, client]);
+
+  useEffect(() => {
+    loadedRef.current = false;
+    setCall(null);
+    setTicket(null);
+    setCatalogRows([]);
+    setError('');
+    setNotFound(false);
+    setLoading(Boolean(id));
+  }, [id]);
 
   useEffect(() => {
     load();

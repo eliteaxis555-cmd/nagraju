@@ -68,7 +68,7 @@ function TicketActions({ client, profile, ticket, onChanged, onNotice, onError }
     setStatusChoice('');
     setOutcome('');
     setResolutionNote('');
-  }, [ticket.status]);
+  }, [ticket.id, ticket.status]);
 
   if (options.length === 0) return null;
 
@@ -287,12 +287,16 @@ export default function TicketsPage() {
   const [notice, setNotice] = useState(null);
   const [actionError, setActionError] = useState(null);
   const requestSeqRef = useRef(0);
+  const loadedRef = useRef(false);
 
   const load = useCallback(async () => {
     if (!client || status !== 'active') return;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
-    setLoading(true);
+    const initial = !loadedRef.current;
+    if (initial) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const ticketsQuery = client
@@ -327,14 +331,17 @@ export default function TicketsPage() {
       setTickets(ticketsRes?.data ?? []);
       setProfiles(profilesRes?.data ?? []);
       setAlerts(alertsRes?.data ?? []);
+      loadedRef.current = true;
       setLoading(false);
     } catch {
       if (seq !== requestSeqRef.current) return;
-      setTickets([]);
-      setProfiles([]);
-      setAlerts([]);
-      setLoading(false);
-      setError('Could not load tickets. Try again.');
+      if (!loadedRef.current) {
+        setTickets([]);
+        setProfiles([]);
+        setAlerts([]);
+        setLoading(false);
+        setError('Could not load tickets. Try again.');
+      }
     }
   }, [client, profile?.id, profile?.role, status]);
 

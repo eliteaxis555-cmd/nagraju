@@ -751,6 +751,24 @@ test('Tickets page renders board and list views, type filter, estimate details, 
   assert.ok(!source.includes('error.message'));
 });
 
+test('Tickets page separates initial loading from background Realtime refresh and preserves action forms', () => {
+  const source = read('src/app/tickets/page.jsx');
+  assert.ok(source.includes('const loadedRef = useRef(false);'));
+  assert.match(
+    source,
+    /const initial = !loadedRef\.current;\s*if \(initial\) \{\s*setLoading\(true\);/,
+  );
+  assert.equal((source.match(/setLoading\(true\)/g) || []).length, 1);
+  assert.ok(source.includes('loadedRef.current = true;'));
+  assert.match(
+    source,
+    /useEffect\(\(\) => \{\s*setStatusChoice\(''\);\s*setOutcome\(''\);\s*setResolutionNote\(''\);\s*\}, \[ticket\.id, ticket\.status\]\);/,
+  );
+  assert.ok(!source.includes('[ticket]'));
+  assert.match(source, /<article key=\{ticket\.id\} className="card">[\s\S]*<TicketActions/);
+  assert.ok(source.includes('useLiveRefresh(client, [\'tickets\'], load)'));
+});
+
 test('Tickets read view stays write-free, read-only-safe and free of logging, storage, secrets, search and assignment controls', () => {
   const source = read('src/app/tickets/page.jsx');
   for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {

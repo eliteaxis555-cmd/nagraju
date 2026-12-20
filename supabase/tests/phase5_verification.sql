@@ -1359,13 +1359,16 @@ end
 $$;
 
 -- ----------------------------------------------------------------------------
--- 8. review_call: outcome correction + override merge, transfer answered
---    true/false, star/unstar, idempotence, audit, validation and roles.
+-- 8. review_call: outcome correction + derived transferred recompute/clear
+--    (to/from transferred, CALL_TRANSFER end_reason), transfer_answered
+--    guard/persistence, star/unstar, idempotence, audit, validation and roles.
 -- Expected output: PASS notices for valid/invalid outcome, merged
--- human_override fields (value/previous/reason/by/at), call_outcome_override/
--- call_transfer_answered/call_star audit rows and idempotent repeats,
--- transfer_answered null invalid_payload, viewer/inactive forbidden_actor,
--- call_not_found, invalid_reason over 500 chars and invalid_action.
+-- human_override fields (value/previous/reason/by/at), derived transferred
+-- update and transfer_answered clearing, call_not_transferred guard,
+-- call_outcome_override/call_transfer_answered/call_star audit rows and
+-- idempotent repeats, transfer_answered null invalid_payload, viewer/inactive
+-- forbidden_actor, call_not_found, invalid_reason over 500 chars and
+-- invalid_action.
 -- ----------------------------------------------------------------------------
 do $$
 declare
@@ -1377,6 +1380,12 @@ declare
 begin
   execute $q$insert into public.calls (id, interaction_id, direction, phone_e164, outcome, transferred, starred_for_archive, summary)
     values ('00000000-0000-4000-8000-000000000520', 'synthetic-phase5-review-call-1', 'inbound', '+919000000056', 'info_given', true, false, 'Synthetic review call summary')$q$;
+  execute $q$insert into public.calls (id, interaction_id, direction, phone_e164, outcome, transferred, end_reason, starred_for_archive, summary)
+    values ('00000000-0000-4000-8000-000000000522', 'synthetic-phase5-review-call-2', 'inbound', '+919000000057', 'transferred', true, 'CALL_TRANSFER', false, 'Synthetic transferred review call')$q$;
+  execute $q$insert into public.calls (id, interaction_id, direction, phone_e164, outcome, transferred, starred_for_archive, summary)
+    values ('00000000-0000-4000-8000-000000000523', 'synthetic-phase5-review-call-3', 'inbound', '+919000000058', 'info_given', false, false, 'Synthetic to-transferred review call')$q$;
+  execute $q$insert into public.calls (id, interaction_id, direction, phone_e164, outcome, transferred, transfer_answered, starred_for_archive, summary)
+    values ('00000000-0000-4000-8000-000000000524', 'synthetic-phase5-review-call-4', 'inbound', '+919000000059', 'transferred', true, true, false, 'Synthetic away-from-transferred review call')$q$;
 
   v_raised := false;
   v_err := null;
@@ -1410,6 +1419,8 @@ begin
   if coalesce((v_res->>'ok')::boolean, false)
      and coalesce((v_res->>'changed')::boolean, false)
      and v_res->'call'->>'outcome' = 'callback_requested'
+     and (v_res->'call'->>'transferred')::boolean is false
+     and jsonb_typeof(v_res->'call'->'transfer_answered') = 'null'
      and v_res->'call'->'human_override'->'outcome'->>'value' = 'callback_requested'
      and v_res->'call'->'human_override'->'outcome'->>'previous' = 'info_given'
      and v_res->'call'->'human_override'->'outcome'->>'reason' = 'Synthetic outcome reason'
@@ -1422,6 +1433,7 @@ begin
 
   select * into v_call from public.calls where id = '00000000-0000-4000-8000-000000000520';
   if v_call.outcome = 'callback_requested'
+     and v_call.transferred is false
      and v_call.human_override->'outcome'->>'value' = 'callback_requested' then
     raise notice 'PASS: review_call persists corrected outcome and human_override on calls row';
   else
@@ -1467,8 +1479,107 @@ begin
     raise exception 'FAIL: outcome override audit count wrong (%)', v_count;
   end if;
 
+  -- Correcting away from transferred while end_reason says CALL_TRANSFER keeps
+  -- the derived transferred flag true (522 starts outcome=transferred, end_reason=CALL_TRANSFER).
   v_res := public.review_call(
-    '00000000-0000-4000-8000-000000000520'::uuid,
+    '00000000-0000-4000-8000-000000000522'::uuid,
+    '00000000-0000-4000-8000-000000000502'::uuid,
+    'correct_outcome',
+    'callback_requested',
+    null,
+    'Synthetic call transfer end reason outcome'
+  );
+  if coalesce((v_res->>'changed')::boolean, false)
+     and v_res->'call'->>'outcome' = 'callback_requested'
+     and (v_res->'call'->>'transferred')::boolean is true
+     and v_res->'call'->'human_override'->'outcome'->>'value' = 'callback_requested'
+     and v_res->'call'->'human_override'->'outcome'->>'previous' = 'transferred' then
+    raise notice 'PASS: review_call correct_outcome with CALL_TRANSFER end_reason keeps transferred true';
+  else
+    raise exception 'FAIL: correct_outcome with CALL_TRANSFER end_reason wrong (%)', v_res;
+  end if;
+  select * into v_call from public.calls where id = '00000000-0000-4000-8000-000000000522';
+  if v_call.outcome = 'callback_requested' and v_call.transferred is true then
+    raise notice 'PASS: review_call persists transferred true when end_reason is CALL_TRANSFER';
+  else
+    raise exception 'FAIL: CALL_TRANSFER persistence wrong (%)', to_jsonb(v_call);
+  end if;
+
+  -- Correcting an outcome to transferred sets derived transferred=true.
+  v_res := public.review_call(
+    '00000000-0000-4000-8000-000000000523'::uuid,
+    '00000000-0000-4000-8000-000000000502'::uuid,
+    'correct_outcome',
+    'transferred',
+    null,
+    'Synthetic to transferred reason'
+  );
+  if coalesce((v_res->>'changed')::boolean, false)
+     and v_res->'call'->>'outcome' = 'transferred'
+     and (v_res->'call'->>'transferred')::boolean is true
+     and jsonb_typeof(v_res->'call'->'transfer_answered') = 'null' then
+    raise notice 'PASS: review_call correct_outcome to transferred sets derived transferred true';
+  else
+    raise exception 'FAIL: correct_outcome to transferred wrong (%)', v_res;
+  end if;
+  select * into v_call from public.calls where id = '00000000-0000-4000-8000-000000000523';
+  if v_call.outcome = 'transferred' and v_call.transferred is true then
+    raise notice 'PASS: review_call persists transferred true after correcting outcome to transferred';
+  else
+    raise exception 'FAIL: to-transferred persistence wrong (%)', to_jsonb(v_call);
+  end if;
+
+  -- Correcting away from transferred without CALL_TRANSFER clears transferred
+  -- and normalises transfer_answered back to null.
+  v_res := public.review_call(
+    '00000000-0000-4000-8000-000000000524'::uuid,
+    '00000000-0000-4000-8000-000000000502'::uuid,
+    'correct_outcome',
+    'callback_requested',
+    null,
+    'Synthetic away reason'
+  );
+  if coalesce((v_res->>'changed')::boolean, false)
+     and v_res->'call'->>'outcome' = 'callback_requested'
+     and (v_res->'call'->>'transferred')::boolean is false
+     and jsonb_typeof(v_res->'call'->'transfer_answered') = 'null' then
+    raise notice 'PASS: review_call correct_outcome away from transferred clears transferred and transfer_answered';
+  else
+    raise exception 'FAIL: correct_outcome away from transferred wrong (%)', v_res;
+  end if;
+  select * into v_call from public.calls where id = '00000000-0000-4000-8000-000000000524';
+  if v_call.outcome = 'callback_requested'
+     and v_call.transferred is false
+     and v_call.transfer_answered is null then
+    raise notice 'PASS: review_call persists cleared transferred and transfer_answered on calls row';
+  else
+    raise exception 'FAIL: away-from-transferred persistence wrong (%)', to_jsonb(v_call);
+  end if;
+
+  -- Non-transferred calls cannot set transfer_answered.
+  v_raised := false;
+  v_err := null;
+  begin
+    perform public.review_call(
+      '00000000-0000-4000-8000-000000000524'::uuid,
+      '00000000-0000-4000-8000-000000000502'::uuid,
+      'transfer_answered',
+      null,
+      true,
+      null
+    );
+  exception when others then
+    v_raised := true;
+    v_err := sqlerrm;
+  end;
+  if v_raised and v_err = 'call_not_transferred' then
+    raise notice 'PASS: review_call rejects transfer_answered on a non-transferred call with call_not_transferred';
+  else
+    raise exception 'FAIL: non-transferred transfer_answered expected call_not_transferred (raised=%, err=%)', v_raised, v_err;
+  end if;
+
+  v_res := public.review_call(
+    '00000000-0000-4000-8000-000000000522'::uuid,
     '00000000-0000-4000-8000-000000000502'::uuid,
     'transfer_answered',
     null,
@@ -1487,7 +1598,7 @@ begin
   end if;
 
   v_res := public.review_call(
-    '00000000-0000-4000-8000-000000000520'::uuid,
+    '00000000-0000-4000-8000-000000000522'::uuid,
     '00000000-0000-4000-8000-000000000502'::uuid,
     'transfer_answered',
     null,
@@ -1502,7 +1613,7 @@ begin
   select count(*)::int into v_count
     from public.audit_log a
    where a.action = 'call_transfer_answered'
-     and a.entity_id = '00000000-0000-4000-8000-000000000520';
+     and a.entity_id = '00000000-0000-4000-8000-000000000522';
   if v_count = 1 then
     raise notice 'PASS: call_transfer_answered audit written once';
   else
@@ -1510,7 +1621,7 @@ begin
   end if;
 
   v_res := public.review_call(
-    '00000000-0000-4000-8000-000000000520'::uuid,
+    '00000000-0000-4000-8000-000000000522'::uuid,
     '00000000-0000-4000-8000-000000000502'::uuid,
     'transfer_answered',
     null,
@@ -1528,7 +1639,7 @@ begin
   select count(*)::int into v_count
     from public.audit_log a
    where a.action = 'call_transfer_answered'
-     and a.entity_id = '00000000-0000-4000-8000-000000000520'
+     and a.entity_id = '00000000-0000-4000-8000-000000000522'
      and a.after->>'transfer_answered' = 'false'
      and a.after->>'reason' = 'Synthetic transfer retry reason';
   if v_count = 1 then
@@ -1541,7 +1652,7 @@ begin
   v_err := null;
   begin
     perform public.review_call(
-      '00000000-0000-4000-8000-000000000520'::uuid,
+      '00000000-0000-4000-8000-000000000522'::uuid,
       '00000000-0000-4000-8000-000000000502'::uuid,
       'transfer_answered',
       null,

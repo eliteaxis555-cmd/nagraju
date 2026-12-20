@@ -1186,6 +1186,8 @@ test('Call page loads masked row/ticket/catalog, renders blocks and guards state
     'Choose an outcome.',
     'You do not have permission to change this call.',
     'This call no longer exists.',
+    'Only a transferred call can be marked answered.',
+    'call_not_transferred',
     'Could not save the change. Try again.',
     'aria-pressed={call.transfer_answered === true}',
     'aria-pressed={call.transfer_answered === false}',

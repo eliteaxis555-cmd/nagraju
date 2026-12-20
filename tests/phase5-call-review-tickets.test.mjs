@@ -584,6 +584,7 @@ test('10. call-review maps store failure codes to fixed safe responses', async (
   const expected = {
     call_not_found: [404, 'call_not_found'],
     forbidden_actor: [403, 'forbidden'],
+    call_not_transferred: [400, 'call_not_transferred'],
     invalid_outcome: [400, 'invalid_outcome'],
     invalid_action: [400, 'invalid_action'],
     invalid_reason: [400, 'invalid_reason'],

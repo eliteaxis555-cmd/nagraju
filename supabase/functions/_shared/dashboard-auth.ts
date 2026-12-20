@@ -109,6 +109,7 @@ const INVALID_CODES = [
   'invalid_status',
   'invalid_ticket_transition',
   'invalid_ticket_close',
+  'call_not_transferred',
 ];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

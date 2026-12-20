@@ -273,6 +273,7 @@ test('7. mapRpcErrorToResponse maps known error codes and sanitises unknown erro
     invalid_status: [400, 'invalid_status'],
     invalid_ticket_transition: [400, 'invalid_ticket_transition'],
     invalid_ticket_close: [400, 'invalid_ticket_close'],
+    call_not_transferred: [400, 'call_not_transferred'],
   };
 
   for (const [code, [status, error]] of Object.entries(expected)) {
@@ -309,6 +310,7 @@ test('8. mapStoreFailure maps known codes and hides unknown/transport codes', as
     invalid_status: [400, 'invalid_status'],
     invalid_ticket_transition: [400, 'invalid_ticket_transition'],
     invalid_ticket_close: [400, 'invalid_ticket_close'],
+    call_not_transferred: [400, 'call_not_transferred'],
   };
 
   for (const [code, [status, error]] of Object.entries(expected)) {
@@ -680,6 +682,7 @@ test('13. createSupabaseDashboardStore maps known error codes and sanitises unkn
     'invalid_status',
     'invalid_ticket_transition',
     'invalid_ticket_close',
+    'call_not_transferred',
   ];
 
   for (const code of knownErrors) {
@@ -829,6 +832,7 @@ test('14. shared modules are pure erasable TypeScript with no env, Node/Deno imp
     'invalid_status',
     'invalid_ticket_transition',
     'invalid_ticket_close',
+    'call_not_transferred',
     'rpc_error',
     'invalid_rpc_response',
     'store_error',

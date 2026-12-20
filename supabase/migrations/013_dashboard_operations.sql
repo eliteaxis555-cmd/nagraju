@@ -792,6 +792,7 @@ as $$
 declare
   v_action text;
   v_outcome text;
+  v_transferred boolean;
   v_reason text;
   v_star boolean;
   v_now_text text;
@@ -838,13 +839,19 @@ begin
       raise exception 'invalid_outcome';
     end if;
 
-    if v_call.outcome is not distinct from v_outcome then
+    v_transferred := (v_outcome = 'transferred')
+      or lower(coalesce(v_call.end_reason, '')) = 'call_transfer';
+
+    if v_call.outcome is not distinct from v_outcome
+       and v_call.transferred is not distinct from v_transferred
+       and (v_transferred or v_call.transfer_answered is null) then
       return jsonb_build_object(
         'ok', true,
         'changed', false,
         'call', jsonb_build_object(
           'id', v_call.id,
           'outcome', v_call.outcome,
+          'transferred', v_call.transferred,
           'transfer_answered', v_call.transfer_answered,
           'starred_for_archive', v_call.starred_for_archive,
           'human_override', v_call.human_override
@@ -864,6 +871,8 @@ begin
 
     update public.calls c
        set outcome = v_outcome,
+           transferred = v_transferred,
+           transfer_answered = case when v_transferred then c.transfer_answered else null end,
            human_override = v_new_override
      where c.id = p_call_id
     returning * into v_new;
@@ -884,6 +893,7 @@ begin
       'call', jsonb_build_object(
         'id', v_new.id,
         'outcome', v_new.outcome,
+        'transferred', v_new.transferred,
         'transfer_answered', v_new.transfer_answered,
         'starred_for_archive', v_new.starred_for_archive,
         'human_override', v_new.human_override
@@ -894,6 +904,10 @@ begin
       raise exception 'invalid_payload';
     end if;
 
+    if v_call.transferred is not true then
+      raise exception 'call_not_transferred';
+    end if;
+
     if v_call.transfer_answered is not distinct from p_transfer_answered then
       return jsonb_build_object(
         'ok', true,
@@ -901,6 +915,7 @@ begin
         'call', jsonb_build_object(
           'id', v_call.id,
           'outcome', v_call.outcome,
+          'transferred', v_call.transferred,
           'transfer_answered', v_call.transfer_answered,
           'starred_for_archive', v_call.starred_for_archive,
           'human_override', v_call.human_override
@@ -940,6 +955,7 @@ begin
       'call', jsonb_build_object(
         'id', v_new.id,
         'outcome', v_new.outcome,
+        'transferred', v_new.transferred,
         'transfer_answered', v_new.transfer_answered,
         'starred_for_archive', v_new.starred_for_archive,
         'human_override', v_new.human_override
@@ -955,6 +971,7 @@ begin
         'call', jsonb_build_object(
           'id', v_call.id,
           'outcome', v_call.outcome,
+          'transferred', v_call.transferred,
           'transfer_answered', v_call.transfer_answered,
           'starred_for_archive', v_call.starred_for_archive,
           'human_override', v_call.human_override
@@ -983,6 +1000,7 @@ begin
       'call', jsonb_build_object(
         'id', v_new.id,
         'outcome', v_new.outcome,
+        'transferred', v_new.transferred,
         'transfer_answered', v_new.transfer_answered,
         'starred_for_archive', v_new.starred_for_archive,
         'human_override', v_new.human_override

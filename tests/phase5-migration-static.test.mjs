@@ -79,6 +79,7 @@ const knownErrorCodes = [
   'invalid_status',
   'invalid_ticket_transition',
   'invalid_ticket_close',
+  'call_not_transferred',
 ];
 
 const auditActions = [
@@ -294,6 +295,7 @@ test('5. migration 013 implements the publication DO block, deactivation trigger
     'invalid_status',
     'invalid_ticket_transition',
     'invalid_ticket_close',
+    'call_not_transferred',
     'contact_not_found',
     'call_not_found',
     'ticket_not_found',
@@ -458,6 +460,10 @@ test('8. verification SQL proves every function, trigger, publication, error, au
     'erase_contact deletes raw webhook_events rows for the erased interaction',
     'erase_contact deletes tool_requests rows for the erased interaction',
     'review_call correct_outcome updates outcome',
+    'review_call correct_outcome to transferred sets derived transferred true',
+    'review_call correct_outcome with CALL_TRANSFER end_reason keeps transferred true',
+    'review_call correct_outcome away from transferred clears transferred and transfer_answered',
+    'review_call rejects transfer_answered on a non-transferred call with call_not_transferred',
     'review_call transfer_answered true updates call',
     'call_star audit records star transition',
     'update_ticket rejects open -> closed with invalid_ticket_transition',

@@ -306,6 +306,8 @@ function CallView() {
           message = 'You do not have permission to change this call.';
         } else if (code === 'call_not_found') {
           message = 'This call no longer exists.';
+        } else if (code === 'call_not_transferred') {
+          message = 'Only a transferred call can be marked answered.';
         }
         setActionError(message);
       }

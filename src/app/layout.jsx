@@ -35,6 +35,24 @@ function Shell({ children }) {
   const currentPath = normalisePath(pathname);
   const onLoginRoute = currentPath === '/login' || currentPath.startsWith('/login/');
 
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [currentPath]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const firstLink = sidebarRef.current?.querySelector('a');
+    firstLink?.focus();
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [menuOpen]);
+
   if (onLoginRoute) {
     return children;
   }
@@ -60,24 +78,6 @@ function Shell({ children }) {
   const displayName = (profile && profile.full_name) || 'Staff';
   const role = (profile && profile.role) || 'viewer';
   const pageTitle = NAV_ITEMS.find((item) => isActivePath(currentPath, item.href))?.label || 'Operations';
-
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [currentPath]);
-
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-    const firstLink = sidebarRef.current?.querySelector('a');
-    firstLink?.focus();
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') {
-        setMenuOpen(false);
-        menuButtonRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [menuOpen]);
 
   const closeMenu = () => {
     setMenuOpen(false);

@@ -25,6 +25,61 @@ function isActivePath(currentPath, href) {
   return currentPath === href || currentPath.startsWith(`${href}/`);
 }
 
+const ICON_PATHS = {
+  today: (
+    <>
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5 9.5V21h14V9.5" />
+      <path d="M9 21v-6h6v6" />
+    </>
+  ),
+  calls: (
+    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z" />
+  ),
+  contacts: (
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </>
+  ),
+  tickets: (
+    <>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4V2h6v2" />
+      <path d="M9 10h6" />
+      <path d="M9 14h6" />
+      <path d="M9 18h4" />
+    </>
+  ),
+  menu: (
+    <>
+      <path d="M4 6h16" />
+      <path d="M4 12h16" />
+      <path d="M4 18h16" />
+    </>
+  ),
+};
+
+function NavIcon({ name }) {
+  return (
+    <span className="nav-icon" aria-hidden="true">
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        focusable="false"
+      >
+        {ICON_PATHS[name] || ICON_PATHS.today}
+      </svg>
+    </span>
+  );
+}
+
 function Shell({ children }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -124,9 +179,7 @@ function Shell({ children }) {
                   aria-current={active ? 'page' : undefined}
                   onClick={() => setMenuOpen(false)}
                 >
-                  <span className="nav-icon" aria-hidden="true">
-                    {item.label === 'Today' ? '⌂' : item.label === 'Calls' ? '◖' : item.label === 'Contacts' ? '◎' : '▤'}
-                  </span>
+                  <NavIcon name={item.label.toLowerCase()} />
                   {item.label}
                 </Link>
               );
@@ -158,7 +211,7 @@ function Shell({ children }) {
                 aria-controls="primary-navigation"
                 onClick={() => setMenuOpen(true)}
               >
-                <span aria-hidden="true">☰</span>
+                <NavIcon name="menu" />
               </button>
               <span className="topbar-title">{pageTitle}</span>
               <span className="topbar-divider" aria-hidden="true" />
@@ -185,9 +238,7 @@ function Shell({ children }) {
               aria-current={active ? 'page' : undefined}
               onClick={() => setMenuOpen(false)}
             >
-              <span className="nav-icon" aria-hidden="true">
-                {item.label === 'Today' ? '⌂' : item.label === 'Calls' ? '◖' : item.label === 'Contacts' ? '◎' : '▤'}
-              </span>
+              <NavIcon name={item.label.toLowerCase()} />
               {item.label}
             </Link>
           );

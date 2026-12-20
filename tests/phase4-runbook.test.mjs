@@ -305,6 +305,24 @@ test('5. runbook has the P4-01..P4-10 timed-call matrix, boundaries, hook-off pr
   assert.match(runbook, /contact-block UI[\s\S]{0,30}Phase 5|Phase 5[\s\S]{0,60}contact-block UI/i, 'contact-block UI is Phase 5');
   assert.match(runbook, /no schedule is created here/i, 'no schedule created in Phase 4');
   assert.match(runbook, /enable the hook-on version only after the timed/i, 'hook-on only after timed calls and sign-off');
+
+  // CR-04-07 wording: keep-warm body names ok:true; P4-08 does not imply VIP
+  // is emitted; Step 6 intro names both telephony and Step 5 version blockers.
+  assert.match(
+    runbook,
+    /`200`[^\n]*`ok:true`, `live_ok`, `live_status` and `latency_ms`/,
+    'keep-warm field list includes ok:true',
+  );
+  const p408Row = rows.find((cells) => cells[0] === 'P4-08');
+  assert.ok(p408Row, 'Step 6 must have a P4-08 row');
+  assert.ok(!/blocked\/VIP/i.test(p408Row[2]), 'P4-08 must not imply VIP is emitted');
+  assert.match(p408Row[2], /VIP stays in the contact bundle only and is never emitted/i);
+  assert.match(p408Row[2], /nine variables only/i);
+  assert.match(
+    step6,
+    /Phase 2 Vobiz staging number and staging deployment[\s\S]{0,400}Step 5[\s\S]{0,300}hook-probe version/i,
+    'Step 6 intro lists both the Vobiz and Step 5 version blockers',
+  );
 });
 
 test('6. runbook Step 8 results table has valid statuses, honest pending handling and all required result labels', () => {
@@ -376,6 +394,20 @@ test('6. runbook Step 8 results table has valid statuses, honest pending handlin
   assert.match(runbook, /real-phone P4 rows may remain \*\*`BLOCKED`\*\*/i, 'real-phone rows may remain BLOCKED');
   assert.match(runbook, /Never write `pass` without a reported observation/i, 'no pass without reported observation');
   assert.match(runbook, /only `Pending`, `pass`, `fail` or `BLOCKED` is allowed in the Status column/i, 'status vocabulary rule');
+
+  // CR-04-07: P4-01..P4-09 BLOCKED observations name both prerequisites, and
+  // P4-07..P4-09 specifically note the hook-probe version.
+  for (let i = 1; i <= 9; i += 1) {
+    const id = `P4-${String(i).padStart(2, '0')}`;
+    const row = rows.find((cells) => cells[1].startsWith(id));
+    assert.ok(row, `Step 8 must have a ${id} row`);
+    assert.equal(row[3], 'BLOCKED', `${id} status stays BLOCKED`);
+    assert.match(row[2], /Phase 2 Vobiz staging number\/deployment missing/i, `${id} names the Vobiz blocker`);
+    assert.match(row[2], /Step 5[\s\S]*(uncommitted|config)/i, `${id} names the Step 5 version/config blocker`);
+    if (i >= 7) {
+      assert.match(row[2], /hook-probe agent version\/hook config uncommitted/i, `${id} names the hook-probe version requirement`);
+    }
+  }
 });
 
 test('7. versions.json has exactly two valid phase 4 slots, launch is hook-off, and mixed/invalid states are rejected', () => {

@@ -11,7 +11,11 @@ import {
   buildContactTimeline,
   formatScoreWhy,
   latestScoreLockReason,
+  normaliseContactEditForm,
+  validateBlockForm,
+  validateEraseForm,
   validateNoteForm,
+  validateScoreLockForm,
 } from '../../lib/contacts.mjs';
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
 
@@ -54,6 +58,18 @@ function ContactsView() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
+  const [editForm, setEditForm] = useState({
+    name: '',
+    email: '',
+    language: '',
+    aliases: '',
+    tags: '',
+    is_vip: false,
+  });
+  const [blockReason, setBlockReason] = useState('');
+  const [scoreReason, setScoreReason] = useState('');
+  const [eraseReason, setEraseReason] = useState('');
+  const [eraseConfirm, setEraseConfirm] = useState(false);
   const requestSeqRef = useRef(0);
 
   const loadRecent = useCallback(async () => {
@@ -88,7 +104,7 @@ function ContactsView() {
     setError('');
     setNotFound(false);
     try {
-      const auditQuery = can(profile?.role, 'lockScore')
+      const auditQuery = can(profile?.role,'lockScore')
         ? client
             .from('audit_log')
             .select('id, action, before, after, created_at')
@@ -177,6 +193,18 @@ function ContactsView() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!contact) return;
+    setEditForm({
+      name: contact.name || '',
+      email: contact.email || '',
+      language: contact.language || '',
+      aliases: Array.isArray(contact.aliases) ? contact.aliases.join('\n') : '',
+      tags: Array.isArray(contact.tags) ? contact.tags.join(', ') : '',
+      is_vip: contact.is_vip === true,
+    });
+  }, [contact?.id, contact?.aliases, contact?.tags]);
+
   useLiveRefresh(client, ['calls', 'tickets', 'followups'], () => {
     if (contactId) {
       load();
@@ -232,6 +260,85 @@ function ContactsView() {
     if (ok) setNoteBody('');
   };
 
+  const submitProfileEdit = async (event) => {
+    event.preventDefault();
+    if (!contact) return;
+    const validated = normaliseContactEditForm(editForm);
+    if (!validated.ok) {
+      setNotice('');
+      setActionError(validated.error);
+      return;
+    }
+    await invokeContactAction(
+      'contacts-update',
+      { contact_id: contact.id, patch: validated.patch },
+      'Contact updated.',
+    );
+  };
+
+  const submitBlock = async () => {
+    if (!contact) return;
+    const validated = validateBlockForm({ blocked: true, reason: blockReason });
+    if (!validated.ok) {
+      setNotice('');
+      setActionError(validated.error);
+      return;
+    }
+    await invokeContactAction(
+      'contact-block',
+      { contact_id: contact.id, blocked: true, reason: validated.reason },
+      'Contact blocked.',
+    );
+  };
+
+  const submitUnblock = async () => {
+    if (!contact) return;
+    const validated = validateBlockForm({ blocked: false, reason: blockReason });
+    if (!validated.ok) {
+      setNotice('');
+      setActionError(validated.error);
+      return;
+    }
+    await invokeContactAction(
+      'contact-block',
+      { contact_id: contact.id, blocked: false, reason: null },
+      'Contact unblocked.',
+    );
+  };
+
+  const submitScoreLock = async () => {
+    if (!contact) return;
+    const action = contact.score_locked ? 'unlock' : 'lock';
+    const validated = validateScoreLockForm({ action, reason: scoreReason });
+    if (!validated.ok) {
+      setNotice('');
+      setActionError(validated.error);
+      return;
+    }
+    await invokeContactAction(
+      'lead-score-override',
+      { contact_id: contact.id, action: validated.action, reason: validated.reason },
+      contact.score_locked ? 'Score unlocked.' : 'Score locked.',
+    );
+  };
+
+  const submitErase = async (event) => {
+    event.preventDefault();
+    if (!contact) return;
+    const validated = validateEraseForm({ confirm: eraseConfirm, reason: eraseReason });
+    if (!validated.ok) {
+      setNotice('');
+      setActionError(validated.error);
+      return;
+    }
+    await invokeContactAction(
+      'contact-erase',
+      { contact_id: contact.id, reason: validated.reason },
+      'Contact erased.',
+      { navigateToList: true },
+    );
+  };
+
   if (status !== 'active') {
     return (
       <main className="page">
@@ -253,16 +360,8 @@ function ContactsView() {
           </p>
           <p className="muted">Contacts search and filters are not part of this phase.</p>
         </div>
-        {notice ? (
-          <p role="status" aria-live="polite" className="notice-ok">
-            {notice}
-          </p>
-        ) : null}
-        {actionError ? (
-          <p role="alert" className="notice-error">
-            {actionError}
-          </p>
-        ) : null}
+        {notice ? <p role="status" aria-live="polite" className="notice-ok">{notice}</p> : null}
+        {actionError ? <p role="alert" className="notice-error">{actionError}</p> : null}
         {loading ? (
           <p role="status" aria-live="polite">
             Loading contacts…
@@ -270,7 +369,7 @@ function ContactsView() {
         ) : error ? (
           <div className="notice notice-error" role="alert">
             <p>{error}</p>
-            <button type="button" className="btn" onClick={() => loadRecent()}>
+            <button type="button" className="btn" onClick={() => loadRecent()} disabled={saving}>
               Retry
             </button>
           </div>
@@ -331,16 +430,8 @@ function ContactsView() {
         </div>
         <p className="muted">Times shown in IST</p>
       </div>
-      {notice ? (
-        <p role="status" aria-live="polite" className="notice-ok">
-          {notice}
-        </p>
-      ) : null}
-      {actionError ? (
-        <p role="alert" className="notice-error">
-          {actionError}
-        </p>
-      ) : null}
+      {notice ? <p role="status" aria-live="polite" className="notice-ok">{notice}</p> : null}
+      {actionError ? <p role="alert" className="notice-error">{actionError}</p> : null}
       {loading ? (
         <p role="status" aria-live="polite">
           Loading contact…
@@ -348,7 +439,7 @@ function ContactsView() {
       ) : error ? (
         <div className="notice notice-error" role="alert">
           <p>{error}</p>
-          <button type="button" className="btn" onClick={() => load()}>
+          <button type="button" className="btn" onClick={() => load()} disabled={saving}>
             Retry
           </button>
         </div>
@@ -555,6 +646,222 @@ function ContactsView() {
               <p className="muted">Viewer accounts are read-only.</p>
             ) : null}
           </section>
+
+          {can(profile?.role, 'writeContacts') ||
+          can(profile?.role, 'blockContact') ||
+          can(profile?.role, 'lockScore') ||
+          can(profile?.role, 'eraseContact') ? (
+            <div className="stack">
+              <h2>Actions</h2>
+              {can(profile?.role, 'writeContacts') ? (
+                <section className="card" aria-labelledby="contact-edit-profile">
+                  <h3 id="contact-edit-profile" className="section-title">
+                    Edit profile
+                  </h3>
+                  <form onSubmit={submitProfileEdit} className="stack">
+                    <div className="field">
+                      <label htmlFor="edit-name">Edit name</label>
+                      <input
+                        id="edit-name"
+                        className="input"
+                        type="text"
+                        maxLength={200}
+                        value={editForm.name}
+                        onChange={(event) =>
+                          setEditForm((prev) => ({ ...prev, name: event.target.value }))
+                        }
+                        disabled={saving}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-email">Edit email</label>
+                      <input
+                        id="edit-email"
+                        className="input"
+                        type="email"
+                        maxLength={320}
+                        value={editForm.email}
+                        onChange={(event) =>
+                          setEditForm((prev) => ({ ...prev, email: event.target.value }))
+                        }
+                        disabled={saving}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-language">Edit language</label>
+                      <input
+                        id="edit-language"
+                        className="input"
+                        type="text"
+                        maxLength={40}
+                        value={editForm.language}
+                        onChange={(event) =>
+                          setEditForm((prev) => ({ ...prev, language: event.target.value }))
+                        }
+                        disabled={saving}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-aliases">
+                        Aliases (one per line or comma-separated)
+                      </label>
+                      <textarea
+                        id="edit-aliases"
+                        className="textarea"
+                        value={editForm.aliases}
+                        onChange={(event) =>
+                          setEditForm((prev) => ({ ...prev, aliases: event.target.value }))
+                        }
+                        disabled={saving}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="edit-tags">Tags (comma-separated)</label>
+                      <input
+                        id="edit-tags"
+                        className="input"
+                        type="text"
+                        value={editForm.tags}
+                        onChange={(event) =>
+                          setEditForm((prev) => ({ ...prev, tags: event.target.value }))
+                        }
+                        disabled={saving}
+                      />
+                    </div>
+                    <div className="row">
+                      <input
+                        id="edit-vip"
+                        type="checkbox"
+                        checked={editForm.is_vip}
+                        onChange={(event) =>
+                          setEditForm((prev) => ({ ...prev, is_vip: event.target.checked }))
+                        }
+                        disabled={saving}
+                      />
+                      <label htmlFor="edit-vip">VIP</label>
+                    </div>
+                    <button type="submit" className="btn btn-primary" disabled={saving}>
+                      Save profile
+                    </button>
+                  </form>
+                </section>
+              ) : null}
+
+              {can(profile?.role, 'blockContact') ? (
+                <section className="card" aria-labelledby="contact-block">
+                  <h3 id="contact-block" className="section-title">
+                    Block status
+                  </h3>
+                  {contact.blocked ? (
+                    <p>Blocked{contact.block_reason ? ` — ${contact.block_reason}` : ''}</p>
+                  ) : (
+                    <p className="muted">Not blocked.</p>
+                  )}
+                  <div className="field">
+                    <label htmlFor="block-reason">Block/unblock reason</label>
+                    <input
+                      id="block-reason"
+                      className="input"
+                      type="text"
+                      maxLength={500}
+                      value={blockReason}
+                      onChange={(event) => setBlockReason(event.target.value)}
+                      disabled={saving}
+                    />
+                  </div>
+                  {contact.blocked ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={submitUnblock}
+                      disabled={saving}
+                    >
+                      Unblock contact
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={submitBlock}
+                      disabled={saving}
+                    >
+                      Block contact
+                    </button>
+                  )}
+                </section>
+              ) : null}
+
+              {can(profile?.role, 'lockScore') ? (
+                <section className="card" aria-labelledby="contact-score-lock">
+                  <h3 id="contact-score-lock" className="section-title">
+                    Score lock
+                  </h3>
+                  <p className="muted">
+                    Locking keeps the current score; staff changes are logged in the audit log.
+                  </p>
+                  <div className="field">
+                    <label htmlFor="score-lock-reason">Score lock reason</label>
+                    <input
+                      id="score-lock-reason"
+                      className="input"
+                      type="text"
+                      maxLength={500}
+                      value={scoreReason}
+                      onChange={(event) => setScoreReason(event.target.value)}
+                      disabled={saving}
+                    />
+                  </div>
+                  <button type="button" className="btn" onClick={submitScoreLock} disabled={saving}>
+                    {contact.score_locked ? 'Unlock score' : 'Lock score'}
+                  </button>
+                </section>
+              ) : null}
+
+              {can(profile?.role, 'eraseContact') ? (
+                <section
+                  className="card"
+                  style={{ borderColor: 'var(--danger)' }}
+                  aria-labelledby="contact-erase"
+                >
+                  <h3 id="contact-erase" className="section-title">
+                    Erase contact (DPDP)
+                  </h3>
+                  <p className="notice notice-warn">
+                    Deletes this contact, their calls, notes and any stored audio reference; anonymises linked tickets; logs the erasure. Audio is streamed on demand and not stored by the dashboard; provider-side recordings follow the runbook checklist.
+                  </p>
+                  <form onSubmit={submitErase} className="stack">
+                    <div className="field">
+                      <label htmlFor="erase-reason">Erasure reason</label>
+                      <input
+                        id="erase-reason"
+                        className="input"
+                        type="text"
+                        maxLength={500}
+                        value={eraseReason}
+                        onChange={(event) => setEraseReason(event.target.value)}
+                        disabled={saving}
+                      />
+                    </div>
+                    <div className="row">
+                      <input
+                        id="erase-confirm"
+                        type="checkbox"
+                        checked={eraseConfirm}
+                        onChange={(event) => setEraseConfirm(event.target.checked)}
+                        disabled={saving}
+                      />
+                      <label htmlFor="erase-confirm">
+                        I confirm this erasure request (DPDP)
+                      </label>
+                    </div>
+                    <button type="submit" className="btn btn-danger" disabled={saving}>
+                      Erase contact
+                    </button>
+                  </form>
+                </section>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </main>

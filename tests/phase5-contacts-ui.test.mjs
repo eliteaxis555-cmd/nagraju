@@ -853,14 +853,15 @@ test('Contacts profile loads masked views, tickets, notes and manager-only audit
     assert.ok(profileSelect[1].includes(col), `profile select must include ${col}`);
   }
 
-  const guardIdx = source.indexOf("can(profile?.role, 'lockScore')");
   const auditIdx = source.indexOf(".from('audit_log')");
-  assert.ok(guardIdx >= 0, 'audit query must be capability-guarded');
-  assert.ok(auditIdx > guardIdx, 'audit query must follow the lockScore guard');
-  assert.ok(
-    auditIdx - guardIdx < 300,
+  assert.ok(auditIdx >= 0, 'audit query must exist');
+  const beforeAudit = source.slice(Math.max(0, auditIdx - 240), auditIdx);
+  assert.match(
+    beforeAudit,
+    /can\(profile\?\.role,\s*'lockScore'\)/,
     'audit query must be inside the lockScore capability guard',
   );
+  assert.ok(source.includes("can(profile?.role, 'lockScore')"));
   assert.ok(source.includes(".eq('entity', 'contact')"));
   assert.ok(source.includes(".eq('entity_id', contactId)"));
   assert.ok(source.includes(".eq('action', 'score_override')"));
@@ -967,4 +968,150 @@ test('Contacts page reads masked views only, renders view phone without client m
   }
   assert.ok(source.includes('invokeDashboardFunction('));
   assert.ok(source.includes('invokeContactAction('));
+});
+
+// ---------------------------------------------------------------------------
+// Task 3 - Contacts admin/manager actions and DPDP erase entry point
+// ---------------------------------------------------------------------------
+
+test('Contacts page gates every write control with can(profile.role, ...) capabilities', () => {
+  const source = read('src/app/contacts/page.jsx');
+  for (const capability of [
+    'writeContacts',
+    'blockContact',
+    'lockScore',
+    'eraseContact',
+    'addNotes',
+  ]) {
+    assert.ok(
+      source.includes(`can(profile?.role, '${capability}')`),
+      `page must gate ${capability} via can(profile?.role, ...)`,
+    );
+  }
+  assert.ok(source.includes('<h2>Actions</h2>'));
+  assert.ok(source.includes('Viewer accounts are read-only.'));
+  assert.ok(source.includes("can(profile?.role, 'addNotes')"));
+  assert.ok(!source.includes('can(profile.role'), 'capabilities must use optional chaining');
+});
+
+test('Contacts page invokes all five Edge Functions through invokeDashboardFunction with exact payload keys', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes('invokeDashboardFunction(client, functionName, payload)'));
+
+  const checks = [
+    { name: 'contacts-update', keys: ['contact_id', 'patch'] },
+    { name: 'contact-block', keys: ['blocked', 'reason'] },
+    { name: 'lead-score-override', keys: ['action', 'reason'] },
+    { name: 'contact-erase', keys: ['contact_id', 'reason'] },
+    { name: 'contact-notes', keys: ['contact_id', 'body'] },
+  ];
+  for (const check of checks) {
+    const needle = `'${check.name}'`;
+    const idx = source.indexOf(needle);
+    assert.ok(idx >= 0, `${check.name} function name must appear`);
+    const slice = source.slice(idx, idx + 260);
+    for (const key of check.keys) {
+      assert.ok(slice.includes(key), `${check.name} payload must include ${key}`);
+    }
+  }
+
+  const firstBlock = source.indexOf("'contact-block'");
+  const secondBlock = source.indexOf("'contact-block'", firstBlock + 1);
+  assert.ok(firstBlock >= 0 && secondBlock > firstBlock, 'block and unblock calls both exist');
+  const unblockSlice = source.slice(secondBlock, secondBlock + 220);
+  assert.ok(unblockSlice.includes('contact_id'));
+  assert.ok(unblockSlice.includes('blocked: false'));
+  assert.ok(unblockSlice.includes('reason: null'));
+
+  const eraseIdx = source.indexOf("'contact-erase'");
+  const eraseSlice = source.slice(eraseIdx, eraseIdx + 260);
+  assert.ok(eraseSlice.includes('contact_id'));
+  assert.ok(eraseSlice.includes('reason: validated.reason'));
+  assert.ok(source.includes("router.push('/contacts')"));
+  assert.ok(source.includes('{ navigateToList: true }'));
+});
+
+test('Contacts page uses contacts validators and exact labels, buttons, warning and explanatory copy', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes('normaliseContactEditForm(editForm)'));
+  assert.ok(source.includes('validateBlockForm({ blocked: true, reason: blockReason })'));
+  assert.ok(source.includes('validateBlockForm({ blocked: false, reason: blockReason })'));
+  assert.ok(source.includes('validateScoreLockForm({ action, reason: scoreReason })'));
+  assert.ok(source.includes('validateEraseForm({ confirm: eraseConfirm, reason: eraseReason })'));
+  assert.ok(source.includes('validateNoteForm(noteBody)'));
+
+  for (const text of [
+    'Edit name',
+    'Edit email',
+    'Edit language',
+    'Aliases (one per line or comma-separated)',
+    'Tags (comma-separated)',
+    'VIP',
+    'Save profile',
+    'Block/unblock reason',
+    'Block contact',
+    'Unblock contact',
+    'Score lock reason',
+    'Lock score',
+    'Unlock score',
+    'Erasure reason',
+    'I confirm this erasure request (DPDP)',
+    'Erase contact',
+  ]) {
+    assert.ok(source.includes(text), `page must include label/button text: ${text}`);
+  }
+
+  assert.ok(
+    source.includes(
+      'Locking keeps the current score; staff changes are logged in the audit log.',
+    ),
+  );
+  assert.ok(
+    source.includes(
+      'Deletes this contact, their calls, notes and any stored audio reference; anonymises linked tickets; logs the erasure. Audio is streamed on demand and not stored by the dashboard; provider-side recordings follow the runbook checklist.',
+    ),
+  );
+  assert.ok(source.includes('anonymises linked tickets'));
+  assert.ok(source.includes('streamed on demand and not stored'));
+  assert.ok(source.includes('provider-side recordings follow the runbook checklist'));
+  assert.ok(source.includes("className=\"btn btn-danger\""));
+  assert.ok(source.includes('disabled={saving}'));
+  assert.ok(source.includes("{contact.score_locked ? 'Unlock score' : 'Lock score'}"));
+  assert.ok(source.includes("contact.score_locked ? 'Score unlocked.' : 'Score locked.'"));
+  assert.ok(source.includes("'Contact erased.'"));
+  assert.ok(source.includes("'Contact updated.'"));
+  assert.ok(source.includes("'Contact blocked.'"));
+  assert.ok(source.includes("'Contact unblocked.'"));
+  assert.ok(source.includes("'Note added.'"));
+});
+
+test('Contacts page shows safe mapped errors/notices and keeps write actions free of direct writes, dialogs or logging', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes('<p role="status" aria-live="polite" className="notice-ok">{notice}</p>'));
+  assert.ok(source.includes('<p role="alert" className="notice-error">{actionError}</p>'));
+  assert.ok(source.includes("'You do not have permission to do that.'"));
+  assert.ok(source.includes("'This contact no longer exists.'"));
+  assert.ok(source.includes("'Check the form and try again.'"));
+  assert.ok(source.includes("'Could not save the change. Try again.'"));
+  assert.ok(source.includes('invokeContactAction'));
+  assert.ok(source.includes('mapActionError'));
+
+  for (const forbidden of [
+    'console.',
+    'localStorage',
+    'sessionStorage',
+    'dangerouslySetInnerHTML',
+    'service_role',
+    'window.confirm',
+    'window.alert',
+    '.slice(-4)',
+    '***',
+  ]) {
+    assert.ok(!source.includes(forbidden), `page must not contain ${forbidden}`);
+  }
+  for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
+    assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
+  }
+  assert.ok(!source.includes('error.message'), 'page must not render raw error text');
+  assert.ok(!source.includes('alert('), 'no browser alert dialog');
 });

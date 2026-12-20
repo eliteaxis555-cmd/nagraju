@@ -9,7 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   DEFAULT_TIMEOUT_MS,
   SarvamError,
@@ -1078,4 +1078,197 @@ test('30. recording-stream-handler.ts stays pure: role gate, encoded path, no bu
   assert.ok(!source.includes('https://apps.sarvam.ai'));
   assert.ok(!/https?:\/\//.test(source));
   assert.ok(source.includes('createRecordingStreamHandler'));
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: thin recording-stream Deno entry static tests
+// ---------------------------------------------------------------------------
+
+const ENTRY_REL = 'supabase/functions/recording-stream/index.ts';
+const entrySource = readRepo(ENTRY_REL);
+
+function entryEnvReads(src) {
+  return [...src.matchAll(/Deno\.env\.get\('([^']+)'\)/g)].map((match) => match[1]).sort();
+}
+
+test('31. recording-stream entry exists, imports pinned supabase-js and the exact shared factories only', () => {
+  assert.ok(existsSync(new URL(`../${ENTRY_REL}`, import.meta.url)), 'entry file must exist');
+  assert.ok(
+    entrySource.includes("import { createClient } from 'npm:@supabase/supabase-js@2.120.1';"),
+    'entry imports pinned createClient',
+  );
+  const versions = [...entrySource.matchAll(/npm:@supabase\/supabase-js@([^']+)/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(versions, ['2.120.1'], 'only the pinned supabase-js version is imported');
+  assert.ok(!/supabase-js@3/.test(entrySource));
+  assert.ok(!/supabase-js@2\.120\.1-/.test(entrySource));
+
+  assert.ok(
+    entrySource.includes("from '../_shared/dashboard-auth-supabase.ts'"),
+    'entry imports the Supabase dashboard auth adapter',
+  );
+  assert.ok(
+    entrySource.includes("from '../_shared/recording-store-supabase.ts'"),
+    'entry imports the Supabase recording store adapter',
+  );
+  assert.ok(
+    entrySource.includes("from '../_shared/recording-stream-handler.ts'"),
+    'entry imports the shared recording stream handler',
+  );
+  assert.ok(entrySource.includes('createSupabaseDashboardAuth('));
+  assert.ok(entrySource.includes('createSupabaseRecordingStore('));
+  assert.ok(entrySource.includes('createRecordingStreamHandler({'));
+
+  const importSources = [...entrySource.matchAll(/from\s+'([^']+)'/g)]
+    .map((match) => match[1])
+    .sort();
+  assert.deepEqual(importSources, [
+    '../_shared/dashboard-auth-supabase.ts',
+    '../_shared/recording-store-supabase.ts',
+    '../_shared/recording-stream-handler.ts',
+    'npm:@supabase/supabase-js@2.120.1',
+  ]);
+
+  const handlerFactories = [...entrySource.matchAll(/create[A-Za-z]+Handler/g)].map(
+    (match) => match[0],
+  );
+  assert.deepEqual([...new Set(handlerFactories)], ['createRecordingStreamHandler']);
+  assert.ok(entrySource.includes('Deno.serve('));
+  assert.ok(entrySource.includes('handler(req)'));
+});
+
+test('32. recording-stream entry reads only the three allowed env names and forbids other env/secret names', () => {
+  assert.deepEqual(entryEnvReads(entrySource), [
+    'SARVAM_API_KEY',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'SUPABASE_URL',
+  ]);
+  for (const envName of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'SARVAM_API_KEY']) {
+    assert.ok(
+      entrySource.includes(`Deno.env.get('${envName}')`),
+      `entry reads ${envName} via Deno.env.get`,
+    );
+  }
+  for (const forbiddenEnvName of [
+    'TOOL_SECRET',
+    'CRON_SECRET',
+    'SARVAM_WEBHOOK_SIGNING_SECRET',
+    'TICKET_TOOL_MODE',
+    'START_HOOK_MODE',
+    'NEXT_PUBLIC_',
+  ]) {
+    assert.ok(
+      !entrySource.includes(forbiddenEnvName),
+      `entry must not reference ${forbiddenEnvName}`,
+    );
+  }
+  assert.ok(!entryEnvReads(entrySource).includes('SARVAM_WEBHOOK_SIGNING_SECRET'));
+  assert.ok(!entryEnvReads(entrySource).includes('CRON_SECRET'));
+  assert.ok(!entryEnvReads(entrySource).includes('TOOL_SECRET'));
+});
+
+test('33. recording-stream entry stays thin: no logging, fetch, JWT identity checks, direct tables, env files or secret literals', () => {
+  for (const forbidden of [
+    'console.',
+    'process.env',
+    'fetch(',
+    'verifyJwt',
+    'supabase.auth.getUser',
+    '.from(',
+    '.rpc(',
+    '.storage',
+    '.env.local',
+    'require(',
+    'import(',
+    'arrayBuffer',
+    '.blob(',
+    'authenticateDashboardRequest',
+    'sarvamStreamRequest',
+    'JSON.parse',
+  ]) {
+    assert.ok(!entrySource.includes(forbidden), `entry must not contain ${forbidden}`);
+  }
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(entrySource), 'no sk_ secret-shaped literal');
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(entrySource), 'no whsec_ secret-shaped literal');
+  assert.ok(
+    !/Bearer\s+[A-Za-z0-9._-]{10,}/.test(entrySource),
+    'no hardcoded Bearer token literal',
+  );
+  assert.ok(!entrySource.includes('${'), 'entry must not use template interpolation');
+});
+
+test('34. recording-stream entry has a constant misconfigured guard, client flags and handler wiring with sarvamApiKey', () => {
+  assert.ok(
+    entrySource.includes("error: 'server_misconfigured'"),
+    'guard returns the constant misconfigured error',
+  );
+  assert.ok(
+    entrySource.includes(
+      "new Response(JSON.stringify({ ok: false, error: 'server_misconfigured' }), {",
+    ),
+    'guard builds the constant misconfigured body',
+  );
+  assert.equal(
+    (entrySource.match(/new Response\(/g) ?? []).length,
+    1,
+    'entry has exactly one Response construction helper',
+  );
+
+  const guardBodyLine = entrySource
+    .split(/\r?\n/)
+    .find((line) => line.includes("error: 'server_misconfigured'"));
+  const responseLine = entrySource
+    .split(/\r?\n/)
+    .find((line) => line.includes('new Response('));
+  assert.ok(guardBodyLine, 'guard body line exists');
+  assert.ok(responseLine, 'guard response line exists');
+  for (const envValueName of ['supabaseUrl', 'serviceRoleKey', 'sarvamApiKey']) {
+    assert.ok(
+      !guardBodyLine.includes(envValueName),
+      `guard body line must not reference ${envValueName}`,
+    );
+    assert.ok(
+      !responseLine.includes(envValueName),
+      `response line must not reference ${envValueName}`,
+    );
+  }
+  assert.ok(
+    !/JSON\.stringify\(\{[^}]*\b(supabaseUrl|serviceRoleKey|sarvamApiKey)\b/.test(entrySource),
+    'response body must not put env values in JSON',
+  );
+
+  assert.match(entrySource, /createClient\(supabaseUrl, serviceRoleKey,\s*\{/);
+  assert.ok(entrySource.includes('persistSession: false'));
+  assert.ok(entrySource.includes('autoRefreshToken: false'));
+
+  const callStart = entrySource.indexOf('createRecordingStreamHandler({');
+  assert.ok(callStart > 0, 'handler factory call must exist');
+  const callBlock = entrySource.slice(callStart, entrySource.indexOf('});', callStart) + 1);
+  assert.ok(callBlock.includes('auth: createSupabaseDashboardAuth(client)'));
+  assert.ok(callBlock.includes('store: createSupabaseRecordingStore(client)'));
+  assert.ok(callBlock.includes('sarvamApiKey'));
+  assert.ok(entrySource.includes('Deno.serve(() => misconfiguredResponse())'));
+  assert.ok(entrySource.includes('Deno.serve((req) => handler(req))'));
+});
+
+test('35. recording-stream entry comments document route, --no-verify-jwt, handler Bearer/active profile roles, nothing stored, URL-encoded id and signed URLs off', () => {
+  assert.ok(
+    entrySource.includes('GET /functions/v1/recording-stream?call_id=<uuid>'),
+    'route documented',
+  );
+  assert.ok(entrySource.includes('--no-verify-jwt'), 'no-verify-jwt deployment documented');
+  assert.ok(entrySource.includes('Authorization: Bearer'), 'handler Bearer verification documented');
+  assert.ok(entrySource.includes('Supabase Auth getUser'), 'getUser verification documented');
+  assert.ok(/active profile/i.test(entrySource), 'active profile requirement documented');
+  assert.ok(/roles?\b[\s\S]{0,80}admin/i.test(entrySource), 'staff roles documented');
+  assert.ok(entrySource.includes('manager') && entrySource.includes('agent'));
+  assert.ok(/viewer/i.test(entrySource) && /denied/i.test(entrySource), 'viewer denial documented');
+  assert.ok(entrySource.includes('nothing stored'), 'nothing-stored streaming documented');
+  assert.ok(entrySource.includes('URL-encoded'), 'URL-encoded interaction_id documented');
+  assert.ok(entrySource.includes('%2F'), 'encoded slash documented');
+  assert.ok(/signed\s+URLs?/i.test(entrySource), 'signed URL setting documented');
+  assert.ok(/signed\s+URLs?[\s\S]{0,60}\bOFF\b/i.test(entrySource), 'signed URLs kept off documented');
+  assert.ok(entrySource.includes('SARVAM_API_KEY'), 'SARVAM_API_KEY name documented');
+  assert.ok(/thin wiring only/i.test(entrySource), 'thin wiring documented');
 });

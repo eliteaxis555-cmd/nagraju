@@ -288,6 +288,31 @@ test('validateTicketUpdate enforces estimate-ticket close outcome and resolution
     { ok: true, patch: { status: 'closed' } },
   );
 
+  // Outcome/resolution_note are rejected on non-estimate tickets, including close.
+  for (const patch of [
+    { status: 'closed', outcome: 'won' },
+    { status: 'closed', resolution_note: 'Illegal note' },
+    { outcome: null },
+    { resolution_note: null },
+  ]) {
+    assert.deepEqual(
+      validateTicketUpdate(ticket({ status: 'resolved', type: 'complaint' }), patch),
+      { ok: false, error: 'Outcome and resolution note are set when closing a ticket.' },
+      JSON.stringify(patch),
+    );
+  }
+  assert.deepEqual(
+    validateTicketUpdate(ticket({ status: 'closed', type: 'other' }), { outcome: 'won' }),
+    { ok: false, error: 'Outcome and resolution note are set when closing a ticket.' },
+  );
+  // Already-closed estimate tickets may still update outcome/resolution_note.
+  assert.deepEqual(
+    validateTicketUpdate(ticket({ status: 'closed', type: 'estimate_request' }), {
+      outcome: 'lost',
+    }),
+    { ok: true, patch: { outcome: 'lost' } },
+  );
+
   // Closing an estimate ticket that is still open is rejected by the transition graph.
   assert.deepEqual(
     validateTicketUpdate(ticket({ status: 'open', type: 'estimate_request' }), {

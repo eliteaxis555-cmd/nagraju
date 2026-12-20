@@ -351,6 +351,11 @@ test('5. migration 013 implements the publication DO block, deactivation trigger
   assert.ok(/delete from public\.calls c/i.test(cleaned), 'erase must delete calls');
   assert.ok(/delete from public\.contact_notes cn/i.test(cleaned), 'erase must delete contact notes');
   assert.ok(/delete from public\.followups f/i.test(cleaned), 'erase must delete followups');
+  assert.match(
+    cleaned,
+    /p_patch \? 'outcome' or p_patch \? 'resolution_note'[\s\S]{0,180}v_new_status <> 'closed' or v_old\.type <> 'estimate_request'/i,
+    'update_ticket must reject outcome/resolution_note outside closed estimate tickets',
+  );
   assert.ok(
     /te\.ticket_id = any \(v_ticket_ids\)\s+or te\.call_id = any \(v_call_ids\)/i.test(cleaned),
     'erase must clear ticket_events body/call_id for linked tickets and calls',
@@ -474,6 +479,11 @@ test('8. verification SQL proves every function, trigger, publication, error, au
     'estimate_request close without outcome/resolution_note raises invalid_ticket_close',
     'estimate_request close with lost outcome accepted',
     'estimate_request close with no_response outcome accepted',
+    'update_ticket rejects outcome on an open estimate ticket with invalid_ticket_close',
+    'update_ticket rejects resolution_note on an open estimate ticket with invalid_ticket_close',
+    'update_ticket rejects outcome on an open complaint ticket with invalid_ticket_close',
+    'update_ticket rejects resolution_note on an open complaint ticket with invalid_ticket_close',
+    'update_ticket rejects outcome/resolution_note on a non-estimate close with invalid_ticket_close',
     'non-estimate ticket close without outcome is allowed',
     'agent can update a ticket assigned to themselves',
     'agent cannot update an unassigned ticket',

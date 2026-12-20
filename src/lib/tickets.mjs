@@ -199,10 +199,10 @@ export function validateTicketUpdate(ticket, patch) {
 
   const hasOutcomeOrResolution =
     hasOwn(out, 'outcome') || hasOwn(out, 'resolution_note');
+  const effectiveStatus = hasOwn(out, 'status') ? out.status : ticket.status;
   if (
     hasOutcomeOrResolution &&
-    out.status !== 'closed' &&
-    ticket.status !== 'closed'
+    (effectiveStatus !== 'closed' || ticket.type !== 'estimate_request')
   ) {
     return {
       ok: false,

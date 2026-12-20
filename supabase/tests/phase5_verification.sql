@@ -1886,6 +1886,84 @@ begin
     values ('00000000-0000-4000-8000-000000000538', 'other', 'normal', 'open', 'Synthetic forward skip open resolved ticket', 'manual', timestamptz '2026-01-01T00:00:00Z')$q$;
   execute $q$insert into public.tickets (id, type, priority, status, summary, source, updated_at)
     values ('00000000-0000-4000-8000-000000000539', 'other', 'normal', 'in_progress', 'Synthetic forward skip in progress resolved ticket', 'manual', timestamptz '2026-01-01T00:00:00Z')$q$;
+  execute $q$insert into public.tickets (id, type, priority, status, summary, source, updated_at)
+    values ('00000000-0000-4000-8000-000000000529', 'complaint', 'normal', 'open', 'Synthetic open complaint guard ticket', 'manual', timestamptz '2026-01-01T00:00:00Z')$q$;
+
+  -- outcome/resolution_note are only accepted when closing (or already closed)
+  -- an estimate_request; reject them on open tickets and non-estimate closes.
+  v_raised := false;
+  v_err := null;
+  begin
+    perform public.update_ticket('00000000-0000-4000-8000-000000000530'::uuid, v_admin, jsonb_build_object('outcome', 'won'));
+  exception when others then
+    v_raised := true;
+    v_err := sqlerrm;
+  end;
+  if v_raised and v_err = 'invalid_ticket_close' then
+    raise notice 'PASS: update_ticket rejects outcome on an open estimate ticket with invalid_ticket_close';
+  else
+    raise exception 'FAIL: open estimate outcome expected invalid_ticket_close (raised=%, err=%)', v_raised, v_err;
+  end if;
+
+  v_raised := false;
+  v_err := null;
+  begin
+    perform public.update_ticket('00000000-0000-4000-8000-000000000530'::uuid, v_admin, jsonb_build_object('resolution_note', 'Synthetic premature estimate note'));
+  exception when others then
+    v_raised := true;
+    v_err := sqlerrm;
+  end;
+  if v_raised and v_err = 'invalid_ticket_close' then
+    raise notice 'PASS: update_ticket rejects resolution_note on an open estimate ticket with invalid_ticket_close';
+  else
+    raise exception 'FAIL: open estimate note expected invalid_ticket_close (raised=%, err=%)', v_raised, v_err;
+  end if;
+
+  v_raised := false;
+  v_err := null;
+  begin
+    perform public.update_ticket('00000000-0000-4000-8000-000000000529'::uuid, v_admin, jsonb_build_object('outcome', 'won'));
+  exception when others then
+    v_raised := true;
+    v_err := sqlerrm;
+  end;
+  if v_raised and v_err = 'invalid_ticket_close' then
+    raise notice 'PASS: update_ticket rejects outcome on an open complaint ticket with invalid_ticket_close';
+  else
+    raise exception 'FAIL: open complaint outcome expected invalid_ticket_close (raised=%, err=%)', v_raised, v_err;
+  end if;
+
+  v_raised := false;
+  v_err := null;
+  begin
+    perform public.update_ticket('00000000-0000-4000-8000-000000000529'::uuid, v_admin, jsonb_build_object('resolution_note', 'Synthetic premature complaint note'));
+  exception when others then
+    v_raised := true;
+    v_err := sqlerrm;
+  end;
+  if v_raised and v_err = 'invalid_ticket_close' then
+    raise notice 'PASS: update_ticket rejects resolution_note on an open complaint ticket with invalid_ticket_close';
+  else
+    raise exception 'FAIL: open complaint note expected invalid_ticket_close (raised=%, err=%)', v_raised, v_err;
+  end if;
+
+  v_raised := false;
+  v_err := null;
+  begin
+    perform public.update_ticket(
+      '00000000-0000-4000-8000-000000000534'::uuid,
+      v_admin,
+      jsonb_build_object('status', 'closed', 'outcome', 'won', 'resolution_note', 'Synthetic illegal non-estimate close')
+    );
+  exception when others then
+    v_raised := true;
+    v_err := sqlerrm;
+  end;
+  if v_raised and v_err = 'invalid_ticket_close' then
+    raise notice 'PASS: update_ticket rejects outcome/resolution_note on a non-estimate close with invalid_ticket_close';
+  else
+    raise exception 'FAIL: non-estimate close with outcome expected invalid_ticket_close (raised=%, err=%)', v_raised, v_err;
+  end if;
 
   -- 530 open -> in_progress
   v_res := public.update_ticket('00000000-0000-4000-8000-000000000530'::uuid, v_admin, jsonb_build_object('status', 'in_progress'));

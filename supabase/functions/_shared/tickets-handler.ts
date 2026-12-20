@@ -19,7 +19,8 @@
  *     Phase 5);
  *   - only provided patch keys are normalised and passed through to a single
  *     store.updateTicket(verifiedActor, ticketId, patchOut) call;
- *   - transition graphs and estimate-close rules stay in migration 013 SQL;
+ *   - transition graphs, estimate-close rules and the outcome/resolution_note
+ *     closed-estimate-only scope guard stay in migration 013 SQL;
  *   - store failures map through mapStoreFailure; success passes through only
  *     a plain-object RPC result with ok === true, otherwise 500
  *     invalid_response; thrown errors return 500 internal_error.

@@ -1025,7 +1025,8 @@ $$;
 --   resolved         -> closed
 --   closed           -> none
 -- Closing an estimate_request requires outcome in won|lost|no_response AND
--- a non-empty resolution_note.
+-- a non-empty resolution_note. outcome/resolution_note are rejected unless
+-- the effective status is closed and the ticket is an estimate_request.
 -- ----------------------------------------------------------------------------
 create or replace function public.update_ticket(p_ticket_id uuid, p_actor uuid, p_patch jsonb)
 returns jsonb
@@ -1155,6 +1156,11 @@ begin
       end if;
       v_status_changed := true;
     end if;
+  end if;
+
+  if (p_patch ? 'outcome' or p_patch ? 'resolution_note')
+     and (v_new_status <> 'closed' or v_old.type <> 'estimate_request') then
+    raise exception 'invalid_ticket_close' using errcode = 'P0001';
   end if;
 
   if v_old.type = 'estimate_request' and v_new_status = 'closed' and v_old.status::text <> 'closed' then

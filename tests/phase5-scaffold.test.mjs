@@ -857,3 +857,210 @@ test('invokeDashboardFunction sanitises non-JSON bodies, network errors and non-
     assert.equal(JSON.stringify(result).includes('test-token'), false);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Task 2 - React shell, browser client, login, tokens and minimal Today
+// ---------------------------------------------------------------------------
+
+test('React shell files exist and supabase-client is the only static supabase-js import', () => {
+  for (const file of [
+    'src/lib/supabase-client.mjs',
+    'src/lib/session-context.jsx',
+    'src/app/layout.jsx',
+    'src/app/globals.css',
+    'src/app/login/page.jsx',
+    'src/app/page.jsx',
+  ]) {
+    assert.ok(exists(file), `${file} must exist`);
+  }
+
+  const supabaseClient = read('src/lib/supabase-client.mjs');
+  assert.match(supabaseClient, /import\s*\{\s*createClient\s*\}\s*from\s*['"]@supabase\/supabase-js['"]/);
+  assert.match(supabaseClient, /import\s*\{\s*getBrowserConfig\s*\}\s*from\s*['"]\.\/browser-config\.mjs['"]/);
+  assert.match(supabaseClient, /export\s*\{\s*getBrowserConfig\s*\}/);
+  assert.match(supabaseClient, /persistSession:\s*true/);
+  assert.match(supabaseClient, /autoRefreshToken:\s*true/);
+  assert.match(supabaseClient, /detectSessionInUrl:\s*false/);
+  assert.ok(!supabaseClient.includes('process.env'), 'supabase-client must not read env');
+
+  const srcFiles = walkFiles('src');
+  const supabaseImporters = srcFiles.filter((file) => read(file).includes('@supabase/supabase-js'));
+  assert.deepEqual(supabaseImporters, ['src/lib/supabase-client.mjs'], 'only supabase-client.mjs may reference supabase-js');
+
+  const libFiles = walkFiles('src/lib');
+  const envReaders = libFiles.filter((file) => read(file).includes('process.env'));
+  assert.deepEqual(envReaders, ['src/lib/browser-config.mjs'], 'browser-config remains sole env reader');
+});
+
+test('session-context uses checkSession/createSessionGuard and signs out deactivated users', () => {
+  const source = read('src/lib/session-context.jsx');
+  assert.ok(source.includes("'use client'"));
+  assert.match(source, /import\s*\{[^}]*createDashboardClient[^}]*getBrowserConfig[^}]*\}\s*from\s*['"]\.\/supabase-client\.mjs['"]/);
+  assert.match(source, /import\s*\{[^}]*createSessionGuard[^}]*\}\s*from\s*['"]\.\/session\.mjs['"]/);
+  assert.ok(source.includes('checkSession('), 'session-context must call checkSession');
+  assert.ok(source.includes('createSessionGuard('), 'session-context must call createSessionGuard');
+  assert.ok(source.includes('signInWithPassword('), 'session-context must call signInWithPassword');
+  assert.ok(source.includes('DashboardSessionProvider'));
+  assert.ok(source.includes('useDashboardSession'));
+  assert.ok(source.includes('onDeactivated'));
+  assert.ok(source.includes('removeAllChannels'));
+  assert.ok(source.includes('signed_out'));
+  assert.ok(source.includes('inactive'));
+  assert.ok(source.includes('config_error'));
+  assert.ok(!source.includes('createClient('), 'session-context must not create a raw client');
+  assert.ok(!source.includes('console'), 'session-context must not log');
+});
+
+test('layout.jsx provides protected shell, role-gated nav, role badge, IST label and sign out', () => {
+  const source = read('src/app/layout.jsx');
+  assert.ok(source.includes("'use client'"));
+  assert.match(source, /import\s*\{\s*DashboardSessionProvider\s*,\s*useDashboardSession\s*\}\s*from\s*['"]\.\.\/lib\/session-context\.jsx['"]/);
+  assert.match(source, /import\s*['"]\.\/globals\.css['"]/);
+  assert.ok(source.includes('DashboardSessionProvider'));
+  assert.ok(source.includes('@supabase') === false);
+  assert.ok(source.includes("href: '/'"));
+  assert.ok(source.includes("href: '/calls'"));
+  assert.ok(source.includes("href: '/contacts'"));
+  assert.ok(source.includes("href: '/tickets'"));
+  assert.ok(source.includes('AI Inbound Call Dashboard'));
+  assert.ok(source.includes('Signed in as'));
+  assert.ok(source.includes('Times shown in IST'));
+  assert.ok(source.includes('Sign out'));
+  assert.ok(source.includes('Checking session'));
+  assert.match(source, /role="status"[\s\S]{0,80}aria-live="polite"|aria-live="polite"[\s\S]{0,80}role="status"/);
+  assert.ok(source.includes('status !== \'active\''));
+  assert.ok(!source.includes('signInWithPassword'));
+  assert.ok(!source.includes('createDashboardClient'));
+  assert.ok(!source.includes('getBrowserConfig'));
+  assert.ok(!source.includes('.auth.'));
+});
+
+test('globals.css defines 05-UI-SPEC tokens and utility classes with no external assets', () => {
+  const css = read('src/app/globals.css');
+  for (const token of [
+    '--bg',
+    '--surface',
+    '--text',
+    '--muted',
+    '--border',
+    '--primary',
+    '--primary-ink',
+    '--danger',
+    '--warn-bg',
+    '--warn-ink',
+    '--ok-bg',
+    '--ok-ink',
+    '--radius',
+    '--space-1',
+    '--space-2',
+    '--space-3',
+    '--space-4',
+    '--space-5',
+    '--space-6',
+  ]) {
+    assert.ok(css.includes(token), `globals.css must define ${token}`);
+  }
+  for (const cls of [
+    '.app-shell',
+    '.app-nav',
+    '.nav-link',
+    '.nav-link-active',
+    '.page',
+    '.page-head',
+    '.card',
+    '.card-head',
+    '.stack',
+    '.row',
+    '.wrap',
+    '.grid-2',
+    '.grid-3',
+    '.muted',
+    '.pill',
+    '.pill-hot',
+    '.pill-warm',
+    '.pill-cold',
+    '.pill-closed',
+    '.pill-open',
+    '.pill-in_progress',
+    '.pill-waiting_customer',
+    '.pill-resolved',
+    '.pill-urgent',
+    '.pill-high',
+    '.pill-normal',
+    '.pill-low',
+    '.btn',
+    '.btn-primary',
+    '.btn-danger',
+    '.btn-ghost',
+    '.input',
+    '.select',
+    '.textarea',
+    '.label',
+    '.field',
+    '.table-wrap',
+    '.table',
+    '.notice',
+    '.notice-warn',
+    '.notice-error',
+    '.notice-ok',
+    '.timeline',
+    '.timeline-item',
+    '.section-title',
+    '.count-badge',
+  ]) {
+    assert.ok(css.includes(cls), `globals.css must define ${cls}`);
+  }
+  assert.ok(css.includes(':focus-visible'));
+  assert.ok(css.includes('@media'));
+  assert.ok(css.includes('max-width: 820px'));
+  assert.ok(css.includes('-apple-system'));
+  assert.ok(css.includes('Segoe UI'));
+  assert.ok(css.includes('Noto Sans'));
+  assert.ok(css.includes('font-size: 15px'));
+  assert.ok(!/https?:\/\//.test(css), 'no external URLs in CSS');
+  assert.ok(!/@import/.test(css), 'no CSS imports');
+  assert.ok(!/url\(/.test(css), 'no url() assets in CSS');
+});
+
+test('login page has labelled email/password form, no self-signup, inactive handling and no direct auth calls', () => {
+  const source = read('src/app/login/page.jsx');
+  assert.ok(source.includes("'use client'"));
+  assert.ok(source.includes('htmlFor="login-email"'));
+  assert.ok(source.includes('htmlFor="login-password"'));
+  assert.ok(source.includes('type="email"'));
+  assert.ok(source.includes('type="password"'));
+  assert.ok(source.includes('autoComplete="username"'));
+  assert.ok(source.includes('autoComplete="current-password"'));
+  assert.ok(source.includes('useDashboardSession'));
+  assert.match(source, /\bsignIn\(/, 'login page must call context signIn');
+  assert.ok(source.includes('This account is not active. Contact an administrator.'));
+  assert.ok(source.includes('Sign-in failed. Check your email and password.'));
+  assert.ok(source.includes('disabled={submitting}'));
+  assert.ok(!/sign\s*-?\s*up/i.test(source), 'no self-signup link');
+  assert.ok(!/register/i.test(source), 'no registration link');
+  assert.ok(!source.includes('console.'), 'no console output');
+  assert.ok(!source.includes('.auth.'), 'no direct auth calls');
+  assert.ok(!source.includes('createClient('), 'no direct client creation');
+  assert.ok(!source.includes('signInWithPassword('), 'no direct signInWithPassword call');
+});
+
+test('minimal Today page performs one RLS ticket count read and renders connected state', () => {
+  const source = read('src/app/page.jsx');
+  assert.ok(source.includes("'use client'"));
+  assert.ok(source.includes('useDashboardSession'));
+  assert.ok(source.includes("client.from('tickets')"));
+  assert.ok(source.includes(".select('id'"));
+  assert.ok(source.includes("count: 'exact'"));
+  assert.ok(source.includes("head: true"));
+  assert.ok(source.includes('Dashboard connected'));
+  assert.ok(source.includes('readable ticket row'));
+  assert.ok(source.includes('role="status"'));
+  assert.ok(source.includes('role="alert"'));
+  assert.ok(!source.includes('console.'));
+  assert.ok(!source.includes('localStorage'));
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
+  assert.ok(!source.includes('process.env'));
+  for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
+    assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
+  }
+});

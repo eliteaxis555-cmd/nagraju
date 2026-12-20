@@ -832,3 +832,125 @@ test('pure calls and quoted-compare modules stay dependency-free with no secrets
   assert.ok(compareSource.includes('relevantCatalogRows'));
   assert.ok(compareSource.includes('comparisonSummary'));
 });
+
+// ---------------------------------------------------------------------------
+// Task 2 - Calls list page static contract
+// ---------------------------------------------------------------------------
+
+test('Calls list page renders labelled filters, lightweight RLS query, pagination, states, links and Realtime refresh', () => {
+  const source = read('src/app/calls/page.jsx');
+
+  assert.ok(source.includes("'use client'"));
+  assert.ok(source.includes('v_calls_masked'));
+  assert.ok(!/from\('calls'\)/.test(source), 'must read the masked view, not the calls base table');
+  assert.ok(source.includes('buildCallListQuerySpec'));
+  assert.ok(source.includes('.select(spec.columnList)'));
+  assert.ok(source.includes('useLiveRefresh(client, [\'calls\'],'));
+
+  for (const op of ['.eq(', '.neq(', '.ilike(', '.gte(', '.lt(']) {
+    assert.ok(source.includes(op), `query must apply predicate op ${op}`);
+  }
+  assert.ok(source.includes('.range(from, from + PAGE_SIZE)'));
+  assert.ok(source.includes('PAGE_SIZE'));
+  assert.ok(source.includes('useSearchParams'));
+  assert.ok(source.includes('Suspense'));
+  assert.match(source, /<Suspense[\s\S]*<CallsView\s*\/>[\s\S]*<\/Suspense>/);
+
+  for (const text of [
+    'Intent',
+    'Outcome',
+    'Product category',
+    'Brand',
+    'In Vizag',
+    'Sentiment',
+    'Language',
+    'Date (IST)',
+    'Transferred',
+    'Flagged',
+    'Not flagged',
+    'Apply',
+    'Clear',
+    'All intents',
+    'All outcomes',
+    'All categories',
+    'Any',
+    'type="date"',
+    'aria-label="Date (IST)"',
+    'htmlFor="calls-filter-',
+    'CALL_INTENTS',
+    'CALL_OUTCOMES',
+    'CALL_PRODUCT_CATEGORIES',
+    'CALL_SITE_IN_VIZAG',
+    'CALL_SENTIMENTS',
+    'EMPTY_CALL_FILTERS',
+    'normaliseCallFilters',
+    'No calls match these filters.',
+    'Loading calls…',
+    'Could not load calls. Try again.',
+    'role="alert"',
+    'Retry',
+    'formatIst(',
+    '/call?id=',
+    '/contacts?id=',
+    'Times shown in IST',
+    'Phone numbers are masked for viewer accounts.',
+    'Previous',
+    'Next',
+    'Page {page + 1}',
+    'hasMore',
+    'formatCurrencyINR',
+  ]) {
+    assert.ok(source.includes(text), `calls page must contain ${text}`);
+  }
+
+  // Table headers / row data.
+  for (const text of [
+    'Started (IST)',
+    'Caller',
+    'Intent / Outcome',
+    'Product',
+    'Sentiment',
+    'Language',
+    'Transfer',
+    'Star',
+    'Flags',
+    'Summary',
+    'Links',
+    'scope="col"',
+    'row.phone_e164 || \'—\'',
+    'row.transfer_answered === true',
+    'row.transfer_answered === false',
+    'Unknown',
+    'row.starred_for_archive',
+    'row.review_state === \'flagged\'',
+    'row.review_flags.join',
+    'Open call',
+    'Contact',
+  ]) {
+    assert.ok(source.includes(text), `calls page row/table contract must contain ${text}`);
+  }
+
+  // Viewer masking relies only on the SQL view; never mask/mangle in React.
+  assert.ok(!/\.slice\(-4\)/.test(source), 'must not slice phone numbers in React');
+  assert.ok(!source.includes('***'), 'must not mask phone numbers in React');
+  assert.ok(!/mask_phone|maskPhone/.test(source), 'must not implement client masking helpers');
+
+  // Lightweight list: transcript/variables never appear in this screen source.
+  assert.equal(source.includes('transcript'), false, 'list page must not reference transcript');
+  assert.equal(source.includes('variables'), false, 'list page must not reference variables');
+
+  // Hygiene: no writes, logging, storage, secrets, cookies, Server Actions or HTML injection.
+  assert.ok(!/console\s*\./.test(source), 'no console logging');
+  assert.ok(!source.includes('localStorage'));
+  assert.ok(!source.includes('sessionStorage'));
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
+  assert.ok(!/\.(insert|update|delete|upsert|rpc)\(/.test(source), 'no direct table writes or rpc');
+  assert.ok(!/service_role/i.test(source));
+  assert.ok(!source.includes("'use server'"));
+  assert.ok(!/cookies\s*\(/.test(source));
+  assert.ok(!/SUPABASE_SERVICE_ROLE_KEY|SARVAM_API_KEY|TOOL_SECRET|CRON_SECRET/.test(source));
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/Bearer [A-Za-z0-9._~-]{10,}/.test(source));
+  assert.ok(!/apps\.sarvam\.ai/.test(source));
+});

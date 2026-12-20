@@ -877,6 +877,9 @@ function ContactsView() {
                   <form onSubmit={submitErase} className="stack">
                     <div className="field">
                       <label htmlFor="erase-reason">Erasure reason</label>
+                      <p className="muted">
+                        Use a reference code; do not enter the caller name, phone number, email or other personal data (PII) in this audit reason.
+                      </p>
                       <input
                         id="erase-reason"
                         className="input"

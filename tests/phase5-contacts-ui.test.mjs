@@ -1129,6 +1129,12 @@ test('Contacts page uses contacts validators and exact labels, buttons, warning 
       'Deletes this contact, their calls, notes and any stored audio reference; anonymises linked tickets; logs the erasure. Audio is streamed on demand and not stored by the dashboard; provider-side recordings follow the runbook checklist.',
     ),
   );
+  assert.ok(
+    source.includes(
+      'Use a reference code; do not enter the caller name, phone number, email or other personal data (PII) in this audit reason.',
+    ),
+    'erasure reason UI must warn against entering caller PII',
+  );
   assert.ok(source.includes('anonymises linked tickets'));
   assert.ok(source.includes('streamed on demand and not stored'));
   assert.ok(source.includes('provider-side recordings follow the runbook checklist'));

@@ -83,7 +83,40 @@ const coreRpcFunctions = [
   },
 ];
 
-const remainingRpcFunctions = [];
+const remainingRpcFunctions = [
+  {
+    name: 'save_branch',
+    sig: 'public.save_branch(uuid, uuid, jsonb)',
+  },
+  {
+    name: 'save_business_hours',
+    sig: 'public.save_business_hours(uuid, jsonb)',
+  },
+  {
+    name: 'save_holidays',
+    sig: 'public.save_holidays(uuid, jsonb)',
+  },
+  {
+    name: 'save_staff_member',
+    sig: 'public.save_staff_member(uuid, uuid, jsonb)',
+  },
+  {
+    name: 'update_settings',
+    sig: 'public.update_settings(uuid, jsonb)',
+  },
+  {
+    name: 'update_agent_modes',
+    sig: 'public.update_agent_modes(uuid, text, text)',
+  },
+  {
+    name: 'save_user_profile',
+    sig: 'public.save_user_profile(uuid, uuid, jsonb)',
+  },
+  {
+    name: 'apply_deployment_step',
+    sig: 'public.apply_deployment_step(uuid, jsonb)',
+  },
+];
 
 const triggerFunctions = [
   'log_catalog_item_change',
@@ -629,4 +662,349 @@ test('6. migration 014 has no forbidden schema, scheduling, billing/cost, secret
     !migration014.includes('SUPABASE_SERVICE_ROLE_KEY'),
     '014 must not reference service-role env names',
   );
+});
+
+test('7. migration 014 remaining RPCs enforce signatures, allowlists, bounds, guards, audit and server-managed updated_at rules', () => {
+  const cleanFn = (name) => stripSqlComments(fnBody(migration014, name));
+
+  for (const fn of remainingRpcFunctions) {
+    const body = cleanFn(fn.name);
+    assert.ok(
+      body.includes("public.require_dashboard_actor(p_actor, array['admin', 'manager'])") ||
+        body.includes("public.require_dashboard_actor(p_actor, array['admin'])"),
+      `${fn.name} must validate actor through require_dashboard_actor`,
+    );
+    assert.ok(
+      body.includes("perform pg_catalog.set_config('app.actor_id', v_actor.id::text, true)"),
+      `${fn.name} must set transaction-local app.actor_id before DML`,
+    );
+    assert.ok(body.includes("'invalid_payload'"), `${fn.name} must raise invalid_payload on invalid input`);
+  }
+
+  // save_user_profile is admin-only.
+  assert.ok(
+    cleanFn('save_user_profile').includes("public.require_dashboard_actor(p_actor, array['admin'])"),
+    'save_user_profile must require admin only',
+  );
+
+  // --- save_branch ---------------------------------------------------------
+  const saveBranch = cleanFn('save_branch');
+  for (const key of [
+    "'code'",
+    "'name'",
+    "'sells'",
+    "'phone_e164'",
+    "'address'",
+    "'landmark'",
+    "'hours'",
+    "'is_head_office'",
+    "'needs_confirmation'",
+    "'active'",
+    "'sort'",
+  ]) {
+    assert.ok(saveBranch.includes(key), `save_branch allowlist must include ${key}`);
+  }
+  const branchAllow = saveBranch.match(/if v_key not in \(([\s\S]*?)\) then/);
+  assert.ok(branchAllow, 'save_branch must validate an unknown-key allowlist');
+  assert.ok(!/updated_at|updated_by/.test(branchAllow[1]), 'save_branch allowlist must exclude updated_at/updated_by');
+  assert.ok(!/updated_by/i.test(saveBranch), 'save_branch must never reference the absent branches.updated_by column');
+  assert.ok(saveBranch.includes('updated_at = pg_catalog.now()'), 'save_branch must set server-managed updated_at');
+  assert.ok(saveBranch.includes("'updated_at', v_row.updated_at"), 'save_branch must return updated_at');
+  assert.ok(saveBranch.includes("'id', v_row.id"), 'save_branch must return id');
+  assert.ok(saveBranch.includes('p_branch_id is null'));
+  assert.ok(saveBranch.includes('[a-z0-9]') || saveBranch.includes('^[a-z0-9][a-z0-9_-]*$'), 'save_branch must validate code slug');
+  assert.ok(saveBranch.includes('exists (select 1 from public.branches b where b.code = v_code)'), 'save_branch create must require unique code');
+  assert.ok(saveBranch.includes('if v_has_code and v_code is distinct from v_old.code then'), 'save_branch update must keep code immutable');
+  assert.ok(saveBranch.includes('branch_not_found'));
+  assert.ok(saveBranch.includes('for update'));
+  assert.ok(saveBranch.includes('if not v_changed then'));
+  assert.ok(!/catalog_changes/.test(saveBranch), 'save_branch must rely on the branch trigger for audit');
+  assert.ok(!/catalog_version/.test(saveBranch), 'save_branch must not bump catalog_version itself; the trigger does');
+  assert.ok(saveBranch.includes('[1-9][0-9]{7,14}'), 'save_branch must validate E.164 phone');
+  assert.ok(saveBranch.includes('v_sort < -1000 or v_sort > 1000'));
+  assert.ok(saveBranch.includes("jsonb_typeof(p_branch -> 'hours') = 'string'"), 'save_branch hours input must be a JSON string');
+  assert.ok(saveBranch.includes('v_hours := to_jsonb(v_hours_text)'), 'save_branch must store hours as a JSONB string');
+
+  // --- save_business_hours ------------------------------------------------
+  const saveHours = cleanFn('save_business_hours');
+  assert.ok(saveHours.includes('v_row_count > 7'));
+  assert.ok(saveHours.includes('array_fill(false, array[7])'));
+  assert.ok(saveHours.includes('v_ex_has'));
+  assert.ok(saveHours.includes("v_key not in ('day_of_week', 'closed', 'open_time', 'close_time')"));
+  assert.ok(saveHours.includes("(v_elem ->> 'day_of_week') !~ '^[0-6]$'"));
+  assert.ok(saveHours.includes('v_seen[v_day + 1]'));
+  assert.ok(saveHours.includes('if not v_closed and (v_open is null or v_close is null) then'));
+  assert.ok(saveHours.includes('^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'));
+  assert.ok(saveHours.includes('insert into public.business_hours'));
+  assert.ok(saveHours.includes('update public.business_hours'));
+  assert.ok(saveHours.includes('delete from public.business_hours'));
+  assert.ok(saveHours.includes("'changed', (v_ins + v_upd + v_del) > 0"));
+  assert.ok(!/catalog_version/.test(saveHours), 'save_business_hours must not bump catalog_version itself; the trigger does');
+
+  // --- save_holidays ------------------------------------------------------
+  const saveHolidays = cleanFn('save_holidays');
+  assert.ok(saveHolidays.includes('v_row_count > 200'));
+  assert.ok(saveHolidays.includes("v_key not in ('day', 'name')"));
+  assert.ok(saveHolidays.includes("'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"));
+  assert.ok(saveHolidays.includes('v_day_text::date'), 'save_holidays must validate real calendar dates');
+  assert.ok(saveHolidays.includes('if v_day = any (v_days) then'));
+  assert.ok(saveHolidays.includes('array_position(v_days, v_rec.day)'));
+  assert.ok(saveHolidays.includes('insert into public.holidays'));
+  assert.ok(saveHolidays.includes('update public.holidays'));
+  assert.ok(saveHolidays.includes('delete from public.holidays'));
+  assert.ok(saveHolidays.includes("'changed', (v_ins + v_upd + v_del) > 0"));
+  assert.ok(!/catalog_version/.test(saveHolidays), 'save_holidays must not bump catalog_version itself; the trigger does');
+
+  // --- save_staff_member --------------------------------------------------
+  const saveStaff = cleanFn('save_staff_member');
+  const staffAllow = saveStaff.match(/if v_key not in \(([\s\S]*?)\) then/);
+  assert.ok(staffAllow, 'save_staff_member must validate an unknown-key allowlist');
+  for (const key of ['name', 'department', 'phone_e164', 'days', 'from_time', 'to_time', 'rank', 'active']) {
+    assert.ok(staffAllow[1].includes(`'${key}'`), `save_staff_member allowlist must include ${key}`);
+  }
+  assert.ok(saveStaff.includes('if v_int = any (v_int_arr) then'), 'staff days must be unique');
+  assert.ok(saveStaff.includes('if cardinality(v_int_arr) = 0 then'), 'staff days must be non-empty');
+  assert.ok(saveStaff.includes('v_from = v_to'), 'staff from_time must differ from to_time');
+  assert.ok(saveStaff.includes('v_rank < 1 or v_rank > 99'));
+  assert.ok(saveStaff.includes('staff_not_found'));
+  assert.ok(saveStaff.includes('if not v_changed then'));
+  assert.ok(saveStaff.includes("'staff_update'"));
+  assert.ok(saveStaff.includes("'staff_directory'"));
+  assert.ok(!/updated_at|updated_by|catalog_version/.test(saveStaff), 'staff RPC must not use updated_at/updated_by/catalog_version');
+  // Both staff_update audit statements carry only changed fields/days_count/rank/active.
+  let staffAuditFrom = 0;
+  for (let n = 0; n < 2; n += 1) {
+    const idx = saveStaff.indexOf("'staff_update'", staffAuditFrom);
+    assert.ok(idx >= 0, 'save_staff_member must write two staff_update audit statements');
+    const semi = saveStaff.indexOf(';', idx);
+    const stmt = saveStaff.slice(idx, semi);
+    assert.ok(stmt.includes("'changed_fields'"));
+    assert.ok(stmt.includes("'days_count'"));
+    assert.ok(stmt.includes("'rank'"));
+    assert.ok(stmt.includes("'active'"));
+    assert.ok(
+      !/v_name|v_phone|v_old\.name|v_row\.name|\.phone_e164|v_department|v_old\.department|v_row\.department/.test(stmt),
+      'staff_update audit must never carry name/phone/department values',
+    );
+    staffAuditFrom = semi + 1;
+  }
+
+  // --- update_settings ----------------------------------------------------
+  const updateSettings = cleanFn('update_settings');
+  const settingsAllowMatch = updateSettings.match(/if v_key not in \(([\s\S]*?)\) then/);
+  assert.ok(settingsAllowMatch, 'update_settings must validate an unknown-key allowlist');
+  const settingsAllowed = [...settingsAllowMatch[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+  const expectedSettingsKeys = [
+    'languages',
+    'callback_auto_enabled',
+    'callback_start',
+    'callback_end',
+    'callback_days',
+    'callback_max_attempts',
+    'callback_gap_minutes',
+    'callback_max_days_ahead',
+    'callback_default_time',
+    'sla_hours',
+    'merge_tickets_hours',
+    'missed_call_task',
+    'scoring',
+    'audio_mode',
+    'audio_archive_cap_mb',
+    'digest_enabled',
+    'digest_time',
+    'alert_email',
+    'alert_whatsapp',
+    'low_balance_amount',
+    'negative_grace',
+    'mask_pii',
+  ];
+  assert.deepEqual([...settingsAllowed].sort(), [...expectedSettingsKeys].sort(), 'update_settings allowlist must be the exact 22 keys');
+  for (const banned of [
+    'transfer_enabled',
+    'start_hook_mode',
+    'ticket_tool_mode',
+    'catalog_version',
+    'published_catalog_version',
+    'deployment_status',
+    'deployment_app_version',
+    'deployment_synced_at',
+    'active_version_patch_verified',
+  ]) {
+    assert.ok(!settingsAllowed.includes(banned), `update_settings allowlist must reject ${banned}`);
+  }
+  assert.ok(updateSettings.includes('if v_key_count = 0 then'), 'update_settings must reject an empty patch');
+  assert.ok(updateSettings.includes("'^[0-9]{1,3}$'") || updateSettings.includes('v_bool'), 'update_settings validates ints strictly');
+  assert.ok(updateSettings.includes('v_int < 1 or v_int > 10'));
+  assert.ok(updateSettings.includes('v_int < 1 or v_int > 1440'));
+  assert.ok(updateSettings.includes('v_int < 1 or v_int > 60'));
+  assert.ok(updateSettings.includes('v_int < 50 or v_int > 1024'));
+  assert.ok(updateSettings.includes("'on_demand', 'flagged_only', 'all'"));
+  assert.ok(updateSettings.includes('v_alert_email !~') && updateSettings.includes('length(v_alert_email) > 320'));
+  assert.ok(updateSettings.includes('v_alert_whatsapp is not null and length(v_alert_whatsapp) > 40'));
+  assert.ok(updateSettings.includes('v_num <= 0 or v_num > 720'), 'sla_hours bounds must be enforced');
+  assert.ok(updateSettings.includes('v_int < 1 or v_int > 720'), 'merge_tickets_hours bounds must be enforced');
+  assert.ok(updateSettings.includes('v_num < 0 or v_num > 9999999'));
+  for (const key of [
+    'house_construction',
+    'purchase_visit',
+    'price_or_product_with_series',
+    'price_or_product_without_series',
+    'branch_info',
+    'estimate_required',
+    'visit_time_given',
+    'quantity_given',
+    'talk_time_ge_60s',
+    'repeat_caller_7d',
+    'hot_min',
+    'warm_min',
+    'cold_min',
+    'closed',
+  ]) {
+    assert.ok(updateSettings.includes(`'${key}'`), `update_settings scoring must support key ${key}`);
+  }
+  assert.ok(updateSettings.includes("(v_scoring_new -> 'bands') ->> 'closed'"));
+  assert.ok(updateSettings.includes("(v_scoring_new -> 'bands') ->> 'warm_min'"));
+  assert.ok(updateSettings.includes("(v_scoring_new -> 'bands') ->> 'hot_min'"));
+  assert.ok(updateSettings.includes('if v_callback_auto is true then'), 'callback auto completeness must check effective state');
+  for (const needle of [
+    'v_callback_start is null',
+    'v_callback_end is null',
+    'v_callback_days is null',
+    'cardinality(v_callback_days) = 0',
+    'v_callback_max_attempts is null',
+    'v_callback_gap_minutes is null',
+    'v_callback_max_days_ahead is null',
+  ]) {
+    assert.ok(updateSettings.includes(needle), `callback auto completeness must check ${needle}`);
+  }
+  assert.ok(updateSettings.includes('if cardinality(v_changed_fields) = 0 then'));
+  assert.ok(updateSettings.includes("'settings_update'"));
+  assert.ok(updateSettings.includes("'settings'"));
+  assert.ok(updateSettings.includes("'1'"));
+  assert.ok(updateSettings.includes("'changed_fields', to_jsonb(v_changed_fields)"));
+  assert.ok(!/transfer_enabled|start_hook_mode|ticket_tool_mode|active_version_patch_verified/.test(updateSettings), 'update_settings must not touch disallowed columns');
+  {
+    const auditStart = updateSettings.indexOf('insert into public.audit_log');
+    const auditTail = updateSettings.slice(auditStart);
+    assert.ok(auditTail.includes("'settings_update'"));
+    assert.ok(
+      !/v_alert_email|v_alert_whatsapp|v_languages|v_scoring|v_sla_hours|v_callback_|v_audio_|v_digest_|v_low_balance|v_negative_grace/.test(auditTail),
+      'settings_update audit and return must never include setting values',
+    );
+  }
+
+  // --- update_agent_modes -------------------------------------------------
+  const agentModes = cleanFn('update_agent_modes');
+  assert.ok(agentModes.includes("v_start not in ('off', 'lite', 'full')"));
+  assert.ok(agentModes.includes("v_ticket not in ('on', 'lite')"));
+  assert.ok(agentModes.includes("'agent_modes_update'"));
+  assert.ok(agentModes.includes("'settings'"));
+  assert.ok(agentModes.includes("'1'"));
+  assert.ok(agentModes.includes("'changed', false"));
+  assert.ok(agentModes.includes('set start_hook_mode = v_start'));
+  assert.ok(agentModes.includes('ticket_tool_mode = v_ticket'));
+  assert.ok(agentModes.includes("'start_hook_mode', v_start"));
+  assert.ok(agentModes.includes("'ticket_tool_mode', v_ticket"));
+
+  // --- save_user_profile --------------------------------------------------
+  const saveUser = cleanFn('save_user_profile');
+  assert.ok(saveUser.includes("public.require_dashboard_actor(p_actor, array['admin'])"), 'save_user_profile must be admin-only');
+  const userAllow = saveUser.match(/if v_key not in \(([\s\S]*?)\) then/);
+  assert.ok(userAllow && userAllow[1].includes("'full_name'") && userAllow[1].includes("'role'") && userAllow[1].includes("'active'"));
+  assert.ok(saveUser.includes('if v_key_count = 0 then'));
+  assert.ok(saveUser.includes('if v_role not in') || saveUser.includes("('admin', 'manager', 'agent', 'viewer')"));
+  assert.ok(saveUser.includes("raise exception 'self_change_forbidden'"));
+  assert.ok(saveUser.includes("raise exception 'last_admin_required'"));
+  assert.ok(saveUser.includes('if v_other_admins = 0 then'));
+  assert.ok(saveUser.includes('p.id <> p_user_id'));
+  assert.ok(saveUser.includes('exception when foreign_key_violation then'));
+  assert.ok(saveUser.includes("raise exception 'user_not_found'"));
+  assert.ok(saveUser.includes("'user_create'"));
+  assert.ok(saveUser.includes("'user_update'"));
+  assert.ok(saveUser.includes("'user'"));
+  assert.ok(saveUser.includes("'changed_fields'"));
+  assert.ok(saveUser.includes("'role', v_row.role::text"));
+  assert.ok(saveUser.includes("'active', coalesce(v_row.active, false)"));
+  assert.equal((saveUser.match(/v_row\.full_name/g) ?? []).length, 1, 'full_name value only appears in the returned profile, never in audit');
+  for (const action of ["'user_create'", "'user_update'"]) {
+    const idx = saveUser.indexOf(action);
+    assert.ok(idx >= 0, `save_user_profile must write ${action}`);
+    const semi = saveUser.indexOf(';', idx);
+    const stmt = saveUser.slice(idx, semi);
+    assert.ok(stmt.includes("'changed_fields'"));
+    assert.ok(stmt.includes("'role'"));
+    assert.ok(stmt.includes("'active'"));
+    assert.ok(
+      !/v_row\.full_name|v_full_name|v_old\.full_name|email/.test(stmt),
+      `${action} audit must never store full_name or email values`,
+    );
+  }
+
+  // --- apply_deployment_step ----------------------------------------------
+  const deployment = cleanFn('apply_deployment_step');
+  const depAllow = deployment.match(/if v_key not in \(([\s\S]*?)\) then/);
+  assert.ok(depAllow, 'apply_deployment_step must validate an unknown-key allowlist');
+  for (const key of [
+    'step',
+    'status',
+    'deployment_id',
+    'strategy',
+    'from_app_version',
+    'to_app_version',
+    'observed_app_version',
+    'from_status',
+    'to_status',
+    'observed_status',
+    'current_call_count',
+    'error_code',
+    'note',
+  ]) {
+    assert.ok(depAllow[1].includes(`'${key}'`), `apply_deployment_step allowlist must include ${key}`);
+  }
+  for (const step of ['sync', 'pause', 'resume', 'update_version', 'release', 'rollback', 'active_patch']) {
+    assert.ok(deployment.includes(`'${step}'`), `apply_deployment_step must allow step ${step}`);
+  }
+  assert.ok(deployment.includes("'succeeded', 'failed'"));
+  assert.ok(deployment.includes("'pause_resume', 'active_patch'"));
+  assert.ok(deployment.includes("'^[a-z0-9_]{1,64}$'"));
+  assert.ok(deployment.includes("'deployment_' || v_step_text"));
+  assert.ok(deployment.includes("'deployment'"));
+  assert.ok(deployment.includes('v_deployment_id'));
+  assert.ok(deployment.includes("if v_status = 'succeeded' then"));
+  assert.ok(deployment.includes("when 'pause' then 'paused'"));
+  assert.ok(deployment.includes("when 'resume' then 'active'"));
+  assert.ok(deployment.includes("when 'release' then 'active'"));
+  assert.ok(deployment.includes("when 'rollback' then 'active'"));
+  assert.ok(deployment.includes('deployment_status = v_new_status'));
+  assert.ok(deployment.includes('deployment_app_version = v_new_version'));
+  assert.ok(deployment.includes('deployment_synced_at = pg_catalog.now()'));
+  assert.ok(deployment.includes("'status', v_deploy_status"));
+  assert.ok(deployment.includes("'app_version', v_deploy_version"));
+  assert.ok(deployment.includes("'synced_at', v_deploy_synced"));
+  assert.ok(!/active_version_patch_verified/.test(deployment), 'apply_deployment_step must never write active_version_patch_verified');
+  {
+    const auditStart = deployment.indexOf('insert into public.audit_log');
+    const settingsSelect = deployment.indexOf('select *\n    into v_settings', auditStart);
+    assert.ok(auditStart >= 0 && settingsSelect > auditStart, 'deployment audit must precede settings update');
+    const depAudit = deployment.slice(auditStart, settingsSelect);
+    for (const key of [
+      'step',
+      'status',
+      'strategy',
+      'from_app_version',
+      'to_app_version',
+      'observed_app_version',
+      'from_status',
+      'to_status',
+      'observed_status',
+      'current_call_count',
+      'error_code',
+      'note_present',
+    ]) {
+      assert.ok(depAudit.includes(`'${key}'`), `deployment audit must include ${key}`);
+    }
+    assert.ok(depAudit.includes("'note_present', v_note is not null"));
+    assert.ok(!/'note',\s*v_note/.test(depAudit), 'deployment audit must not store note text');
+    assert.ok(!/p_step ->> 'note'/.test(depAudit), 'deployment audit must not store raw note');
+  }
 });

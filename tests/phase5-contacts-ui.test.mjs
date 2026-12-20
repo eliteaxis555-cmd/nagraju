@@ -741,3 +741,230 @@ test('contacts.mjs stays pure with no framework, Node, env, logging, storage or 
   }
   assert.ok(!/^\s*import\s/m.test(source), 'contacts.mjs must not import anything');
 });
+
+// ---------------------------------------------------------------------------
+// Task 2 - Contacts page read view (list, profile, timeline, score, notes)
+// ---------------------------------------------------------------------------
+
+test('Contacts page imports shared helpers and wraps useSearchParams in Suspense', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes("'use client'"));
+  assert.match(source, /from\s+['"]react['"]/);
+  for (const hook of ['Suspense', 'useCallback', 'useEffect', 'useRef', 'useState']) {
+    assert.ok(source.includes(hook), `page must use ${hook}`);
+  }
+  assert.match(source, /import\s*\{[^}]*useSearchParams[^}]*\}\s*from\s*['"]next\/navigation['"]/);
+  assert.match(source, /import\s*\{[^}]*useRouter[^}]*\}\s*from\s*['"]next\/navigation['"]/);
+  assert.match(source, /import\s+Link\s+from\s+['"]next\/link['"]/);
+  assert.ok(source.includes("from '../../lib/session-context.jsx'"));
+  assert.ok(source.includes("import { can } from '../../lib/session.mjs'"));
+  assert.ok(source.includes("import { invokeDashboardFunction } from '../../lib/edge-client.mjs'"));
+  assert.ok(source.includes("import { formatIst } from '../../lib/ist.mjs'"));
+  assert.ok(source.includes("from '../../lib/use-live-refresh.mjs'"));
+  assert.ok(source.includes('buildContactTimeline'));
+  assert.ok(source.includes('formatScoreWhy'));
+  assert.ok(source.includes('latestScoreLockReason'));
+  assert.ok(source.includes('validateNoteForm'));
+  assert.ok(source.includes('<Suspense'));
+  assert.ok(source.includes('useSearchParams()'));
+  assert.ok(source.includes("searchParams.get('id') || ''"));
+  assert.ok(source.includes('useLiveRefresh('));
+  assert.ok(source.includes("useLiveRefresh(client, ['calls', 'tickets', 'followups']"));
+});
+
+test('Contacts list reads v_contacts_masked with 25 latest entries and honest no-search copy', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes(".from('v_contacts_masked')"));
+  assert.ok(source.includes('.limit(25)'));
+  assert.ok(source.includes(".order('last_call_at', { ascending: false, nullsFirst: false })"));
+  const listSelectMatch = source.match(
+    /\.select\(\s*'id, phone_e164, name, band, score, is_vip, blocked, tags, last_call_at, call_count'\s*\)/,
+  );
+  assert.ok(listSelectMatch, 'list select must include the list columns');
+  for (const col of [
+    'phone_e164',
+    'name',
+    'band',
+    'score',
+    'is_vip',
+    'blocked',
+    'tags',
+    'last_call_at',
+    'call_count',
+  ]) {
+    assert.ok(listSelectMatch[0].includes(col), `list select must include ${col}`);
+  }
+  assert.ok(source.includes('href={`/contacts?id=${row.id}`}'));
+  assert.ok(source.includes("'Unnamed caller'"));
+  assert.ok(source.includes('row.phone_e164'));
+  assert.ok(source.includes('row.band'));
+  assert.ok(source.includes('row.score'));
+  assert.ok(source.includes('row.is_vip'));
+  assert.ok(source.includes('row.blocked'));
+  assert.ok(source.includes('Last call {formatIst(row.last_call_at)}'));
+  assert.ok(source.includes('{row.call_count ?? 0} call(s)'));
+  assert.ok(source.includes('Contacts search and filters are not part of this phase.'));
+  assert.ok(!source.includes('type="search"'));
+  assert.ok(source.includes('Phone numbers are masked for viewer accounts.'));
+});
+
+test('Contacts profile loads masked views, tickets, notes and manager-only audit rows in parallel', () => {
+  const source = read('src/app/contacts/page.jsx');
+  for (const table of [
+    'v_contacts_masked',
+    'v_calls_masked',
+    'v_followups_masked',
+    "from('tickets')",
+    "from('contact_notes')",
+  ]) {
+    assert.ok(source.includes(table), `page must read ${table}`);
+  }
+  assert.ok(source.includes('Promise.all(['));
+  for (const forbidden of [".from('contacts')", ".from('calls')", ".from('followups')"]) {
+    assert.ok(!source.includes(forbidden), `page must not read base table via ${forbidden}`);
+  }
+  const profileSelect = source.match(
+    /\.from\('v_contacts_masked'\)\s*\.select\(\s*'([^']+)'\s*\)\s*\.eq\('id', contactId\)/,
+  );
+  assert.ok(profileSelect, 'profile query selects by contact id');
+  for (const col of [
+    'phone_e164',
+    'name',
+    'email',
+    'language',
+    'aliases',
+    'tags',
+    'is_vip',
+    'blocked',
+    'block_reason',
+    'do_not_call',
+    'call_count',
+    'last_call_at',
+    'last_summary',
+    'lead_status',
+    'score',
+    'band',
+    'score_locked',
+    'score_breakdown',
+    'score_history',
+    'visit_planned',
+    'created_at',
+  ]) {
+    assert.ok(profileSelect[1].includes(col), `profile select must include ${col}`);
+  }
+
+  const guardIdx = source.indexOf("can(profile?.role, 'lockScore')");
+  const auditIdx = source.indexOf(".from('audit_log')");
+  assert.ok(guardIdx >= 0, 'audit query must be capability-guarded');
+  assert.ok(auditIdx > guardIdx, 'audit query must follow the lockScore guard');
+  assert.ok(
+    auditIdx - guardIdx < 300,
+    'audit query must be inside the lockScore capability guard',
+  );
+  assert.ok(source.includes(".eq('entity', 'contact')"));
+  assert.ok(source.includes(".eq('entity_id', contactId)"));
+  assert.ok(source.includes(".eq('action', 'score_override')"));
+  assert.ok(source.includes('.limit(1)'));
+  assert.ok(source.includes("useLiveRefresh(client, ['calls', 'tickets', 'followups']"));
+
+  assert.ok(!source.includes('transcript'), 'profile calls select must stay lightweight');
+  assert.ok(!source.includes('variables'), 'profile calls select must stay lightweight');
+});
+
+test('Contacts page renders states, profile, timeline, score panel and role-gated notes accessibly', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes('role="status"'));
+  assert.ok(source.includes('aria-live="polite"'));
+  assert.ok(source.includes('role="alert"'));
+  assert.ok(source.includes('Loading contacts…'));
+  assert.ok(source.includes('Loading contact…'));
+  assert.ok(source.includes('Could not load contacts. Try again.'));
+  assert.ok(source.includes('Could not load this contact. Try again.'));
+  assert.ok(source.includes('Retry'));
+  assert.ok(source.includes('Contact not found.'));
+  assert.ok(source.includes('No contacts yet.'));
+  assert.ok(source.includes('No activity yet.'));
+  assert.ok(source.includes('No notes yet.'));
+  assert.ok(source.includes('No score yet.'));
+  assert.ok(source.includes('onClick={() => load()}'));
+  assert.ok(source.includes('onClick={() => loadRecent()}'));
+
+  for (const text of [
+    'Unnamed caller',
+    'VIP',
+    'Blocked',
+    'Do not call',
+    'Score locked',
+    'Phone',
+    'Language',
+    'Email',
+    'Tags',
+    'Aliases',
+    'Call count',
+    'Last call',
+    'Visit planned',
+    'Block reason',
+    'Last summary',
+    'Times shown in IST',
+    '/call?id=',
+    '/tickets',
+  ]) {
+    assert.ok(source.includes(text), `page must include ${text}`);
+  }
+
+  assert.ok(source.includes('formatScoreWhy(contact)'));
+  assert.ok(source.includes('buildContactTimeline({ calls, tickets, notes, followups })'));
+  assert.ok(source.includes('className="timeline-item"'));
+  assert.ok(source.includes('formatIst(item.at)'));
+  assert.ok(source.includes('item.href'));
+  assert.ok(source.includes('item.meta'));
+  assert.ok(source.includes('item.kind'));
+  assert.ok(source.includes('formatIst(entry.at)'));
+  assert.ok(source.includes('scoreView.signals'));
+  assert.ok(source.includes('scoreView.total'));
+  assert.ok(source.includes('scoreView.forcedClosedReason'));
+  assert.ok(source.includes('scoreView.history'));
+  assert.ok(source.includes('latestScoreLockReason(lockAudit)'));
+  assert.ok(source.includes('Lock reason:'));
+  assert.ok(source.includes('Forced closed:'));
+  assert.ok(source.includes('Why-breakdown'));
+  assert.ok(!source.includes('.sort('));
+  assert.ok(!source.includes('.reverse('));
+
+  assert.ok(source.includes("can(profile?.role, 'addNotes')"));
+  assert.ok(source.includes('<label htmlFor="note-body">Add note</label>'));
+  assert.ok(source.includes('id="note-body"'));
+  assert.ok(source.includes('maxLength={2000}'));
+  assert.ok(source.includes('contact-notes'));
+  assert.ok(source.includes('validateNoteForm(noteBody)'));
+  assert.ok(source.includes('Viewer accounts are read-only.'));
+  assert.ok(source.includes('Note added.'));
+});
+
+test('Contacts page reads masked views only, renders view phone without client masking and stays write-free', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes('useDashboardSession'));
+  for (const forbidden of [
+    'console.',
+    'localStorage',
+    'sessionStorage',
+    'dangerouslySetInnerHTML',
+    'process.env',
+    '@supabase/supabase-js',
+    'service_role',
+    'window.confirm',
+    'toLocaleString',
+    'error.message',
+    'postgres_changes',
+    '.channel(',
+    '.slice(-4)',
+    '***',
+  ]) {
+    assert.ok(!source.includes(forbidden), `page must not contain ${forbidden}`);
+  }
+  for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
+    assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
+  }
+  assert.ok(source.includes('invokeDashboardFunction('));
+  assert.ok(source.includes('invokeContactAction('));
+});

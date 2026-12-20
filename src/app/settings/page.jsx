@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDashboardSession } from '../../lib/session-context.jsx';
 import { invokeDashboardFunction } from '../../lib/edge-client.mjs';
 import { canManage } from '../../lib/admin-capabilities.mjs';
+import { formatIst } from '../../lib/ist.mjs';
 import {
   DAY_LABELS,
   SCORING_BAND_KEYS,
@@ -50,6 +51,73 @@ function settingsErrorMessage(code) {
   return 'Could not save settings. Try again.';
 }
 
+const USER_ROLES = Object.freeze(['admin', 'manager', 'agent', 'viewer']);
+
+const ROLE_LABELS = Object.freeze({
+  admin: 'Admin',
+  manager: 'Manager',
+  agent: 'Agent',
+  viewer: 'Viewer',
+});
+
+const USERS_ERRORS = Object.freeze({
+  email_exists: 'A user with that email already exists.',
+  last_admin_required: 'At least one active admin is required.',
+  self_change_forbidden: 'Self-deactivation and demotion are refused.',
+  user_not_found: 'That user no longer exists.',
+  forbidden: 'You do not have permission to manage users.',
+  invalid_request: 'Check the form and try again.',
+  invalid_payload: 'Check the form and try again.',
+  auth_error: 'Could not create the user in Supabase Auth. Try again.',
+});
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function usersErrorMessage(code) {
+  if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(USERS_ERRORS, code)) {
+    return USERS_ERRORS[code];
+  }
+  return 'Could not update users. Try again.';
+}
+
+function validateCreateUserInput(input) {
+  const email = input && typeof input.email === 'string' ? input.email.trim() : '';
+  if (email.length === 0 || email.length > 320 || !EMAIL_PATTERN.test(email)) {
+    return { ok: false, error: 'Enter a valid email address.' };
+  }
+  const fullName = input && typeof input.full_name === 'string' ? input.full_name.trim() : '';
+  if (fullName.length < 1 || fullName.length > 200) {
+    return { ok: false, error: 'Full name must be between 1 and 200 characters.' };
+  }
+  const role = input ? input.role : '';
+  if (!USER_ROLES.includes(role)) {
+    return { ok: false, error: 'Select a valid role.' };
+  }
+  const password = input && typeof input.password === 'string' ? input.password : '';
+  if (password.length < 8 || password.length > 72) {
+    return { ok: false, error: 'Initial password must be between 8 and 72 characters.' };
+  }
+  return {
+    ok: true,
+    value: { email, full_name: fullName, role, active: true, password },
+  };
+}
+
+function buildUserDrafts(list) {
+  const drafts = {};
+  if (!Array.isArray(list)) return drafts;
+  for (const user of list) {
+    if (user && typeof user.id === 'string') {
+      drafts[user.id] = {
+        full_name: typeof user.full_name === 'string' ? user.full_name : '',
+        role: USER_ROLES.includes(user.role) ? user.role : 'viewer',
+        active: user.active === true,
+      };
+    }
+  }
+  return drafts;
+}
+
 export default function SettingsPage() {
   const { client, profile, status } = useDashboardSession();
   const [form, setForm] = useState(null);
@@ -58,8 +126,24 @@ export default function SettingsPage() {
   const [savingSection, setSavingSection] = useState('');
   const [sectionErrors, setSectionErrors] = useState({});
   const [sectionNotices, setSectionNotices] = useState({});
+  const [users, setUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [usersError, setUsersError] = useState('');
+  const [usersNotice, setUsersNotice] = useState('');
+  const [createForm, setCreateForm] = useState({
+    email: '',
+    full_name: '',
+    role: 'viewer',
+    password: '',
+  });
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [userDrafts, setUserDrafts] = useState({});
+  const [userErrors, setUserErrors] = useState({});
+  const [updatingUserId, setUpdatingUserId] = useState('');
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
+  const usersSeqRef = useRef(0);
 
   const loadSettings = useCallback(async () => {
     if (!client || status !== 'active' || !canManage(profile?.role, 'viewSettings')) return;
@@ -100,9 +184,57 @@ export default function SettingsPage() {
     }
   }, [status, client, profile?.role, loadSettings]);
 
+  const loadUsers = useCallback(async () => {
+    if (!client || status !== 'active' || !canManage(profile?.role, 'manageUsers')) return;
+    const seq = usersSeqRef.current + 1;
+    usersSeqRef.current = seq;
+    setUsersLoading(true);
+    setUsersError('');
+    try {
+      const result = await invokeDashboardFunction(client, 'users-admin', { action: 'list' });
+      if (seq !== usersSeqRef.current) return;
+      if (!result || !result.ok) {
+        const code =
+          result && result.data && typeof result.data.error === 'string'
+            ? result.data.error
+            : '';
+        setUsers([]);
+        setUserDrafts({});
+        setUsersError(usersErrorMessage(code));
+        return;
+      }
+      const list =
+        result.data && Array.isArray(result.data.users) ? result.data.users : null;
+      if (list === null) {
+        setUsers([]);
+        setUserDrafts({});
+        setUsersError(usersErrorMessage(''));
+        return;
+      }
+      setUsers(list);
+      setUserDrafts(buildUserDrafts(list));
+    } catch {
+      if (seq !== usersSeqRef.current) return;
+      setUsers([]);
+      setUserDrafts({});
+      setUsersError(usersErrorMessage(''));
+    } finally {
+      if (seq === usersSeqRef.current) {
+        setUsersLoading(false);
+      }
+    }
+  }, [client, profile?.role, status]);
+
+  useEffect(() => {
+    if (status === 'active' && client && canManage(profile?.role, 'manageUsers')) {
+      loadUsers();
+    }
+  }, [status, client, profile?.role, loadUsers]);
+
   useEffect(() => {
     return () => {
       requestSeqRef.current += 1;
+      usersSeqRef.current += 1;
     };
   }, []);
 
@@ -213,6 +345,128 @@ export default function SettingsPage() {
     }
   };
 
+  const updateUserDraft = (userId, key, value) => {
+    setUserDrafts((current) => ({
+      ...current,
+      [userId]: {
+        ...(current[userId] || { full_name: '', role: 'viewer', active: true }),
+        [key]: value,
+      },
+    }));
+  };
+
+  const handleCreateUser = async (event) => {
+    event.preventDefault();
+    if (creating) return;
+    if (!client || !canManage(profile?.role, 'manageUsers')) return;
+    setCreateError('');
+    setUsersNotice('');
+    const check = validateCreateUserInput(createForm);
+    if (!check.ok) {
+      setCreateError(check.error);
+      return;
+    }
+    setCreating(true);
+    try {
+      const result = await invokeDashboardFunction(client, 'users-admin', {
+        action: 'create',
+        email: check.value.email,
+        full_name: check.value.full_name,
+        role: check.value.role,
+        active: true,
+        password: check.value.password,
+      });
+      if (result && result.ok) {
+        setCreateForm({ email: '', full_name: '', role: 'viewer', password: '' });
+        setUsersNotice('User created.');
+        await loadUsers();
+      } else {
+        const code =
+          result && result.data && typeof result.data.error === 'string'
+            ? result.data.error
+            : '';
+        setCreateError(usersErrorMessage(code));
+      }
+    } catch {
+      setCreateError(usersErrorMessage(''));
+    } finally {
+      setCreateForm((current) => ({ ...current, password: '' }));
+      setCreating(false);
+    }
+  };
+
+  const handleUpdateUser = async (event, user) => {
+    event.preventDefault();
+    if (updatingUserId) return;
+    if (!client || !canManage(profile?.role, 'manageUsers')) return;
+    if (!user || typeof user.id !== 'string') return;
+    setUsersNotice('');
+    setUserErrors((current) => ({ ...current, [user.id]: '' }));
+    const draft = userDrafts[user.id];
+    if (!draft) return;
+    const patch = {};
+    const originalFullName = typeof user.full_name === 'string' ? user.full_name : '';
+    const draftFullName = typeof draft.full_name === 'string' ? draft.full_name.trim() : '';
+    if (draftFullName !== originalFullName.trim()) {
+      patch.full_name = draftFullName === '' ? null : draftFullName;
+    }
+    if (draft.role !== user.role) {
+      patch.role = draft.role;
+    }
+    if ((draft.active === true) !== (user.active === true)) {
+      patch.active = draft.active === true;
+    }
+    if (Object.keys(patch).length === 0) {
+      setUserErrors((current) => ({ ...current, [user.id]: 'No changes to save.' }));
+      return;
+    }
+    if (typeof patch.full_name === 'string' && patch.full_name.length > 200) {
+      setUserErrors((current) => ({
+        ...current,
+        [user.id]: 'Full name must be 200 characters or fewer.',
+      }));
+      return;
+    }
+    if ('role' in patch && !USER_ROLES.includes(patch.role)) {
+      setUserErrors((current) => ({ ...current, [user.id]: 'Select a valid role.' }));
+      return;
+    }
+    if ('active' in patch && typeof patch.active !== 'boolean') {
+      setUserErrors((current) => ({ ...current, [user.id]: 'Active must be true or false.' }));
+      return;
+    }
+    const isSelf = user.id === profile?.id;
+    if (isSelf && ('role' in patch || 'active' in patch)) {
+      setUserErrors((current) => ({
+        ...current,
+        [user.id]: 'Self-deactivation and demotion are refused.',
+      }));
+      return;
+    }
+    setUpdatingUserId(user.id);
+    try {
+      const result = await invokeDashboardFunction(client, 'users-admin', {
+        action: 'update',
+        user_id: user.id,
+        patch,
+      });
+      if (result && result.ok) {
+        setUsersNotice('User updated.');
+        await loadUsers();
+      } else {
+        const code =
+          result && result.data && typeof result.data.error === 'string'
+            ? result.data.error
+            : '';
+        setUserErrors((current) => ({ ...current, [user.id]: usersErrorMessage(code) }));
+      }
+    } catch {
+      setUserErrors((current) => ({ ...current, [user.id]: usersErrorMessage('') }));
+    } finally {
+      setUpdatingUserId('');
+    }
+  };
+
   if (status !== 'active') {
     return (
       <main className="page">
@@ -225,6 +479,7 @@ export default function SettingsPage() {
 
   const canViewSettings = canManage(profile?.role, 'viewSettings');
   const canEditSettings = canManage(profile?.role, 'manageSettings');
+  const canManageUsers = canManage(profile?.role, 'manageUsers');
 
   if (!canViewSettings || !canEditSettings) {
     return (
@@ -291,6 +546,295 @@ export default function SettingsPage() {
               <a href="#settings-pii">PII masking</a>
             </div>
           </nav>
+
+          <section
+            className="form-section stack"
+            id="settings-users"
+            aria-labelledby="settings-users-heading"
+          >
+            <div className="form-section-head">
+              <div className="stack">
+                <h2 id="settings-users-heading">Users & roles</h2>
+                <p className="field-hint">
+                  Deactivated users lose access immediately through the session guard and row-level
+                  security.
+                </p>
+              </div>
+            </div>
+            {canManageUsers ? (
+              <div className="stack">
+                {usersNotice ? (
+                  <p className="notice notice-ok" role="status">
+                    {usersNotice}
+                  </p>
+                ) : null}
+                <div className="form-section stack">
+                  <div className="form-section-head">
+                    <h3>Create user</h3>
+                  </div>
+                  <form className="stack" onSubmit={handleCreateUser} noValidate>
+                    <div className="form-grid">
+                      <div className="field">
+                        <label className="label" htmlFor="new-user-email">
+                          Email
+                        </label>
+                        <input
+                          id="new-user-email"
+                          className="input"
+                          type="email"
+                          value={createForm.email}
+                          onChange={(event) =>
+                            setCreateForm((current) => ({
+                              ...current,
+                              email: event.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="field">
+                        <label className="label" htmlFor="new-user-full-name">
+                          Full name
+                        </label>
+                        <input
+                          id="new-user-full-name"
+                          className="input"
+                          type="text"
+                          maxLength={200}
+                          value={createForm.full_name}
+                          onChange={(event) =>
+                            setCreateForm((current) => ({
+                              ...current,
+                              full_name: event.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="field">
+                        <label className="label" htmlFor="new-user-role">
+                          Role
+                        </label>
+                        <select
+                          id="new-user-role"
+                          className="select"
+                          value={createForm.role}
+                          onChange={(event) =>
+                            setCreateForm((current) => ({
+                              ...current,
+                              role: event.target.value,
+                            }))
+                          }
+                        >
+                          {USER_ROLES.map((role) => (
+                            <option key={role} value={role}>
+                              {ROLE_LABELS[role]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label className="label" htmlFor="new-user-password">
+                          Initial password
+                        </label>
+                        <input
+                          id="new-user-password"
+                          className="input"
+                          type="password"
+                          autoComplete="off"
+                          value={createForm.password}
+                          aria-describedby="new-user-password-hint"
+                          onChange={(event) =>
+                            setCreateForm((current) => ({
+                              ...current,
+                              password: event.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                    <p id="new-user-password-hint" className="field-hint">
+                      Share this password out-of-band. It is never shown again, logged or stored.
+                    </p>
+                    {createError ? (
+                      <p className="notice notice-error" role="alert">
+                        {createError}
+                      </p>
+                    ) : null}
+                    <div className="form-actions">
+                      <button type="submit" className="btn btn-primary" disabled={creating}>
+                        {creating ? 'Creating…' : 'Create user'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                <div className="stack">
+                  <div className="row">
+                    <h3>Users</h3>
+                    <span className="count-badge">{users.length}</span>
+                  </div>
+                  {usersLoading ? (
+                    <p role="status" aria-live="polite">
+                      Loading users…
+                    </p>
+                  ) : usersError ? (
+                    <div className="notice notice-error" role="alert">
+                      <p>{usersError}</p>
+                      <button type="button" className="btn" onClick={() => loadUsers()}>
+                        Retry
+                      </button>
+                    </div>
+                  ) : users.length === 0 ? (
+                    <div className="empty-state">
+                      <strong className="empty-state-title">No users yet.</strong>
+                      <span>Create the first staff account above.</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div
+                        className="table-wrap"
+                        tabIndex={0}
+                        aria-label="Scrollable users table"
+                      >
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th scope="col">Email</th>
+                              <th scope="col">Full name</th>
+                              <th scope="col">Role</th>
+                              <th scope="col">Active</th>
+                              <th scope="col">Created (IST)</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {users.map((user) => (
+                              <tr key={user.id}>
+                                <td>{user.email || '—'}</td>
+                                <td>{user.full_name || '—'}</td>
+                                <td>
+                                  <span className="pill">{user.role || '—'}</span>
+                                </td>
+                                <td>
+                                  <span
+                                    className={`pill ${user.active ? 'pill-resolved' : 'pill-closed'}`}
+                                  >
+                                    {user.active ? 'Active' : 'Inactive'}
+                                  </span>
+                                </td>
+                                <td className="mono">{formatIst(user.created_at)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="stack">
+                        <h3>Update users</h3>
+                        {users.map((user) => {
+                          const isSelf = user.id === profile?.id;
+                          const userDraft = userDrafts[user.id] || {
+                            full_name: typeof user.full_name === 'string' ? user.full_name : '',
+                            role: user.role,
+                            active: user.active === true,
+                          };
+                          return (
+                            <form
+                              key={user.id}
+                              className="form-section stack"
+                              onSubmit={(event) => handleUpdateUser(event, user)}
+                              noValidate
+                            >
+                              <div className="form-section-head">
+                                <div className="stack">
+                                  <h3>{user.email || 'User'}</h3>
+                                  <p className="field-hint">
+                                    Created {formatIst(user.created_at)}
+                                  </p>
+                                </div>
+                                {isSelf ? <span className="pill">You</span> : null}
+                              </div>
+                              <div className="form-grid">
+                                <div className="field">
+                                  <label className="label" htmlFor={`user-full-name-${user.id}`}>
+                                    Full name
+                                  </label>
+                                  <input
+                                    id={`user-full-name-${user.id}`}
+                                    className="input"
+                                    type="text"
+                                    maxLength={200}
+                                    value={userDraft.full_name}
+                                    onChange={(event) =>
+                                      updateUserDraft(user.id, 'full_name', event.target.value)
+                                    }
+                                  />
+                                </div>
+                                <div className="field">
+                                  <label className="label" htmlFor={`user-role-${user.id}`}>
+                                    Role
+                                  </label>
+                                  <select
+                                    id={`user-role-${user.id}`}
+                                    className="select"
+                                    value={userDraft.role}
+                                    disabled={isSelf}
+                                    onChange={(event) =>
+                                      updateUserDraft(user.id, 'role', event.target.value)
+                                    }
+                                  >
+                                    {USER_ROLES.map((role) => (
+                                      <option key={role} value={role}>
+                                        {ROLE_LABELS[role]}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="field">
+                                  <label className="checkbox-row" htmlFor={`user-active-${user.id}`}>
+                                    <input
+                                      id={`user-active-${user.id}`}
+                                      type="checkbox"
+                                      checked={userDraft.active === true}
+                                      disabled={isSelf}
+                                      onChange={(event) =>
+                                        updateUserDraft(user.id, 'active', event.target.checked)
+                                      }
+                                    />
+                                    Active
+                                  </label>
+                                </div>
+                              </div>
+                              {isSelf ? (
+                                <p className="field-hint">
+                                  Self-deactivation and demotion are refused; your role and active
+                                  status cannot be changed.
+                                </p>
+                              ) : null}
+                              {userErrors[user.id] ? (
+                                <p className="notice notice-error" role="alert">
+                                  {userErrors[user.id]}
+                                </p>
+                              ) : null}
+                              <div className="form-actions">
+                                <button
+                                  type="submit"
+                                  className="btn btn-primary"
+                                  disabled={updatingUserId !== ''}
+                                >
+                                  {updatingUserId === user.id ? 'Saving…' : 'Save user'}
+                                </button>
+                              </div>
+                            </form>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p className="notice notice-warn">User management is admin-only.</p>
+            )}
+          </section>
 
           <section
             className="form-section stack"

@@ -59,8 +59,35 @@ const ALLOWED_BUILTINS: string[] = [
 ];
 const FORBIDDEN_BUILTINS: string[] = ['query_knowledge_base', 'call_transfer'];
 const SAFE_NAME_RE = /^[a-z0-9_]{1,40}$/i;
+// Broad key-name match for inline-secret detection, paired with an explicit
+// metadata allowlist so documented non-secret config keys stay accepted.
 const INLINE_SECRET_KEY_RE =
-  /^(secret_value|api_key_value|api_key|password|token|bearer|authorization|cookie)$/i;
+  /(secret|api[_-]?key|token|passwd|password|bearer|authorization|cookie|credential)/i;
+const INLINE_SECRET_METADATA_KEYS = new Set<string>([
+  'secret_env',
+  'secret_name',
+  'secret_ref',
+  'secret_key_env',
+  'header_name',
+  'header_names',
+  'type',
+  'auth_type',
+  'token_type',
+  'authorization_type',
+  'location',
+  'variable_names',
+  'output_variables',
+  'username',
+]);
+// Any non-empty string inside an auth/headers container (other than allowed
+// metadata) is treated as an inline secret value.
+const SENSITIVE_CONTAINER_KEYS = new Set<string>([
+  'auth',
+  'headers',
+  'header',
+  'webhook_headers',
+  'request_headers',
+]);
 const CONCRETE_SUPABASE_HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.supabase\.co$/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -181,28 +208,41 @@ function isValidOutputVariables(value: unknown): boolean {
   return false;
 }
 
-function containsInlineSecret(value: unknown, seen: WeakSet<object>): boolean {
+function containsInlineSecret(
+  value: unknown,
+  seen: WeakSet<object>,
+  sensitiveParent = false,
+): boolean {
   if (value === null || typeof value !== 'object') return false;
   if (seen.has(value)) return false;
   seen.add(value);
   try {
     if (Array.isArray(value)) {
       for (const item of value) {
-        if (containsInlineSecret(item, seen)) return true;
+        if (typeof item === 'string') {
+          if (sensitiveParent && item.trim() !== '') return true;
+          continue;
+        }
+        if (containsInlineSecret(item, seen, sensitiveParent)) return true;
       }
       return false;
     }
     const record = value as Record<string, unknown>;
     for (const key of Object.keys(record)) {
       const entry = record[key];
-      if (
-        INLINE_SECRET_KEY_RE.test(key) &&
-        typeof entry === 'string' &&
-        entry.trim() !== ''
-      ) {
-        return true;
+      const normalizedKey = key.trim().toLowerCase();
+      const isMetadata = INLINE_SECRET_METADATA_KEYS.has(normalizedKey);
+      if (typeof entry === 'string') {
+        if (entry.trim() === '' || isMetadata) continue;
+        if (INLINE_SECRET_KEY_RE.test(key) || sensitiveParent) return true;
+        continue;
       }
-      if (containsInlineSecret(entry, seen)) return true;
+      if (entry !== null && typeof entry === 'object') {
+        const childSensitive =
+          !isMetadata &&
+          (sensitiveParent || SENSITIVE_CONTAINER_KEYS.has(normalizedKey));
+        if (containsInlineSecret(entry, seen, childSensitive)) return true;
+      }
     }
     return false;
   } finally {

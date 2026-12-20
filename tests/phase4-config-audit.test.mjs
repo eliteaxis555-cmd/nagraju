@@ -309,22 +309,56 @@ test('5. inline secret value keys anywhere are rejected and never echoed in the 
     (c) => { c.custom_tools[0].token = SYNTHETIC_SECRET; },
     (c) => { c.custom_tools[0].bearer = SYNTHETIC_SECRET; },
     (c) => { c.built_in_tools.password = SYNTHETIC_SECRET; },
+    // CR-04-06: broadened key patterns and auth/headers container shapes.
+    (c) => { c.secret = SYNTHETIC_SECRET; },
+    (c) => { c.client_secret = SYNTHETIC_SECRET; },
+    (c) => { c.webhook_secret = SYNTHETIC_SECRET; },
+    (c) => { c.credential = SYNTHETIC_SECRET; },
+    (c) => { c.passwd = SYNTHETIC_SECRET; },
+    (c) => { c.apiKey = SYNTHETIC_SECRET; },
+    (c) => { c.custom_tools[0].auth.value = SYNTHETIC_SECRET; },
+    (c) => { c.custom_tools[0].auth.secret = SYNTHETIC_SECRET; },
+    (c) => { c.custom_tools[0].auth.client_secret = SYNTHETIC_SECRET; },
+    (c) => { c.custom_tools[0].auth.tokens = [SYNTHETIC_SECRET]; },
+    (c) => { c.custom_tools[0].headers = { 'x-tool-secret': SYNTHETIC_SECRET }; },
+    (c) => { c.custom_tools[0].headers = { 'x-anything': SYNTHETIC_SECRET }; },
+    (c) => { c.custom_tools[0].auth.headers = { 'x-tool-secret': SYNTHETIC_SECRET }; },
+    (c) => { c.custom_tools[0].auth.headers = { 'x-anything': SYNTHETIC_SECRET }; },
+    (c) => { c.headers = { 'x-tool-secret': SYNTHETIC_SECRET }; },
+    (c) => { c.start_hook = clone(PROBE.start_hook); c.start_hook.headers = { 'x-tool-secret': SYNTHETIC_SECRET }; },
   ];
   for (const mutator of mutations) {
     const result = expectViolation(launchMutate(mutator), LAUNCH_PROFILE, 'inline_secret_present');
     assert.ok(!JSON.stringify(result).includes(SYNTHETIC_SECRET));
   }
 
-  // Empty values and non-secret key names are not flagged as inline secrets.
+  // Empty values, documented metadata keys and non-secret key names are not
+  // flagged as inline secrets.
   const emptyInline = expectPass(
     launchMutate((c) => {
       c.password = '';
       c.custom_tools[0].auth.token = '   ';
       c.custom_tools[0].auth.secret_env = 'TOOL_SECRET';
+      c.custom_tools[0].auth.secret_name = 'TOOL_SECRET';
+      c.custom_tools[0].auth.header_name = 'x-tool-secret';
+      c.custom_tools[0].auth.type = 'api_key';
+      c.custom_tools[0].auth.headers = { 'x-tool-secret': '   ' };
     }),
     LAUNCH_PROFILE,
   );
   assert.ok(!emptyInline.violations.includes('inline_secret_present'));
+
+  // Mutation of allowed metadata/secret-env names must not be mistaken for a
+  // literal secret value.
+  const metadataResult = auditAgentLiveConfig(
+    launchMutate((c) => {
+      c.custom_tools[0].auth.secret_env = 'TOOL_SECRET';
+      c.custom_tools[0].auth.location = 'header';
+      c.custom_tools[0].auth.username = 'api_key';
+    }),
+    LAUNCH_PROFILE,
+  );
+  assert.ok(!metadataResult.violations.includes('inline_secret_present'));
 });
 
 // ---------------------------------------------------------------------------

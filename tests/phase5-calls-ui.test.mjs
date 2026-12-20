@@ -981,6 +981,34 @@ test('Call page keeps audio and rendered call content mounted during background 
   assert.ok(!/if \(loading\)\s*\{\s*return[\s\S]{0,160}setAudio/.test(source));
 });
 
+test('Call page aborts stale recording fetches, revokes late object URLs and resets audio on id change', () => {
+  const source = read('src/app/call/page.jsx');
+  assert.ok(source.includes('const audioAbortRef = useRef(null);'));
+  assert.ok(source.includes('const audioRequestSeqRef = useRef(0);'));
+  assert.ok(source.includes('const activeCallIdRef = useRef(id);'));
+  assert.ok(source.includes('activeCallIdRef.current = id;'));
+  assert.ok(source.includes('new AbortController()'));
+  assert.ok(source.includes('audioAbortRef.current.abort();'));
+  assert.match(
+    source,
+    /const isStale = \(\) =>\s*requestSeq !== audioRequestSeqRef\.current \|\| activeCallIdRef\.current !== requestCallId;/,
+  );
+  const playBlock = source.slice(source.indexOf('const playAudio = async'), source.indexOf('const runAction = async'));
+  assert.ok((playBlock.match(/if \(isStale\(\)\) return;/g) || []).length >= 3);
+  assert.match(
+    playBlock,
+    /const objectUrl = URL\.createObjectURL\(blob\);\s*if \(isStale\(\)\) \{\s*URL\.revokeObjectURL\(objectUrl\);\s*return;\s*\}/,
+  );
+  assert.match(playBlock, /signal: controller \? controller\.signal : undefined/);
+  const idEffect = source.slice(source.indexOf('audioRequestSeqRef.current += 1;', source.indexOf('useLiveRefresh') - 1200));
+  assert.ok(idEffect.includes('setAudioStatus(\'idle\')'));
+  const stopBlock = source.slice(source.indexOf('function stopAudio()'), source.indexOf('const playAudio = async'));
+  assert.ok(stopBlock.includes('audioRequestSeqRef.current += 1;'));
+  assert.ok(stopBlock.includes('audioAbortRef.current.abort();'));
+  assert.ok(source.includes('onClick={stopAudio}'));
+  assert.ok(source.includes('Cancel'));
+});
+
 // ---------------------------------------------------------------------------
 // Task 3 - Call page static contract
 // ---------------------------------------------------------------------------
@@ -1131,7 +1159,10 @@ test('Call page loads masked row/ticket/catalog, renders blocks and guards state
   assert.ok(source.includes('data?.session?.access_token'));
   assert.ok(source.includes('buildRecordingRequest({'));
   assert.ok(source.includes('accessToken,'));
-  assert.match(source, /fetch\(request\.url,\s*\{\s*method:\s*'GET',\s*headers:\s*request\.headers,?\s*\}\)/);
+  assert.match(
+    source,
+    /fetch\(request\.url,\s*\{\s*method:\s*'GET',\s*headers:\s*request\.headers,\s*signal:\s*controller \? controller\.signal : undefined,\s*\}\)/,
+  );
   assert.ok(!source.includes('body:'), 'audio fetch must not send a body');
   assert.ok(source.includes('.blob()'));
   assert.ok(source.includes('URL.createObjectURL(blob)'));

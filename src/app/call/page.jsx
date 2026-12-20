@@ -53,6 +53,10 @@ function CallView() {
   const [outcomeReason, setOutcomeReason] = useState('');
   const requestSeqRef = useRef(0);
   const audioUrlRef = useRef('');
+  const audioAbortRef = useRef(null);
+  const audioRequestSeqRef = useRef(0);
+  const activeCallIdRef = useRef(id);
+  activeCallIdRef.current = id;
   const loadedRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -163,6 +167,11 @@ function CallView() {
 
   useEffect(() => {
     return () => {
+      audioRequestSeqRef.current += 1;
+      if (audioAbortRef.current) {
+        audioAbortRef.current.abort();
+        audioAbortRef.current = null;
+      }
       if (audioUrlRef.current) {
         URL.revokeObjectURL(audioUrlRef.current);
         audioUrlRef.current = '';
@@ -171,6 +180,11 @@ function CallView() {
   }, []);
 
   useEffect(() => {
+    audioRequestSeqRef.current += 1;
+    if (audioAbortRef.current) {
+      audioAbortRef.current.abort();
+      audioAbortRef.current = null;
+    }
     if (audioUrlRef.current) {
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = '';
@@ -183,6 +197,11 @@ function CallView() {
   useLiveRefresh(client, ['calls', 'tickets'], () => load());
 
   function stopAudio() {
+    audioRequestSeqRef.current += 1;
+    if (audioAbortRef.current) {
+      audioAbortRef.current.abort();
+      audioAbortRef.current = null;
+    }
     if (audioUrlRef.current) {
       URL.revokeObjectURL(audioUrlRef.current);
       audioUrlRef.current = '';
@@ -195,6 +214,16 @@ function CallView() {
   const playAudio = async () => {
     if (!call || !client) return;
     if (!can(profile?.role, 'streamAudio')) return;
+    const requestCallId = call.id;
+    const requestSeq = audioRequestSeqRef.current + 1;
+    audioRequestSeqRef.current = requestSeq;
+    if (audioAbortRef.current) {
+      audioAbortRef.current.abort();
+    }
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    audioAbortRef.current = controller;
+    const isStale = () =>
+      requestSeq !== audioRequestSeqRef.current || activeCallIdRef.current !== requestCallId;
     setAudioStatus('loading');
     setAudioError('');
     if (audioUrlRef.current) {
@@ -214,12 +243,14 @@ function CallView() {
         supabaseUrl: configResult.config.url,
         publishableKey: configResult.config.publishableKey,
         accessToken,
-        callId: call.id,
+        callId: requestCallId,
       });
       const response = await fetch(request.url, {
         method: 'GET',
         headers: request.headers,
+        signal: controller ? controller.signal : undefined,
       });
+      if (isStale()) return;
       if (response.status === 404) {
         setAudioStatus('error');
         setAudioError('No recording is available for this call.');
@@ -236,15 +267,25 @@ function CallView() {
         return;
       }
       const blob = await response.blob();
+      if (isStale()) return;
       const objectUrl = URL.createObjectURL(blob);
+      if (isStale()) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
       audioUrlRef.current = objectUrl;
       setAudioUrl(objectUrl);
       setAudioStatus('playing');
     } catch {
+      if (isStale()) return;
       audioUrlRef.current = '';
       setAudioUrl('');
       setAudioStatus('error');
       setAudioError(AUDIO_ERROR_GENERIC);
+    } finally {
+      if (audioAbortRef.current === controller) {
+        audioAbortRef.current = null;
+      }
     }
   };
 
@@ -455,9 +496,14 @@ function CallView() {
                 </button>
               )}
               {audioStatus === 'loading' ? (
-                <span className="muted" role="status" aria-live="polite">
-                  Loading recording…
-                </span>
+                <>
+                  <span className="muted" role="status" aria-live="polite">
+                    Loading recording…
+                  </span>
+                  <button type="button" className="btn" onClick={stopAudio}>
+                    Cancel
+                  </button>
+                </>
               ) : null}
             </div>
             {audioUrl ? <audio controls autoPlay src={audioUrl} /> : null}

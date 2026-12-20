@@ -3,10 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDashboardSession } from '../../lib/session-context.jsx';
 import { can } from '../../lib/session.mjs';
+import { invokeDashboardFunction } from '../../lib/edge-client.mjs';
 import { formatIst } from '../../lib/ist.mjs';
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
 import {
   TICKET_TYPES,
+  ESTIMATE_OUTCOMES,
+  nextStatusOptionsForTicket,
+  validateTicketUpdate,
   ticketNumberLabel,
   groupTicketsByStatus,
   filterTicketsByType,
@@ -27,6 +31,184 @@ function outcomeLabel(outcome) {
     return OUTCOME_LABELS[outcome];
   }
   return outcome;
+}
+
+const TICKET_UPDATE_ERRORS = Object.freeze({
+  forbidden: 'You do not have permission to update this ticket.',
+  invalid_ticket_transition: 'That status change is not allowed.',
+  invalid_ticket_close: 'Estimate tickets need an outcome and a resolution note to close.',
+  ticket_not_found: 'This ticket no longer exists.',
+  invalid_outcome: 'Check the form and try again.',
+  invalid_note: 'Check the form and try again.',
+  invalid_request: 'Check the form and try again.',
+  invalid_status: 'Check the form and try again.',
+  invalid_payload: 'Check the form and try again.',
+});
+
+function ticketUpdateErrorMessage(code) {
+  if (
+    typeof code === 'string' &&
+    Object.prototype.hasOwnProperty.call(TICKET_UPDATE_ERRORS, code)
+  ) {
+    return TICKET_UPDATE_ERRORS[code];
+  }
+  return 'Could not update the ticket. Try again.';
+}
+
+function TicketActions({ client, profile, ticket, onChanged, onNotice, onError }) {
+  const options = nextStatusOptionsForTicket(profile, ticket);
+  const [statusChoice, setStatusChoice] = useState('');
+  const [outcome, setOutcome] = useState('');
+  const [resolutionNote, setResolutionNote] = useState('');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [localError, setLocalError] = useState('');
+
+  useEffect(() => {
+    setStatusChoice('');
+    setOutcome('');
+    setResolutionNote('');
+  }, [ticket.status]);
+
+  if (options.length === 0) return null;
+
+  const isEstimateClose =
+    statusChoice === 'closed' && ticket.type === 'estimate_request';
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setLocalError('');
+
+    const patch = {};
+    if (statusChoice) {
+      patch.status = statusChoice;
+    }
+    if (isEstimateClose) {
+      patch.outcome = outcome || null;
+      patch.resolution_note = resolutionNote.trim() ? resolutionNote.trim() : null;
+    }
+    if (note.trim()) {
+      patch.note = note.trim();
+    }
+
+    const check = validateTicketUpdate(ticket, patch);
+    if (!check.ok) {
+      setLocalError(check.error);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const result = await invokeDashboardFunction(client, 'tickets-update', { ticket_id: ticket.id, patch: check.patch });
+      if (result && result.ok) {
+        setStatusChoice('');
+        setOutcome('');
+        setResolutionNote('');
+        setNote('');
+        setLocalError('');
+        if (typeof onError === 'function') onError(null);
+        if (typeof onNotice === 'function') onNotice('Ticket updated.');
+        if (typeof onChanged === 'function') await onChanged();
+      } else {
+        const code =
+          result && result.data && typeof result.data.error === 'string'
+            ? result.data.error
+            : '';
+        const message = ticketUpdateErrorMessage(code);
+        setLocalError(message);
+        if (typeof onNotice === 'function') onNotice(null);
+        if (typeof onError === 'function') onError(message);
+      }
+    } catch {
+      const message = 'Could not update the ticket. Try again.';
+      setLocalError(message);
+      if (typeof onNotice === 'function') onNotice(null);
+      if (typeof onError === 'function') onError(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="ticket-actions stack" onSubmit={handleSubmit}>
+      <div className="field">
+        <label className="label" htmlFor={`status-${ticket.id}`}>
+          Next status
+        </label>
+        <select
+          id={`status-${ticket.id}`}
+          className="select"
+          value={statusChoice}
+          onChange={(event) => setStatusChoice(event.target.value)}
+        >
+          <option value="">Choose status</option>
+          {options.map((option) => (
+            <option key={option} value={option}>
+              {statusLabel(option)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {isEstimateClose ? (
+        <>
+          <div className="field">
+            <label className="label" htmlFor={`outcome-${ticket.id}`}>
+              Outcome
+            </label>
+            <select
+              id={`outcome-${ticket.id}`}
+              className="select"
+              value={outcome}
+              onChange={(event) => setOutcome(event.target.value)}
+            >
+              <option value="">Choose outcome</option>
+              {ESTIMATE_OUTCOMES.map((value) => (
+                <option key={value} value={value}>
+                  {outcomeLabel(value)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label className="label" htmlFor={`resolution-${ticket.id}`}>
+              Resolution note
+            </label>
+            <textarea
+              id={`resolution-${ticket.id}`}
+              className="textarea"
+              value={resolutionNote}
+              maxLength={2000}
+              aria-required="true"
+              onChange={(event) => setResolutionNote(event.target.value)}
+            />
+          </div>
+        </>
+      ) : null}
+      <div className="field">
+        <label className="label" htmlFor={`note-${ticket.id}`}>
+          Note (optional)
+        </label>
+        <textarea
+          id={`note-${ticket.id}`}
+          className="textarea"
+          value={note}
+          maxLength={2000}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </div>
+      {localError ? (
+        <p className="notice notice-error" role="alert">
+          {localError}
+        </p>
+      ) : null}
+      <div className="row">
+        <button type="submit" className="btn btn-primary" disabled={saving}>
+          {saving ? 'Updating…' : 'Update ticket'}
+        </button>
+      </div>
+    </form>
+  );
 }
 
 function EstimateDetails({ ticket }) {
@@ -102,6 +284,8 @@ export default function TicketsPage() {
   const [error, setError] = useState(null);
   const [view, setView] = useState('board');
   const [typeFilter, setTypeFilter] = useState('');
+  const [notice, setNotice] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const requestSeqRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -259,6 +443,17 @@ export default function TicketsPage() {
         </section>
       ) : null}
 
+      {notice ? (
+        <p className="notice notice-ok" role="status">
+          {notice}
+        </p>
+      ) : null}
+      {actionError ? (
+        <p className="notice notice-error" role="alert">
+          {actionError}
+        </p>
+      ) : null}
+
       {loading ? (
         <p role="status" aria-live="polite">
           Loading tickets…
@@ -294,6 +489,14 @@ export default function TicketsPage() {
                     column.tickets.map((ticket) => (
                       <article key={ticket.id} className="card">
                         <TicketMeta ticket={ticket} profileMap={profileMap} />
+                        <TicketActions
+                          client={client}
+                          profile={profile}
+                          ticket={ticket}
+                          onChanged={load}
+                          onNotice={setNotice}
+                          onError={setActionError}
+                        />
                       </article>
                     ))
                   )}
@@ -361,7 +564,16 @@ export default function TicketsPage() {
                           '—'
                         )}
                       </td>
-                      <td>—</td>
+                      <td>
+                        <TicketActions
+                          client={client}
+                          profile={profile}
+                          ticket={ticket}
+                          onChanged={load}
+                          onNotice={setNotice}
+                          onError={setActionError}
+                        />
+                      </td>
                     </tr>
                   ))}
                 </tbody>

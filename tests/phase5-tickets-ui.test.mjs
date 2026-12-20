@@ -776,3 +776,118 @@ test('Tickets read view stays write-free, read-only-safe and free of logging, st
   assert.ok(!source.includes('assigned_to:'));
   assert.ok(!source.includes('priority:'));
 });
+
+// ---------------------------------------------------------------------------
+// Task 3 - Tickets per-ticket actions via tickets-update (static contract)
+// ---------------------------------------------------------------------------
+
+test('Tickets actions wire helpers, build allowlisted patches and invoke tickets-update once per submit', () => {
+  const source = read('src/app/tickets/page.jsx');
+  assert.ok(source.includes('TicketActions'));
+  assert.ok(source.includes("from '../../lib/edge-client.mjs'"));
+  assert.ok(source.includes('invokeDashboardFunction'));
+  assert.ok(source.includes('nextStatusOptionsForTicket'));
+  assert.ok(source.includes('validateTicketUpdate'));
+  assert.ok(source.includes('ESTIMATE_OUTCOMES'));
+
+  for (const label of [
+    'Next status',
+    'Outcome',
+    'Resolution note',
+    'Note (optional)',
+    'Update ticket',
+    'Choose status',
+    'Choose outcome',
+  ]) {
+    assert.ok(source.includes(label), `actions should include ${label}`);
+  }
+  for (const outcome of ['Won', 'Lost', 'No response']) {
+    assert.ok(source.includes(outcome), `actions should include outcome label ${outcome}`);
+  }
+
+  assert.ok(source.includes('const options = nextStatusOptionsForTicket(profile, ticket)'));
+  assert.ok(source.includes('if (options.length === 0) return null'));
+  assert.ok(source.includes("statusChoice === 'closed' && ticket.type === 'estimate_request'"));
+  assert.ok(source.includes('typeof onNotice === \'function\''));
+  assert.ok(source.includes('typeof onError === \'function\''));
+  assert.ok(source.includes('disabled={saving}'));
+  assert.ok(source.includes('aria-required="true"'));
+  assert.ok(source.includes('maxLength={2000}'));
+
+  assert.ok(source.includes("invokeDashboardFunction(client, 'tickets-update'"));
+  assert.ok(source.includes('{ ticket_id: ticket.id, patch: check.patch }'));
+  assert.ok(source.includes('const check = validateTicketUpdate(ticket, patch)'));
+  assert.ok(source.includes('if (!check.ok) {'));
+  assert.ok(source.includes('patch.status = statusChoice;'));
+  assert.ok(source.includes('patch.outcome = outcome || null;'));
+  assert.ok(source.includes('patch.resolution_note ='));
+  assert.ok(source.includes('patch.note = note.trim();'));
+  assert.ok(!source.includes('assigned_to:'));
+  assert.ok(!source.includes('priority:'));
+  assert.ok(!source.includes('check.patch.assigned_to'));
+  assert.ok(!source.includes('check.patch.priority'));
+  assert.ok((source.match(/invokeDashboardFunction\(/g) || []).length === 1);
+  assert.ok(source.includes("onNotice('Ticket updated.')"));
+  assert.ok(source.includes("if (typeof onChanged === 'function') await onChanged();"));
+
+  assert.ok((source.match(/<TicketActions/g) || []).length >= 2);
+  assert.ok((source.match(/TicketActions/g) || []).length >= 3);
+  assert.ok((source.match(/onNotice=\{setNotice\}/g) || []).length >= 2);
+  assert.ok((source.match(/onError=\{setActionError\}/g) || []).length >= 2);
+  assert.ok((source.match(/onChanged=\{load\}/g) || []).length >= 2);
+});
+
+test('Tickets actions map backend errors to safe messages and render status/alert notices', () => {
+  const source = read('src/app/tickets/page.jsx');
+  for (const needle of [
+    'That status change is not allowed.',
+    'Estimate tickets need an outcome and a resolution note to close.',
+    'You do not have permission to update this ticket.',
+    'This ticket no longer exists.',
+    'Check the form and try again.',
+    'Could not update the ticket. Try again.',
+    'forbidden',
+    'invalid_ticket_transition',
+    'invalid_ticket_close',
+    'ticket_not_found',
+    'invalid_outcome',
+    'invalid_note',
+    'invalid_request',
+    'Ticket updated.',
+    'role="alert"',
+    'role="status"',
+    'notice-ok',
+    'notice-error',
+    'localError',
+    'setLocalError(check.error)',
+    'ticketUpdateErrorMessage(code)',
+  ]) {
+    assert.ok(source.includes(needle), `actions should include ${needle}`);
+  }
+  assert.ok(source.includes('onNotice={setNotice}'));
+  assert.ok(source.includes('onError={setActionError}'));
+  assert.ok(source.includes("saving ? 'Updating…' : 'Update ticket'"));
+});
+
+test('Tickets actions avoid direct writes, window dialogs, logging, storage, secrets and assignment/priority payloads', () => {
+  const source = read('src/app/tickets/page.jsx');
+  for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
+    assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
+  }
+  assert.ok(!source.includes('window.confirm'));
+  assert.ok(!source.includes('window.alert'));
+  assert.ok(!source.includes('window.'));
+  assert.ok(!source.includes('console.'));
+  assert.ok(!source.includes('localStorage'));
+  assert.ok(!source.includes('sessionStorage'));
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
+  assert.ok(!source.includes('process.env'));
+  assert.ok(!/service_role/i.test(source));
+  assert.ok(!source.includes('assigned_to:'));
+  assert.ok(!source.includes('priority:'));
+  assert.ok(!source.includes('type="search"'));
+  assert.ok(!source.includes('<input'));
+  assert.ok(!source.includes('phone'));
+  assert.ok(!/assign ticket/i.test(source));
+  assert.ok(!/reassign/i.test(source));
+});

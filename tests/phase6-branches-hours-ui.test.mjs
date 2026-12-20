@@ -498,3 +498,277 @@ test('Branches page stays write-free, safe-rendering and free of logging, storag
   }
 });
 
+// ---------------------------------------------------------------------------
+// Task 2 - Staff & hours page (static contract)
+// ---------------------------------------------------------------------------
+
+test('Staff & hours page is a static client route reading all four RLS tables with allowlisted columns', () => {
+  const source = read('src/app/staff-hours/page.jsx');
+  const text = flat(source);
+  assert.ok(source.startsWith("'use client';"));
+  for (const needle of [
+    'useDashboardSession',
+    'useCallback',
+    'useEffect',
+    'useRef',
+    'useState',
+    "from '../../lib/session-context.jsx'",
+    "from '../../lib/admin-capabilities.mjs'",
+    "from '../../lib/edge-client.mjs'",
+    "from '../../lib/ist.mjs'",
+    "from '../../lib/editors.mjs'",
+    "from '../../lib/hours.mjs'",
+    'canManage',
+    'invokeDashboardFunction',
+    'formatIst',
+    'validateHoursForm',
+    'validateHolidaysForm',
+    'validateStaffForm',
+    'DAY_LABELS',
+    'whoIsOnRotaNow',
+    'formatBusinessStatus',
+    'formatTimeRange',
+    'istPartsFromEpochMs',
+    "from('business_hours')",
+    "select('day_of_week, open_time, close_time, closed')",
+    ".order('day_of_week', { ascending: true })",
+    "from('holidays')",
+    "select('day, name')",
+    ".order('day', { ascending: true })",
+    "from('staff_directory')",
+    "'id, name, department, phone_e164, days, from_time, to_time, rank, active'",
+    ".order('rank', { ascending: true })",
+    ".order('name', { ascending: true })",
+    "from('settings')",
+    "select('transfer_enabled')",
+    ".eq('id', 1)",
+    '.maybeSingle()',
+  ]) {
+    assert.ok(text.includes(needle), `Staff & hours page should include ${needle}`);
+  }
+  assert.ok(source.includes("from('settings')"));
+  assert.ok(source.includes('requestSeqRef'));
+});
+
+test('Staff & hours page renders the who-would-transfer-now panel with pure mirror, honest reasons and publish/hook-full note', () => {
+  const source = read('src/app/staff-hours/page.jsx');
+  const text = flat(source);
+  for (const needle of [
+    'Who would a transfer go to now?',
+    'const result = whoIsOnRotaNow(',
+    'businessHours,',
+    'holidays,',
+    'staffDirectory,',
+    'settings: { transfer_enabled: settings?.transfer_enabled },',
+    'formatBusinessStatus(result.businessStatus)',
+    'formatTimeRange(',
+    'istPartsFromEpochMs(nowMs)',
+    'Date.now()',
+    'Business status:',
+    'Transfers enabled',
+    'Transfers off',
+    'Target',
+    'Department',
+    'Phone',
+    'Read-only preview of the caller-context rota mirror at',
+    'Live transfers are decided by the start hook in hook-full mode; this panel is a preview only.',
+    'transfers_disabled',
+    'holiday:',
+    'closed:',
+    'unknown_hours',
+    'no_rota_coverage',
+    'Transfers disabled: the setting is off, so calls will not transfer.',
+    'Holiday: today is marked as a holiday, so calls will not transfer.',
+    'Closed: the business is closed right now.',
+    'Unknown hours: no business hours are set for today, so a transfer cannot be confirmed.',
+    'No rota coverage: no active staff member is on the rota for this time.',
+    'Hours enter the agent knowledge text at publish; live use is only by the start hook in hook-full mode.',
+    'formatIst(nowMs)',
+    'Times shown in IST.',
+  ]) {
+    assert.ok(text.includes(needle), `Staff & hours page should include ${needle}`);
+  }
+  assert.ok(text.includes('WhoWouldTransferPanel'));
+  assert.ok(text.includes('nowMs'));
+  assert.ok(text.includes('settings?.transfer_enabled'));
+});
+
+test('Staff & hours page includes business hours, holidays and rota editors with validators and exact payloads', () => {
+  const source = read('src/app/staff-hours/page.jsx');
+  const text = flat(source);
+  for (const needle of [
+    'BusinessHoursSection',
+    'HolidaysSection',
+    'RotaSection',
+    'Save business hours',
+    'Save holidays',
+    'Save staff member',
+    'Add holiday',
+    'Remove holiday',
+    'Add staff',
+    'Edit staff member',
+    'Add staff member',
+    'Holiday date',
+    'Holiday name',
+    'Stored as YYYY-MM-DD.',
+    'Staff name',
+    'Department',
+    'Phone (E.164)',
+    'Rota days',
+    'From time',
+    'To time',
+    'Rank (1–99)',
+    'Closed all day',
+    'Deactivate staff with the active checkbox instead of deleting them',
+    'type="time"',
+    'type="date"',
+    'type="checkbox"',
+    'maxLength={120}',
+  ]) {
+    assert.ok(text.includes(needle) || source.includes(needle), `Staff & hours page should include ${needle}`);
+  }
+  assert.ok(source.includes('opening time'));
+  assert.ok(source.includes('closing time'));
+  assert.ok(source.includes('validateHoursForm('));
+  assert.ok(source.includes('validateHolidaysForm('));
+  assert.ok(source.includes('validateStaffForm(member, { isCreate: staffId === null })'));
+  assert.ok(
+    text.includes(
+      "const result = await invokeDashboardFunction(client, 'hours-update', { action: 'hours', rows: check.value, });",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "const result = await invokeDashboardFunction(client, 'hours-update', { action: 'holidays', rows: check.value, });",
+    ),
+  );
+  assert.ok(
+    text.includes(
+      "const result = await invokeDashboardFunction(client, 'staff-update', { staff_id: staffId, member: check.value, });",
+    ),
+  );
+  assert.ok(text.includes('Business hours saved.'));
+  assert.ok(text.includes('Holidays saved.'));
+  assert.ok(text.includes('Staff member saved.'));
+  assert.ok(text.includes('disabled={saving}'));
+  assert.ok(text.includes('Saving…'));
+  assert.ok(source.includes('timeInputValue'));
+  assert.ok(source.includes('hoursRowsFromData'));
+  assert.ok(source.includes('holidaysRowsFromData'));
+  assert.ok(source.includes('staffFormFromRow'));
+  assert.ok(source.includes('daysLabel'));
+  assert.ok(text.includes('No business hours set yet. Enter times or mark each day closed, then save.'));
+  assert.ok(!/delete staff/i.test(source));
+  assert.ok(!text.includes('Hard delete'));
+});
+
+test('Staff & hours editing is admin/manager only and edit controls are omitted for agent/viewer', () => {
+  const source = read('src/app/staff-hours/page.jsx');
+  const text = flat(source);
+  assert.ok(text.includes("const canEdit = canManage(profile?.role, 'manageStaffHours');"));
+  assert.ok(text.includes('Read-only access — business hours, holidays and rota can be edited by admin or manager accounts.'));
+  assert.ok(text.includes('{!canEdit ? ('));
+  assert.ok(text.includes('{canEdit && editorOpen ? ('));
+  assert.ok(text.includes('{canEdit ? <th scope="col">Actions</th> : null}'));
+  assert.ok(text.includes('{canEdit ? ('));
+  assert.ok(text.includes('canEdit={canEdit}'));
+  const sections = source.match(/canEdit=\{canEdit\}/g) || [];
+  assert.ok(sections.length >= 3);
+});
+
+test('Staff & hours page handles loading, empty, error/notice states, IST formatting and safe error codes', () => {
+  const source = read('src/app/staff-hours/page.jsx');
+  const text = flat(source);
+  for (const needle of [
+    'Loading staff and hours…',
+    'Loading transfer preview…',
+    'Retry',
+    'role="alert"',
+    'role="status"',
+    'aria-live="polite"',
+    'Could not load staff and hours. Try again.',
+    'No business hours set.',
+    'No holidays set.',
+    'No staff members in the rota yet.',
+    'Check the form and try again.',
+    'Could not save the changes. Try again.',
+    'Could not save the staff member. Try again.',
+    'You do not have permission to update staff and hours.',
+    'You do not have permission to update the rota.',
+    'This staff member no longer exists. Reload the page.',
+    'forbidden:',
+    'invalid_request:',
+    'invalid_payload:',
+    'staff_not_found:',
+    'hoursUpdateErrorMessage(code)',
+    'staffUpdateErrorMessage(code)',
+    'Viewer · read-only',
+    'role-badge',
+    'table-wrap',
+    'scope="col"',
+  ]) {
+    assert.ok(text.includes(needle), `Staff & hours page should include ${needle}`);
+  }
+  assert.ok(text.includes('Times shown in IST.'));
+  assert.ok(source.includes('scope="col"'));
+  assert.ok(source.includes('htmlFor='));
+});
+
+test('Staff & hours page stays write-free, safe-rendering and free of logging, storage, env, secrets and extra dependencies', () => {
+  const source = read('src/app/staff-hours/page.jsx');
+  for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
+    assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
+  }
+  for (const forbidden of [
+    'console.',
+    'localStorage',
+    'sessionStorage',
+    'dangerouslySetInnerHTML',
+    'process.env',
+    '@supabase/supabase-js',
+    'NEXT_PUBLIC_',
+    'window.',
+    'next/image',
+    'useSearchParams',
+    "'use server'",
+    'export const dynamic',
+    'cookies(',
+    'headers(',
+    '<script',
+    'Math.random',
+  ]) {
+    assert.ok(!source.includes(forbidden), `page must not include ${forbidden}`);
+  }
+  assert.ok(!/service_role/i.test(source));
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/Bearer [A-Za-z0-9._~-]{10,}/.test(source));
+
+  const imports = Array.from(source.matchAll(/from\s+['"]([^'"]+)['"]/g)).map((match) => match[1]);
+  assert.ok(imports.length > 0);
+  for (const specifier of imports) {
+    assert.ok(
+      specifier === 'react' || specifier.startsWith('../../lib/'),
+      `unexpected import ${specifier}`,
+    );
+  }
+});
+
+test('Both pages keep timestamps in IST and avoid browser-timezone formatting and client prerender clock reads', () => {
+  const branches = read('src/app/branches/page.jsx');
+  const staffHours = read('src/app/staff-hours/page.jsx');
+  for (const source of [branches, staffHours]) {
+    assert.ok(source.includes('formatIst'));
+    assert.ok(source.includes('Times shown in IST.'));
+    assert.ok(!source.includes('toLocaleString'));
+    assert.ok(!source.includes('toLocaleDateString'));
+    assert.ok(!source.includes('toLocaleTimeString'));
+    assert.ok(!source.includes('Intl.DateTimeFormat'));
+    assert.ok(!source.includes('getHours('));
+    assert.ok(!source.includes('getTimezoneOffset'));
+  }
+  // staff-hours computes "now" after mount/load instead of calling Date.now() inline in render.
+  assert.ok(!/const now = Date\.now\(\)/.test(staffHours));
+  assert.ok(staffHours.includes('setNowMs(Date.now())'));
+  assert.ok(formatIst('2026-12-20T04:30:00Z') === '2026-12-20 10:00 IST');
+});

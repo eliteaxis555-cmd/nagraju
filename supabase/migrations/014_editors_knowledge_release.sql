@@ -933,7 +933,9 @@ begin
     v_price_unit := case when jsonb_typeof(v_elem -> 'price_unit') = 'null' then null else v_elem ->> 'price_unit' end;
     v_price_approx := (v_elem ->> 'price_approx')::boolean;
     if jsonb_typeof(v_elem -> 'pack_sizes') = 'array' then
-      v_pack_sizes := array(select jsonb_array_elements_text(v_elem -> 'pack_sizes'));
+      select coalesce(array_agg(x order by ord), '{}'::text[])
+        into v_pack_sizes
+        from jsonb_array_elements_text(v_elem -> 'pack_sizes') with ordinality as t(x, ord);
     else
       v_pack_sizes := null;
     end if;

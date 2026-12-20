@@ -421,11 +421,16 @@ function ContactsView() {
         ) : recent.length === 0 ? (
           <p className="muted">No contacts yet.</p>
         ) : (
-          <div className="stack">
+          <div className="contact-list">
             {recent.map((row) => (
-              <div key={row.id} className="card">
-                <div className="row">
-                  <Link href={`/contacts?id=${row.id}`}>{row.name || 'Unnamed caller'}</Link>
+              <article key={row.id} className="card contact-list-card">
+                <div className="contact-list-main">
+                  <span className="avatar" aria-hidden="true">
+                    {(row.name || 'U').slice(0, 1).toUpperCase()}
+                  </span>
+                  <div className="stack contact-list-copy">
+                  <div className="row">
+                  <Link className="contact-name" href={`/contacts?id=${row.id}`}>{row.name || 'Unnamed caller'}</Link>
                   <span className="mono">{row.phone_e164 || '—'}</span>
                   {row.is_vip ? <span className="pill pill-warm">VIP</span> : null}
                   {row.blocked ? <span className="pill pill-hot">Blocked</span> : null}
@@ -435,14 +440,16 @@ function ContactsView() {
                   {Number.isFinite(row.score) ? (
                     <span className="pill">Score {row.score}</span>
                   ) : null}
+                  </div>
+                  <p className="muted small">
+                    Last call {formatIst(row.last_call_at)} · {row.call_count ?? 0} call(s)
+                  </p>
+                  </div>
                 </div>
                 {Array.isArray(row.tags) && row.tags.length > 0 ? (
-                  <p className="muted">Tags: {row.tags.join(', ')}</p>
+                  <p className="muted small">Tags: {row.tags.join(', ')}</p>
                 ) : null}
-                <p className="muted">
-                  Last call {formatIst(row.last_call_at)} · {row.call_count ?? 0} call(s)
-                </p>
-              </div>
+              </article>
             ))}
           </div>
         )}
@@ -460,7 +467,12 @@ function ContactsView() {
         <Link href="/contacts">← Back to contacts</Link>
       </div>
       <div className="page-head">
-        <div className="row">
+        <div className="page-head-row">
+          <div className="contact-identity">
+          <span className="avatar" aria-hidden="true">
+            {(contact?.name || 'U').slice(0, 1).toUpperCase()}
+          </span>
+          <div className="row">
           <h1>{contact?.name || 'Unnamed caller'}</h1>
           {contact?.is_vip ? <span className="pill pill-warm">VIP</span> : null}
           {contact?.blocked ? <span className="pill pill-hot">Blocked</span> : null}
@@ -472,6 +484,8 @@ function ContactsView() {
             <span className="pill">Score {contact.score}</span>
           ) : null}
           {contact?.score_locked ? <span className="pill pill-warm">Score locked</span> : null}
+          </div>
+          </div>
         </div>
         <p className="muted">Times shown in IST</p>
       </div>
@@ -864,8 +878,7 @@ function ContactsView() {
 
               {can(profile?.role, 'eraseContact') ? (
                 <section
-                  className="card"
-                  style={{ borderColor: 'var(--danger)' }}
+                  className="card danger-zone"
                   aria-labelledby="contact-erase"
                 >
                   <h3 id="contact-erase" className="section-title">

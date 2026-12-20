@@ -405,17 +405,29 @@ function CallView() {
 
   return (
     <main className="page">
-      <div className="page-head">
-        <p>
-          <Link href="/calls">Back to calls</Link>
-        </p>
-        <h1>Call — {formatIst(call.started_at)}</h1>
-        <p className="muted">Times shown in IST.</p>
-      </div>
+      <header className="page-head">
+        <p><Link href="/calls">← Back to calls</Link></p>
+        <div className="page-head-row">
+          <div>
+            <p className="eyebrow">Call review</p>
+            <h1>Call — {formatIst(call.started_at)}</h1>
+          </div>
+          <div className="row">
+            {call.intent ? <span className="pill pill-open">{call.intent}</span> : null}
+            {call.outcome ? <span className="pill">{call.outcome}</span> : null}
+            {call.sentiment ? <span className="pill pill-cold">{call.sentiment}</span> : null}
+            {call.transferred ? <span className="pill pill-warm">Transferred · {call.transfer_answered === true ? 'Answered' : call.transfer_answered === false ? 'Not answered' : 'Unknown'}</span> : null}
+          </div>
+        </div>
+        <p className="page-subtitle">Review what was said, confirm the recorded details, then leave a clear staff action.</p>
+        <p className="muted small">Times shown in IST.</p>
+      </header>
 
+      <div className="call-layout">
+        <div className="stack">
       <section className="card" aria-label="Call details">
         <h2>Call details</h2>
-        <div className="grid-3">
+        <div className="detail-grid call-detail-grid">
           <div className="field">
             <span className="label">Caller</span>
             <span className="mono">{call.phone_e164 || '—'}</span>
@@ -528,7 +540,7 @@ function CallView() {
       </section>
 
       <section className="card">
-        <h2>Transcript</h2>
+        <div className="card-head"><h2>Transcript</h2><span className="pill pill-cold">Call record</span></div>
         {turns.length === 0 ? (
           <p className="muted">No transcript available.</p>
         ) : (
@@ -536,7 +548,6 @@ function CallView() {
             className="transcript-scroll"
             tabIndex={0}
             aria-label="Call transcript"
-            style={{ maxHeight: '360px', overflowY: 'auto' }}
           >
             {turns.map((turn, index) => (
               <p key={`${turn.role}-${index}`}>
@@ -549,7 +560,7 @@ function CallView() {
       </section>
 
       <section className="card">
-        <h2>Extracted answers</h2>
+        <div className="card-head"><h2>Extracted answers</h2><span className="pill pill-cold">Recorded</span></div>
         <dl className="grid-2">
           {answers.map((answer) => (
             <div key={answer.key} className="field">
@@ -560,8 +571,10 @@ function CallView() {
         </dl>
       </section>
 
+        </div>
+        <aside className="stack call-secondary">
       <section className="card">
-        <h2>Quoted vs published list</h2>
+        <div className="card-head"><h2>Quoted vs published list</h2><span className={`pill ${summary.status === 'match' ? 'pill-resolved' : summary.status === 'mismatch' ? 'pill-urgent' : 'pill-cold'}`}>{summary.status === 'match' ? 'Match' : summary.status === 'mismatch' ? 'Mismatch' : 'No quote'}</span></div>
         <div className="grid-2">
           <div className="stack">
             <h3>Quoted by agent</h3>
@@ -663,7 +676,7 @@ function CallView() {
       </section>
 
       <section className="card">
-        <h2>Staff actions</h2>
+        <div className="card-head"><h2>Staff actions</h2><span className="role-badge">{profile?.role || 'Staff'}</span></div>
         {!canReview ? (
           <p className="muted">Viewer accounts are read-only.</p>
         ) : (
@@ -821,6 +834,8 @@ function CallView() {
           </div>
         )}
       </section>
+        </aside>
+      </div>
     </main>
   );
 }

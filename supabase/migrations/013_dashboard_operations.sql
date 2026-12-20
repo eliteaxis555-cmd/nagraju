@@ -494,7 +494,7 @@ begin
 
   insert into public.contact_notes (contact_id, body, created_by)
   values (p_contact_id, v_body, p_actor)
-  returning id, contact_id, body, created_by, created_at into v_note;
+  returning * into v_note;
 
   insert into public.audit_log (user_id, action, entity, entity_id, before, after)
   values (

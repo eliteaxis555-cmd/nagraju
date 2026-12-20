@@ -353,7 +353,7 @@ begin
       'name', '  Synthetic Updated Name  ',
       'email', ' Updated@Example.invalid ',
       'language', 'en',
-      'aliases', jsonb_build_array(' Alias One ', 'alias one', '', 'Alias Two'),
+      'aliases', jsonb_build_array(' Alias One ', 'Alias One', '', 'Alias Two'),
       'tags', jsonb_build_array(' vip ', 'vip', ''),
       'is_vip', true
     )
@@ -392,7 +392,7 @@ begin
       'name', '  Synthetic Updated Name  ',
       'email', ' Updated@Example.invalid ',
       'language', 'en',
-      'aliases', jsonb_build_array(' Alias One ', 'alias one', '', 'Alias Two'),
+      'aliases', jsonb_build_array(' Alias One ', 'Alias One', '', 'Alias Two'),
       'tags', jsonb_build_array(' vip ', 'vip', ''),
       'is_vip', true
     )

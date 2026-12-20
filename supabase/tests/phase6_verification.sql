@@ -1921,7 +1921,9 @@ declare
   v_new_w numeric;
   v_row public.settings%rowtype;
 begin
-  -- Make callback gating state deterministic before completeness tests.
+  -- Make callback gating state deterministic before completeness tests by
+  -- disabling auto-callback and clearing the nullable time/day gates (the
+  -- integer bounds intentionally reject null per contract).
   v_res := public.update_settings(
     v_admin,
     jsonb_build_object(
@@ -1929,9 +1931,6 @@ begin
       'callback_start', null::text,
       'callback_end', null::text,
       'callback_days', null::int[],
-      'callback_max_attempts', null::int,
-      'callback_gap_minutes', null::int,
-      'callback_max_days_ahead', null::int,
       'callback_default_time', null::text
     )
   );
@@ -2646,7 +2645,7 @@ begin
      and (a.after->>'app_version')::int = 7
      and (a.after->>'catalog_version')::int = v_pub.catalog_version
      and a.after->>'apply_method' = 'mcp'
-     and jsonb_typeof(a.before) = 'null'
+     and a.before is null
      and not (a.after ? 'note')
      and coalesce(a.after::text, '') not ilike '%Synthetic applied note%';
   if v_count = 1 then
@@ -2952,7 +2951,7 @@ begin
      and a.after->'changed_fields' @> '["full_name"]'::jsonb
      and a.after->>'role' = 'viewer'
      and a.after->>'active' = 'true'
-     and jsonb_typeof(a.before) = 'null'
+     and a.before is null
      and coalesce(a.after::text, '') not ilike '%Synthetic New User%'
      and coalesce(a.after::text, '') not ilike '%example.invalid%';
   if coalesce((v_res->>'ok')::boolean, false)

@@ -135,7 +135,7 @@ Plans:
   3. A developer applies the generated block by paste or MCP session, commits a new agent version, tests it on staging, then releases to live in a quiet hour through the guarded action (confirmation plus current call count, pause -> update -> resume with the active-PATCH path only if Phase 2 verified it); rollback to the earlier version works the same way, every step is logged, and each call records the versions it ran on
   4. The staff and hours screen manages rota, business hours and holidays, and shows who a transfer would go to right now; hours enter the knowledge text at publish and are used live only by hook-full
   5. The agent screen shows deployment status, version in use, published knowledge version, variables, the start-hook and ticket-tool switches, and Pause/Resume/Release controls, while the settings screen manages users/roles, languages, callback rules, due times, merge window, scoring weights, audio mode, notifications and PII masking
-**Plans**: 7/14 plans executed
+**Plans**: 8/14 plans executed
 - [x] 06-01-PLAN.md
 - [x] 06-02-PLAN.md
 - [x] 06-03-PLAN.md
@@ -143,7 +143,7 @@ Plans:
 - [x] 06-05-PLAN.md
 - [x] 06-06-PLAN.md
 - [x] 06-07-PLAN.md
-- [ ] 06-08-PLAN.md
+- [x] 06-08-PLAN.md
 - [ ] 06-09-PLAN.md
 - [ ] 06-10-PLAN.md
 - [ ] 06-11-PLAN.md
@@ -204,7 +204,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 3. Atomic Post-Call Pipeline & Call Recording | 4/4 | Complete (verifier passed 5/5 criteria, 21/21 reqs; review 12/12 fixed; hosted 29/29 on test project; prod Mumbai + real calls pending manual) | 2026-12-19 |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 4/4 | Complete (verifier passed code/hosted-endpoint level; review 7/7 fixed; 13 BLOCKED manual items tracked: Sarvam console credential + version commits/audits, Vobiz real calls) | 2026-12-20 |
 | 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 9/9 | Complete (verifier passed 5/5 criteria, 11/11 reqs, 0 code gaps; review 13/13 resolved; 258 Phase 5 tests + 603 full suite; hosted 013 re-applied/verified + 8 functions deployed v4 ACTIVE; 4 BLOCKED manual rows: W5-10 hosted deploy key fix pending, W5-15 real audio, W5-19 provider-side DPDP, W5-23 partial Realtime probes) | 2026-12-20 |
-| 6. Editors, Knowledge Publish & Guarded Release | 7/14 | In Progress (14 plans + UI-SPEC committed; plan-check/recheck fixes applied; Wave 1 executing 06-01/06-02/06-03 + parallel UI/UX redesign design track) | - |
+| 6. Editors, Knowledge Publish & Guarded Release | 8/14 | In Progress (14 plans + UI-SPEC committed; plan-check/recheck fixes applied; Wave 1 executing 06-01/06-02/06-03 + parallel UI/UX redesign design track) | - |
 | 7. Follow-ups, Callbacks & Transfers | 0/TBD | Not started | - |
 | 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 0/TBD | Not started | - |
 | 9. Hardening, Launch Acceptance & Go-Live | 0/TBD | Not started | - |

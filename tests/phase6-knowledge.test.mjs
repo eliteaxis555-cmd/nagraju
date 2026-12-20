@@ -1769,3 +1769,205 @@ test('18. invalid store write results map to 500 invalid_response and thrown sto
   assert.ok(!text.includes('read boom'));
   assert.ok(!text.includes('Synthetic Main Branch'));
 });
+
+// ---------------------------------------------------------------------------
+// Static assertions for the thin Deno entry
+// ---------------------------------------------------------------------------
+
+test('19. knowledge-publish entry exists and imports only pinned supabase-js plus shared auth/store/handler', () => {
+  assert.ok(existsSync(path.join(root, ENTRY_PATH)), 'knowledge-publish entry must exist');
+  const source = read(ENTRY_PATH);
+
+  assert.ok(
+    source.includes("import { createClient } from 'npm:@supabase/supabase-js@2.120.1';"),
+    'entry imports pinned createClient',
+  );
+  const versions = [...source.matchAll(/npm:@supabase\/supabase-js@([^']+)/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(versions, ['2.120.1'], 'only the pinned supabase-js version is imported');
+  assert.ok(!/supabase-js@3/.test(source), 'must not use supabase-js v3');
+  assert.ok(!/supabase-js@[^'\s]*-/.test(source), 'must not use a prerelease suffix');
+  assert.ok(!/supabase-js@[^'\s]*next/.test(source), 'must not use a next prerelease');
+  assert.equal(
+    (source.match(/npm:@supabase\/supabase-js@/g) ?? []).length,
+    1,
+    'exactly one pinned supabase-js import',
+  );
+
+  assert.ok(
+    source.includes(
+      "import { createSupabaseDashboardAuth } from '../_shared/dashboard-auth-supabase.ts';",
+    ),
+    'entry imports createSupabaseDashboardAuth',
+  );
+  assert.ok(
+    source.includes(
+      "import { createSupabaseAdminStore } from '../_shared/admin-store-supabase.ts';",
+    ),
+    'entry imports createSupabaseAdminStore',
+  );
+  assert.ok(
+    source.includes(
+      "import { createKnowledgePublishHandler } from '../_shared/knowledge-publish-handler.ts';",
+    ),
+    'entry imports createKnowledgePublishHandler',
+  );
+  assert.ok(
+    source.includes('const handler = createKnowledgePublishHandler({'),
+    'entry creates the handler factory',
+  );
+  assert.ok(
+    source.includes('auth: createSupabaseDashboardAuth(client)'),
+    'entry wires the Supabase auth adapter',
+  );
+  assert.ok(
+    source.includes('store: createSupabaseAdminStore(client)'),
+    'entry wires the Supabase admin store adapter',
+  );
+  assert.ok(
+    source.includes('createClient(supabaseUrl, serviceRoleKey, {'),
+    'entry creates the service client from env names only',
+  );
+  assert.ok(source.includes('persistSession: false'), 'entry disables session persistence');
+  assert.ok(source.includes('autoRefreshToken: false'), 'entry disables auto refresh');
+  assert.ok(source.includes('Deno.serve((req) => handler(req))'), 'entry delegates to handler');
+  assert.ok(
+    source.includes('Deno.serve((req) => misconfiguredResponse(req))'),
+    'entry serves constant guard when misconfigured',
+  );
+});
+
+test('20. knowledge-publish entry reads only SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY and guards misconfiguration with CORS-aware constants', () => {
+  const source = read(ENTRY_PATH);
+
+  const envNames = [...source.matchAll(/Deno\.env\.get\('([^']+)'\)/g)]
+    .map((match) => match[1])
+    .sort();
+  assert.deepEqual(envNames, ['SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL']);
+  assert.equal((source.match(/Deno\.env\b/g) ?? []).length, 2, 'exactly two Deno.env accesses');
+  assert.ok(
+    source.includes("const supabaseUrl = Deno.env.get('SUPABASE_URL');"),
+    'reads SUPABASE_URL',
+  );
+  assert.ok(
+    source.includes("const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');"),
+    'reads SUPABASE_SERVICE_ROLE_KEY',
+  );
+  for (const forbiddenEnv of [
+    'SARVAM_API_KEY',
+    'SARVAM_WEBHOOK_SIGNING_SECRET',
+    'TOOL_SECRET',
+    'CRON_SECRET',
+    'SUPABASE_ANON_KEY',
+    'TICKET_TOOL_MODE',
+    'START_HOOK_MODE',
+    'api_key',
+  ]) {
+    assert.ok(!source.includes(forbiddenEnv), `entry must not mention ${forbiddenEnv}`);
+  }
+
+  assert.ok(
+    source.includes("JSON.stringify({ ok: false, error: 'server_misconfigured' })"),
+    'guard returns the constant misconfigured body',
+  );
+  assert.ok(source.includes('status: 500'), 'guard uses status 500');
+  assert.ok(source.includes('status: 204'), 'guard OPTIONS uses status 204');
+  assert.equal(
+    (source.match(/new Response\(/g) ?? []).length,
+    1,
+    'entry has one Response construction (the misconfigured guard)',
+  );
+  assert.ok(source.includes("req.method === 'OPTIONS'"), 'guard handles OPTIONS');
+  assert.ok(source.includes("'access-control-allow-origin': '*'"), 'guard sets allow-origin');
+  assert.ok(
+    source.includes("'access-control-allow-methods': 'POST, OPTIONS'"),
+    'guard sets allow-methods',
+  );
+  assert.ok(
+    source.includes("'access-control-allow-headers': 'authorization, apikey, content-type'"),
+    'guard sets allow-headers',
+  );
+
+  const guardLine = source
+    .split(/\r?\n/)
+    .find((line) => line.includes("error: 'server_misconfigured'"));
+  assert.ok(guardLine, 'guard line exists');
+  for (const envName of ['supabaseUrl', 'serviceRoleKey']) {
+    assert.ok(!guardLine.includes(envName), `guard line must not reference ${envName}`);
+  }
+  const responseLine = source
+    .split(/\r?\n/)
+    .find((line) => line.includes('new Response('));
+  assert.ok(responseLine, 'response construction line exists');
+  for (const envName of ['supabaseUrl', 'serviceRoleKey']) {
+    assert.ok(!responseLine.includes(envName), `response line must not reference ${envName}`);
+  }
+});
+
+test('21. knowledge-publish entry stays thin, secret-free and documents route, requirements, --no-verify-jwt and manual paste/MCP apply', () => {
+  const source = read(ENTRY_PATH);
+
+  for (const forbidden of [
+    'console.',
+    'process.env',
+    'fetch(',
+    'verifyJwt',
+    'supabase.auth.getUser',
+    'getUser',
+    '.from(',
+    '.rpc(',
+    '.env.local',
+    'require(',
+    'import(',
+    'JSON.parse',
+    'request.json',
+    'readJsonBody',
+    "from 'node:",
+    'node:',
+    'SARVAM_API_KEY',
+    'api.sarvam.ai',
+    'mcp.sarvam.ai',
+  ]) {
+    assert.ok(!source.includes(forbidden), `entry must not contain ${forbidden}`);
+  }
+  assert.ok(!source.includes('${'), 'entry must not use string interpolation');
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source), 'no sk_ literal');
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source), 'no whsec_ literal');
+  assert.ok(!/Bearer\s+[A-Za-z0-9._-]{10,}/.test(source), 'no bearer token literal');
+
+  // Thin entry: no generation/validation/parsing logic lives here.
+  for (const logic of [
+    'knowledge_text',
+    'buildKnowledgeBlock',
+    'validateKnowledgePublishRequest',
+    'publish_knowledge_block',
+  ]) {
+    assert.ok(!source.includes(logic), `entry must stay thin without ${logic}`);
+  }
+
+  assert.ok(
+    source.includes('Route: POST /functions/v1/knowledge-publish'),
+    'documents the route',
+  );
+  for (const requirement of ['KNOW-02', 'KNOW-03', 'UI-07']) {
+    assert.ok(source.includes(requirement), `links requirement ${requirement}`);
+  }
+  assert.ok(source.includes('--no-verify-jwt'), 'documents --no-verify-jwt');
+  assert.ok(source.includes('Authorization'), 'documents Authorization header');
+  assert.ok(source.includes('Bearer'), 'documents Bearer token');
+  assert.ok(source.includes('active profile'), 'documents active profile check');
+  assert.ok(source.includes('invokeDashboardFunction'), 'documents browser invoke helper');
+  assert.ok(source.includes('publishable apikey'), 'documents apikey header');
+  assert.ok(source.includes('manual-assisted'), 'documents manual-assisted apply');
+  assert.ok(source.includes('paste'), 'comments mention paste');
+  assert.ok(source.includes('MCP'), 'comments mention MCP');
+  assert.ok(
+    source.includes('manual-assisted paste or MCP path only'),
+    'documents manual paste/MCP path',
+  );
+  assert.ok(
+    source.includes('no unattended authoring API'),
+    'documents no unattended authoring API',
+  );
+});

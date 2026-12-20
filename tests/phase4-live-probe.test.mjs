@@ -14,15 +14,19 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
   PROBE_SCENARIOS,
+  PROBE_REQUEST_TIMEOUT_MS,
   parseLiveProbeArgs,
   buildProbeRequests,
   summariseDryRun,
   summariseProbeResponse,
+  scenarioExpectationMet,
+  ticketDuplicateExpectationMet,
 } from '../scripts/live-probe.ts';
 import {
   CALM_FAILURE_REPLY,
   LITE_TICKET_REPLY,
 } from '../supabase/functions/_shared/tool-request.ts';
+import { EMPTY_CALLER_CONTEXT } from '../supabase/functions/_shared/caller-context.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -208,6 +212,24 @@ test('2. parseLiveProbeArgs parses valid flags, strips trailing slashes and reje
     () => parseLiveProbeArgs(['--scenario=warm', '--base-url=https://example.invalid/fn?x=1']),
     (error) => /--base-url/.test(error.message) && !error.message.includes('x=1'),
   );
+  for (const credentialed of [
+    'https://user:pass@example.invalid/fn',
+    'https://user@example.invalid/fn',
+    'https://:pass@example.invalid/fn',
+  ]) {
+    assert.throws(
+      () => parseLiveProbeArgs(['--scenario=warm', `--base-url=${credentialed}`]),
+      (error) => {
+        assert.match(error.message, /--base-url/);
+        assert.match(error.message, /credential/i);
+        assert.ok(!error.message.includes('user'), 'error must not echo URL username');
+        assert.ok(!error.message.includes('pass'), 'error must not echo URL password');
+        assert.ok(!error.message.includes('example.invalid'), 'error must not echo URL host');
+        return true;
+      },
+      `credentialed base URL ${credentialed} must be rejected`,
+    );
+  }
   assert.throws(
     () => parseLiveProbeArgs(['--scenario=warm', '--base-url=https://example.invalid/fn#frag']),
     (error) => /--base-url/.test(error.message) && !error.message.includes('frag'),
@@ -502,6 +524,20 @@ test('5. summariseDryRun exposes only scenario, method, url, body_bytes and head
   const keepWarmSummary = summariseDryRun(build('keep_warm'));
   assert.deepEqual(keepWarmSummary.requests[0].header_names, ['x-cron-secret']);
   assert.ok(!JSON.stringify(keepWarmSummary).includes(SYNTHETIC_CRON_SECRET));
+
+  // Defence in depth: even a crafted request with URL userinfo is sanitised.
+  const sanitised = summariseDryRun([
+    {
+      scenario: 'warm',
+      method: 'GET',
+      url: 'https://user:pass@example.invalid/fn/live-call/warm',
+      headers: {},
+      label: 'warm',
+    },
+  ]);
+  assert.equal(sanitised.requests[0].url, 'https://example.invalid/fn/live-call/warm');
+  assert.ok(!JSON.stringify(sanitised).includes('user'));
+  assert.ok(!JSON.stringify(sanitised).includes('pass'));
 });
 
 // ---------------------------------------------------------------------------
@@ -756,6 +792,185 @@ test('8. summariseProbeResponse covers warm and keep-warm fields safely', () => 
 });
 
 // ---------------------------------------------------------------------------
+// Scenario pass criteria (runbook parity: hooks, ticket duplicate/create)
+// ---------------------------------------------------------------------------
+
+test('8b. scenarioExpectationMet enforces runbook pass criteria for ticket and hook scenarios', () => {
+  const ticket = summariseProbeResponse({
+    scenario: 'ticket_create',
+    status: 200,
+    body: {
+      ok: true,
+      mode: 'on',
+      ticket_number: 'T-0042',
+      ticket_id: UUID,
+      reply: 'T-0042',
+      duplicate: false,
+    },
+  });
+  assert.equal(scenarioExpectationMet('ticket_create', ticket), true);
+  assert.equal(
+    scenarioExpectationMet('ticket_create', { ...ticket, ticket_id_present: false }),
+    false,
+    'ticket_create requires ticket_id_present',
+  );
+  assert.equal(
+    scenarioExpectationMet('ticket_create', { ...ticket, reply_is_ticket_number: false }),
+    false,
+    'ticket_create requires reply matching T-xxxx',
+  );
+  assert.equal(scenarioExpectationMet('ticket_create', { ...ticket, mode: 'lite' }), false);
+  assert.equal(scenarioExpectationMet('ticket_create', { ...ticket, ok: false }), false);
+  assert.equal(scenarioExpectationMet('ticket_create', { ...ticket, http_status: 500 }), false);
+
+  const lite = summariseProbeResponse({
+    scenario: 'ticket_lite',
+    status: 200,
+    body: { ok: true, mode: 'lite', reply: LITE_TICKET_REPLY, ticket_number: '', ticket_id: '' },
+  });
+  assert.equal(scenarioExpectationMet('ticket_lite', lite), true);
+
+  const wrongSecret = summariseProbeResponse({
+    scenario: 'ticket_wrong_secret',
+    status: 401,
+    body: { ok: false, error: 'unauthorized' },
+  });
+  assert.equal(scenarioExpectationMet('ticket_wrong_secret', wrongSecret), true);
+  assert.equal(scenarioExpectationMet('ticket_wrong_secret', { http_status: 200 }), false);
+
+  // hook_lite: exact EMPTY_CALLER_CONTEXT deep equality.
+  const hookLite = summariseProbeResponse({
+    scenario: 'hook_lite',
+    status: 200,
+    body: { ...EMPTY_CALLER_CONTEXT },
+  });
+  assert.equal(hookLite.empty_context_match, true);
+  assert.equal(scenarioExpectationMet('hook_lite', hookLite), true);
+  assert.equal(scenarioExpectationMet('hook_full', hookLite), true);
+
+  for (const badLiteBody of [
+    { ...EMPTY_CALLER_CONTEXT, caller_name: 'Synthetic leaked' },
+    { ...EMPTY_CALLER_CONTEXT, caller_known: 'maybe' },
+    { ...EMPTY_CALLER_CONTEXT, business_status: 'open; DROP TABLE' },
+    { ...EMPTY_CALLER_CONTEXT, is_blocked: 'YES' },
+    { ...EMPTY_CALLER_CONTEXT, extra_key: '' },
+    Object.fromEntries(Object.entries(EMPTY_CALLER_CONTEXT).slice(0, 8)),
+  ]) {
+    const summary = summariseProbeResponse({ scenario: 'hook_lite', status: 200, body: badLiteBody });
+    assert.equal(
+      scenarioExpectationMet('hook_lite', summary),
+      false,
+      `hook_lite must reject non-empty/malformed body: ${JSON.stringify(summary)}`,
+    );
+  }
+  const liteNon200 = summariseProbeResponse({
+    scenario: 'hook_lite',
+    status: 500,
+    body: { ...EMPTY_CALLER_CONTEXT },
+  });
+  assert.equal(scenarioExpectationMet('hook_lite', liteNon200), false);
+
+  // hook_full: exact nine keys, allowlisted enum values, boolean presence flags.
+  const hookFull = summariseProbeResponse({
+    scenario: 'hook_full',
+    status: 200,
+    body: {
+      caller_name: 'Synthetic Hook Name',
+      caller_known: 'yes',
+      language: 'Telugu',
+      previous_summary: 'Synthetic previous summary',
+      open_ticket: 'T-0001 complaint open',
+      business_status: 'closed',
+      transfer_available: 'no',
+      transfer_number: '+919000000009',
+      is_blocked: 'no',
+    },
+  });
+  assert.equal(scenarioExpectationMet('hook_full', hookFull), true);
+  for (const [key, badValue] of [
+    ['caller_known', 'maybe'],
+    ['business_status', 'open; DROP TABLE'],
+    ['transfer_available', 'perhaps'],
+    ['is_blocked', 'YES!'],
+  ]) {
+    const summary = summariseProbeResponse({
+      scenario: 'hook_full',
+      status: 200,
+      body: {
+        caller_name: 'Synthetic Hook Name',
+        caller_known: 'yes',
+        language: 'Telugu',
+        previous_summary: 'Synthetic previous summary',
+        open_ticket: 'T-0001 complaint open',
+        business_status: 'closed',
+        transfer_available: 'no',
+        transfer_number: '+919000000009',
+        is_blocked: 'no',
+        [key]: badValue,
+      },
+    });
+    assert.equal(
+      scenarioExpectationMet('hook_full', summary),
+      false,
+      `hook_full must reject malformed enum for ${key}`,
+    );
+  }
+  const extraKey = summariseProbeResponse({
+    scenario: 'hook_full',
+    status: 200,
+    body: { ...EMPTY_CALLER_CONTEXT, is_vip: 'yes' },
+  });
+  assert.equal(scenarioExpectationMet('hook_full', extraKey), false, 'hook_full requires exactly nine keys');
+
+  // ticket_duplicate: both 200, same ticket, repeat duplicate true, first boolean.
+  const firstDup = summariseProbeResponse({
+    scenario: 'ticket_duplicate',
+    status: 200,
+    body: { ok: true, mode: 'on', ticket_number: 'T-0042', ticket_id: UUID, reply: 'T-0042', duplicate: false },
+  });
+  const secondDup = summariseProbeResponse({
+    scenario: 'ticket_duplicate',
+    status: 200,
+    body: { ok: true, mode: 'on', ticket_number: 'T-0042', ticket_id: UUID, reply: 'T-0042', duplicate: true },
+  });
+  assert.equal(ticketDuplicateExpectationMet(firstDup, secondDup, true), true);
+  assert.equal(
+    ticketDuplicateExpectationMet(firstDup, { ...secondDup, duplicate: false }, true),
+    false,
+    'ticket_duplicate requires second.duplicate === true',
+  );
+  assert.equal(
+    ticketDuplicateExpectationMet({ ...firstDup, duplicate: null }, secondDup, true),
+    false,
+    'ticket_duplicate requires first.duplicate boolean',
+  );
+  assert.equal(
+    ticketDuplicateExpectationMet(firstDup, secondDup, false),
+    false,
+    'ticket_duplicate requires same ticket number',
+  );
+  assert.equal(
+    ticketDuplicateExpectationMet({ ...firstDup, duplicate: true }, secondDup, true),
+    true,
+    'already-duplicated first response (repeat probe run) still passes when repeat is duplicate true',
+  );
+  assert.equal(
+    ticketDuplicateExpectationMet(firstDup, { ...secondDup, http_status: 500 }, true),
+    false,
+  );
+
+  const warm = summariseProbeResponse({ scenario: 'warm', status: 200, body: { ok: true, warm: true } });
+  assert.equal(scenarioExpectationMet('warm', warm), true);
+  const keepWarm = summariseProbeResponse({
+    scenario: 'keep_warm',
+    status: 200,
+    body: { ok: true, live_ok: true, live_status: 200, latency_ms: 42 },
+  });
+  assert.equal(scenarioExpectationMet('keep_warm', keepWarm), true);
+  assert.equal(scenarioExpectationMet('keep_warm', { ...keepWarm, live_ok: false }), false);
+});
+
+// ---------------------------------------------------------------------------
 // Static source assertions and local dry-run CLI smoke tests (no network)
 // ---------------------------------------------------------------------------
 
@@ -798,6 +1013,35 @@ test('9. live-probe.ts reuses shared constants/redactor, reads only allowed env 
   assert.ok(source.includes('export function buildProbeRequests('));
   assert.ok(source.includes('export function summariseDryRun('));
   assert.ok(source.includes('export function summariseProbeResponse('));
+  assert.ok(source.includes('export function scenarioExpectationMet('));
+  assert.ok(source.includes('export function ticketDuplicateExpectationMet('));
+  assert.match(
+    source,
+    /import\s*\{[^}]*\bEMPTY_CALLER_CONTEXT\b[^}]*\}\s*from\s*'\.\.\/supabase\/functions\/_shared\/caller-context\.ts'/,
+    'probe CLI must reuse EMPTY_CALLER_CONTEXT for hook_lite expectations',
+  );
+
+  // CR-04-04: bounded fetch timeout via AbortController + clearTimeout.
+  assert.ok(Number.isInteger(PROBE_REQUEST_TIMEOUT_MS), 'timeout constant is an integer');
+  assert.ok(
+    PROBE_REQUEST_TIMEOUT_MS >= 1000 && PROBE_REQUEST_TIMEOUT_MS <= 15000,
+    'fetch timeout must be a bounded 1-15 s value',
+  );
+  assert.ok(source.includes('new AbortController()'), 'fetch must use AbortController');
+  assert.ok(source.includes('controller.abort()'), 'fetch timeout must abort the controller');
+  assert.ok(source.includes('clearTimeout('), 'fetch timeout timer must be cleared');
+  assert.ok(source.includes('probe request timed out'), 'timeout must map to a sanitized error');
+  assert.ok(source.includes("throw new Error('probe request failed')"), 'fetch errors must be sanitized');
+
+  // CR-04-05: dry-run branch uses fixed placeholders and never reads env secrets.
+  const dryRunBranchMatch = source.match(
+    /if \(args\.dryRun\) \{[\s\S]*?toolSecret = DRY_RUN_PLACEHOLDER;[\s\S]*?cronSecret = DRY_RUN_PLACEHOLDER;[\s\S]*?\} else \{/,
+  );
+  assert.ok(dryRunBranchMatch, 'main must have a dry-run branch using fixed placeholders');
+  assert.ok(
+    !/process\.env\./.test(dryRunBranchMatch[0]),
+    'dry-run branch must not read process.env secret values',
+  );
 
   const mainIndex = source.indexOf('async function main');
   assert.ok(mainIndex !== -1, 'must define main');
@@ -962,4 +1206,39 @@ test('10. CLI dry-run works locally with no secrets, prints safe JSON and makes 
   assert.equal(badArgsRun.status, 1);
   assert.match(badArgsRun.stderr, /--scenario/);
   assert.ok(!badArgsRun.stderr.includes('not_a_scenario'));
+
+  // CR-04-05: a credentialed base URL is rejected with a flag-only error and
+  // the dry-run never echoes preset env secret values.
+  const credentialedRun = spawnSync(
+    process.execPath,
+    [
+      'scripts/live-probe.ts',
+      '--scenario=warm',
+      '--base-url=https://synthetic-user:synthetic-pass@example.invalid/functions/v1',
+      '--dry-run',
+    ],
+    { cwd: root, encoding: 'utf8', env },
+  );
+  assert.equal(credentialedRun.status, 1);
+  assert.match(credentialedRun.stderr, /--base-url/);
+  assert.match(credentialedRun.stderr, /credential/i);
+  for (const forbidden of ['synthetic-user', 'synthetic-pass', 'example.invalid']) {
+    assert.ok(!credentialedRun.stderr.includes(forbidden), `stderr leaked ${forbidden}`);
+    assert.ok(!credentialedRun.stdout.includes(forbidden), `stdout leaked ${forbidden}`);
+  }
+
+  const marker = 'synthetic-env-secret-marker-value';
+  const markerRun = spawnSync(
+    process.execPath,
+    [
+      'scripts/live-probe.ts',
+      '--scenario=ticket_create',
+      '--base-url=https://example.invalid/functions/v1',
+      '--dry-run',
+    ],
+    { cwd: root, encoding: 'utf8', env: { ...env, TOOL_SECRET: marker, CRON_SECRET: marker } },
+  );
+  assert.equal(markerRun.status, 0, markerRun.stderr);
+  assert.ok(!markerRun.stdout.includes(marker), 'dry-run stdout must not leak env secret values');
+  assert.ok(!markerRun.stderr.includes(marker), 'dry-run stderr must not leak env secret values');
 });

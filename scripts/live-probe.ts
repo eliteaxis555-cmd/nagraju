@@ -35,6 +35,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CALM_FAILURE_REPLY, LITE_TICKET_REPLY } from '../supabase/functions/_shared/tool-request.ts';
 import { redactPii } from '../supabase/functions/_shared/log.ts';
+import { EMPTY_CALLER_CONTEXT } from '../supabase/functions/_shared/caller-context.ts';
 
 export const PROBE_SCENARIOS = [
   'ticket_create',
@@ -50,6 +51,8 @@ export const PROBE_SCENARIOS = [
 const TOOL_SCENARIOS = ['ticket_create', 'ticket_duplicate', 'ticket_wrong_secret', 'ticket_lite'];
 const HOOK_SCENARIOS = ['hook_full', 'hook_lite'];
 const FIXED_WRONG_SECRET = 'wrong-secret-value';
+const DRY_RUN_PLACEHOLDER = 'dry-run-placeholder';
+export const PROBE_REQUEST_TIMEOUT_MS = 10000;
 const TICKET_NUMBER_RE = /^T-\d{4,}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOOK_VARIABLE_KEYS = [
@@ -63,6 +66,7 @@ const HOOK_VARIABLE_KEYS = [
   'transfer_available',
   'transfer_number',
 ];
+const EMPTY_CONTEXT_ENTRIES = Object.entries(EMPTY_CALLER_CONTEXT) as [string, string][];
 
 export interface LiveProbeArgs {
   scenario: string;
@@ -190,6 +194,9 @@ export function parseLiveProbeArgs(argv: string[]): LiveProbeArgs {
   }
   if (parsedBase.protocol !== 'https:') {
     throw new Error('Flag --base-url must be a valid https URL');
+  }
+  if (parsedBase.username !== '' || parsedBase.password !== '') {
+    throw new Error('Flag --base-url must not include credentials');
   }
   if (parsedBase.search !== '' || parsedBase.hash !== '') {
     throw new Error('Flag --base-url must not include a query or hash');
@@ -353,9 +360,26 @@ export function buildProbeRequests(input: ProbeRequestInput): ProbeRequest[] {
   ];
 }
 
+function safeDisplayUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let cleaned = raw;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username !== '' || parsed.password !== '') {
+      parsed.username = '';
+      parsed.password = '';
+      cleaned = parsed.toString();
+    }
+  } catch {
+    cleaned = raw;
+  }
+  return cleaned.replace(/\/+$/, '');
+}
+
 /**
  * Build the safe dry-run summary: scenario, method, url, body byte count and
  * header NAMES only. Never includes header values, body content or secrets.
+ * Any URL userinfo is stripped defensively even though --base-url rejects it.
  */
 export function summariseDryRun(requests: ProbeRequest[]): DryRunSummary {
   const list = Array.isArray(requests) ? requests : [];
@@ -373,7 +397,7 @@ export function summariseDryRun(requests: ProbeRequest[]): DryRunSummary {
       return {
         label: typeof request.label === 'string' ? request.label : '',
         method: typeof request.method === 'string' ? request.method : '',
-        url: typeof request.url === 'string' ? request.url.replace(/\/+$/, '') : '',
+        url: safeDisplayUrl(request.url),
         body_bytes: body === '' ? 0 : Buffer.byteLength(body, 'utf8'),
         header_names: headerNames,
       };
@@ -436,9 +460,14 @@ export function summariseProbeResponse(input: ProbeResponseInput): Record<string
   }
 
   if (HOOK_SCENARIOS.includes(scenario)) {
+    const emptyContextMatch =
+      rawWasPlain &&
+      Object.keys(body).length === EMPTY_CONTEXT_ENTRIES.length &&
+      EMPTY_CONTEXT_ENTRIES.every(([key, value]) => body[key] === value);
     return {
       ...base,
       variable_keys: rawWasPlain ? Object.keys(body).sort() : [],
+      empty_context_match: emptyContextMatch,
       caller_name_present: nonEmptyStringPresent(body, 'caller_name'),
       caller_known: allowlistedEnum(body, 'caller_known', ['yes', 'no']),
       language_present: nonEmptyStringPresent(body, 'language'),
@@ -511,15 +540,41 @@ function safeOutputSummary(summary: Record<string, unknown>): Record<string, unk
   return out;
 }
 
-function scenarioExpectationMet(
+function hookVariableKeysExact(keys: unknown): boolean {
+  if (!Array.isArray(keys) || keys.length !== HOOK_VARIABLE_KEYS.length) return false;
+  return HOOK_VARIABLE_KEYS.every((key) => keys.includes(key));
+}
+
+function enumAllowed(value: unknown, allowed: string[]): boolean {
+  return typeof value === 'string' && allowed.includes(value);
+}
+
+const HOOK_ENUM_RULES: [string, string[]][] = [
+  ['caller_known', ['yes', 'no']],
+  ['business_status', ['open', 'closed', 'holiday', 'unknown']],
+  ['transfer_available', ['yes', 'no']],
+  ['is_blocked', ['yes', 'no']],
+];
+const HOOK_PRESENCE_FIELDS = [
+  'caller_name_present',
+  'language_present',
+  'previous_summary_present',
+  'open_ticket_present',
+  'transfer_number_present',
+];
+
+export function scenarioExpectationMet(
   scenario: string,
   summary: Record<string, unknown>,
 ): boolean {
   if (scenario === 'ticket_create') {
     return (
       summary.http_status === 200 &&
+      summary.ok === true &&
       summary.mode === 'on' &&
-      typeof summary.ticket_number === 'string'
+      typeof summary.ticket_number === 'string' &&
+      summary.ticket_id_present === true &&
+      summary.reply_is_ticket_number === true
     );
   }
   if (scenario === 'ticket_lite') {
@@ -533,10 +588,22 @@ function scenarioExpectationMet(
   if (scenario === 'ticket_wrong_secret') {
     return summary.http_status === 401;
   }
-  if (scenario === 'hook_full' || scenario === 'hook_lite') {
-    const keys = summary.variable_keys;
-    if (!Array.isArray(keys) || keys.length !== HOOK_VARIABLE_KEYS.length) return false;
-    return HOOK_VARIABLE_KEYS.every((key) => keys.includes(key));
+  if (scenario === 'hook_lite') {
+    // Runbook: empty safe defaults matching EMPTY_CALLER_CONTEXT exactly.
+    return (
+      summary.http_status === 200 &&
+      summary.empty_context_match === true &&
+      hookVariableKeysExact(summary.variable_keys)
+    );
+  }
+  if (scenario === 'hook_full') {
+    // Runbook: exact nine keys, allowlisted enum values, safe presence booleans.
+    return (
+      summary.http_status === 200 &&
+      hookVariableKeysExact(summary.variable_keys) &&
+      HOOK_ENUM_RULES.every(([key, allowed]) => enumAllowed(summary[key], allowed)) &&
+      HOOK_PRESENCE_FIELDS.every((key) => typeof summary[key] === 'boolean')
+    );
   }
   if (scenario === 'warm') {
     return summary.http_status === 200 && summary.warm === true;
@@ -545,6 +612,20 @@ function scenarioExpectationMet(
     return summary.http_status === 200 && summary.live_ok === true;
   }
   return false;
+}
+
+export function ticketDuplicateExpectationMet(
+  firstSummary: Record<string, unknown>,
+  secondSummary: Record<string, unknown>,
+  sameTicket: boolean,
+): boolean {
+  return (
+    firstSummary.http_status === 200 &&
+    secondSummary.http_status === 200 &&
+    sameTicket === true &&
+    typeof firstSummary.duplicate === 'boolean' &&
+    secondSummary.duplicate === true
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -583,8 +664,10 @@ async function main(argv: string[]): Promise<number> {
   let toolSecret: string | undefined;
   let cronSecret: string | undefined;
   if (args.dryRun) {
-    toolSecret = process.env.TOOL_SECRET || 'dry-run-placeholder';
-    cronSecret = process.env.CRON_SECRET || 'dry-run-placeholder';
+    // Dry-run makes no network call and needs no secret: never read the real
+    // TOOL_SECRET/CRON_SECRET env values in this branch.
+    toolSecret = DRY_RUN_PLACEHOLDER;
+    cronSecret = DRY_RUN_PLACEHOLDER;
   } else {
     if (needToolSecret) {
       const value = process.env.TOOL_SECRET ?? '';
@@ -634,13 +717,33 @@ async function main(argv: string[]): Promise<number> {
   try {
     const rawSummaries: Record<string, unknown>[] = [];
     for (const request of requests) {
-      const init: { method: string; headers: Record<string, string>; body?: string } = {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), PROBE_REQUEST_TIMEOUT_MS);
+      const init: {
+        method: string;
+        headers: Record<string, string>;
+        body?: string;
+        signal: AbortSignal;
+      } = {
         method: request.method,
         headers: request.headers,
+        signal: controller.signal,
       };
       if (typeof request.body === 'string') init.body = request.body;
-      const response = await fetch(request.url, init);
-      const responseText = await response.text();
+      let responseStatus = 0;
+      let responseText = '';
+      try {
+        const response = await fetch(request.url, init);
+        responseStatus = response.status;
+        responseText = await response.text();
+      } catch {
+        if (controller.signal.aborted) {
+          throw new Error('probe request timed out');
+        }
+        throw new Error('probe request failed');
+      } finally {
+        clearTimeout(timeoutId);
+      }
       let parsedBody: unknown = {};
       try {
         parsedBody = JSON.parse(responseText);
@@ -650,7 +753,7 @@ async function main(argv: string[]): Promise<number> {
       rawSummaries.push(
         summariseProbeResponse({
           scenario: args.scenario,
-          status: response.status,
+          status: responseStatus,
           body: parsedBody,
         }),
       );
@@ -668,8 +771,7 @@ async function main(argv: string[]): Promise<number> {
         firstTicket.length > 0 &&
         firstTicket === second.ticket_number;
       results = { first, second, same_ticket: sameTicket };
-      passed =
-        first.http_status === 200 && second.http_status === 200 && sameTicket;
+      passed = ticketDuplicateExpectationMet(first, second, sameTicket);
     } else {
       const summary = summaries[0] ?? {};
       results = summary;

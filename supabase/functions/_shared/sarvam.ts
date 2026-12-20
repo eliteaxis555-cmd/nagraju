@@ -376,3 +376,174 @@ export async function sarvamRequest<T = unknown>(
 
   throw new SarvamError('http', 'Sarvam request failed after exhausting attempts', null, maxAttempts);
 }
+
+export interface SarvamStreamResult {
+  status: number;
+  headers: unknown;
+  body: unknown;
+  contentType: string;
+}
+
+/**
+ * Send one Sarvam REST request whose 2xx response body is returned as an
+ * unread stream object (on-demand recording playback, PRIV-02).
+ *
+ * Same origin, key, timeout, retry and log policy as sarvamRequest: the
+ * caller-supplied apiKey is sent as `X-API-Key` on every attempt; paths must
+ * resolve to https://apps.sarvam.ai (absolute, scheme-prefixed and
+ * protocol-relative paths are rejected before any fetch); a 15 second default
+ * timeout bounds each attempt with AbortController; safe methods
+ * (GET/HEAD/OPTIONS/PUT/DELETE) or an explicit `idempotent: true` flag get the
+ * 3-attempt ceiling on 429/5xx, while timeouts and network throws are never
+ * retried; failed response bodies are drained/cancelled while the attempt
+ * timer is active; and every log call goes through safeLog + redactPii with
+ * method/path/status/attempt counts only.
+ *
+ * On 2xx the body is NOT read or buffered here: the upstream stream object is
+ * returned by identity so the caller can pass it straight through. Non-2xx
+ * throws a typed SarvamError carrying status, category and attempt count only
+ * (never a response body, header, query or the key).
+ */
+export async function sarvamStreamRequest(
+  method: string,
+  path: string,
+  apiKey: string,
+  options: SarvamRequestOptions = {},
+): Promise<SarvamStreamResult> {
+  const upperMethod = String(method || 'GET').toUpperCase();
+  if (typeof apiKey !== 'string' || apiKey.length === 0) {
+    throw new SarvamError('config', 'Sarvam API key must be supplied by the caller', null, 0);
+  }
+  const fetchImpl =
+    options.fetchImpl ?? (globalThis.fetch as unknown as SarvamFetchLike | undefined);
+  if (typeof fetchImpl !== 'function') {
+    throw new SarvamError('config', 'No fetch implementation is available', null, 1);
+  }
+  const sleep = options.sleep ?? defaultSleep;
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_TIMEOUT_MS;
+
+  const SAFE_TO_RETRY = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+  const canRetry = SAFE_TO_RETRY.has(upperMethod) || options.idempotent === true;
+  const maxAttempts = canRetry ? MAX_ATTEMPTS : 1;
+  const url = resolveUrl(String(path));
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new SarvamError('config', 'Sarvam URL could not be resolved', null, 0);
+  }
+  if (parsedUrl.origin !== SARVAM_BASE_URL) {
+    throw new SarvamError(
+      'config',
+      'Sarvam path must resolve to https://apps.sarvam.ai',
+      null,
+      0,
+    );
+  }
+  const safePath = String(path);
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const headers: Record<string, string> = { 'X-API-Key': apiKey };
+    const init: SarvamFetchInit = {
+      method: upperMethod,
+      headers,
+      signal: controller.signal,
+    };
+
+    let res: SarvamResponseLike;
+    try {
+      res = await fetchImpl(url, init);
+    } catch {
+      clearTimeout(timer);
+      const aborted = controller.signal.aborted;
+      const category: SarvamErrorCategory = aborted ? 'timeout' : 'network';
+      const message = aborted
+        ? `Sarvam request timed out after ${timeoutMs}ms`
+        : 'Sarvam request failed before a response was received';
+      safeLog(
+        aborted ? 'warn' : 'error',
+        aborted ? 'sarvam_stream_timeout' : 'sarvam_stream_network_error',
+        redactPii({
+          method: upperMethod,
+          path: safePath,
+          category,
+          attempt,
+          maxAttempts,
+          timeoutMs,
+        }),
+      );
+      throw new SarvamError(category, message, null, attempt);
+    }
+
+    const status =
+      typeof res.status === 'number' ? res.status : res.ok === true ? 200 : 0;
+
+    if (status >= 200 && status < 300) {
+      clearTimeout(timer);
+      const rawContentType = getResponseHeader(res, 'content-type');
+      const contentType =
+        rawContentType !== null && rawContentType.trim().length > 0
+          ? rawContentType.trim()
+          : 'audio/wav';
+      return {
+        status,
+        headers: res.headers ?? null,
+        body: res.body ?? null,
+        contentType,
+      };
+    }
+
+    // Non-2xx: drain/cancel the failed stream while the attempt timer bounds it.
+    await drainResponseBody(res);
+    clearTimeout(timer);
+
+    if ((status === 429 || status >= 500) && canRetry && attempt < maxAttempts) {
+      const exponentialDelayMs = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+      const retryAfterMs = status === 429 ? parseRetryAfterMs(res, timeoutMs) : null;
+      const delayMs = retryAfterMs !== null ? retryAfterMs : exponentialDelayMs;
+      safeLog(
+        'warn',
+        'sarvam_stream_retry',
+        redactPii({
+          method: upperMethod,
+          path: safePath,
+          status,
+          attempt,
+          maxAttempts,
+          delayMs,
+        }),
+      );
+      await sleep(delayMs);
+      continue;
+    }
+
+    const category: SarvamErrorCategory = status === 429 ? 'rate_limited' : 'http';
+    safeLog(
+      'error',
+      'sarvam_stream_failed',
+      redactPii({
+        method: upperMethod,
+        path: safePath,
+        status,
+        category,
+        attempt,
+        maxAttempts,
+      }),
+    );
+    throw new SarvamError(
+      category,
+      `Sarvam request failed with status ${status}`,
+      status,
+      attempt,
+    );
+  }
+
+  throw new SarvamError('http', 'Sarvam request failed after exhausting attempts', null, maxAttempts);
+}

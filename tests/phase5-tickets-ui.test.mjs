@@ -639,3 +639,140 @@ test('tickets.mjs stays pure with no framework, env, logging, network or unsafe 
   assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source));
   assert.ok(!/Bearer [A-Za-z0-9._~-]{10,}/.test(source));
 });
+
+// ---------------------------------------------------------------------------
+// Task 2 - Tickets read view (static contract)
+// ---------------------------------------------------------------------------
+
+test('Tickets page reads tickets, profiles and manager-only deactivation alerts under RLS', () => {
+  const source = read('src/app/tickets/page.jsx');
+  assert.ok(source.includes("'use client'"));
+  assert.ok(source.includes('useDashboardSession'));
+  assert.ok(source.includes('useCallback'));
+  assert.ok(source.includes('useEffect'));
+  assert.ok(source.includes('useRef'));
+  assert.ok(source.includes('useState'));
+  assert.ok(source.includes('useLiveRefresh'));
+  assert.ok(source.includes("useLiveRefresh(client, ['tickets'], load)"));
+
+  assert.ok(source.includes("from('tickets')"));
+  assert.ok(source.includes("from('profiles')"));
+  assert.ok(source.includes("from('notifications')"));
+  assert.ok(source.includes("can(profile?.role, 'readManagerAlerts')"));
+  assert.match(
+    source,
+    /can\(profile\?\.role, 'readManagerAlerts'\)[\s\S]{0,400}\.from\('notifications'\)/,
+  );
+  assert.ok(source.includes('assignee_deactivated'));
+  assert.ok(source.includes("select('id, full_name, role, active')"));
+  assert.match(source, /\.from\('tickets'\)[\s\S]{0,800}\.limit\(500\)/);
+  assert.match(source, /\.from\('notifications'\)[\s\S]{0,500}\.limit\(20\)/);
+  for (const column of [
+    'id',
+    'number',
+    'type',
+    'priority',
+    'status',
+    'summary',
+    'details',
+    'source',
+    'assigned_to',
+    'due_at',
+    'first_response_at',
+    'resolved_at',
+    'outcome',
+    'resolution_note',
+    'repeat_count',
+    'created_at',
+    'updated_at',
+    'contact_id',
+  ]) {
+    assert.ok(source.includes(column), `tickets select should include ${column}`);
+  }
+  assert.ok(!source.includes('Suspense'));
+  assert.ok(!source.includes('useSearchParams'));
+  assert.ok(!source.includes('searchParams'));
+});
+
+test('Tickets page renders board and list views, type filter, estimate details, manager alerts and states', () => {
+  const source = read('src/app/tickets/page.jsx');
+  for (const needle of [
+    'groupTicketsByStatus',
+    'filterTicketsByType',
+    'estimateTicketDetails',
+    'ticketNumberLabel',
+    'statusLabel',
+    'typeLabel',
+    'TICKET_TYPES',
+    'Filter by type',
+    'All types',
+    'Board',
+    'List',
+    "aria-pressed={view === 'board'}",
+    "aria-pressed={view === 'list'}",
+    'Manager alerts',
+    'Unassigned',
+    'Times shown in IST',
+    'Loading tickets…',
+    'Retry',
+    'role="alert"',
+    'role="status"',
+    'aria-live="polite"',
+    'No tickets yet.',
+    'No tickets of this type.',
+    'No tickets.',
+    'count-badge',
+    'section-title',
+    'grid-3',
+    'table-wrap',
+    'scope="col"',
+    'ticket.due_at ?',
+    'formatIst(',
+    'Repeats:',
+    'Name',
+    'Place',
+    'In Vizag',
+    'Requirements',
+    'Estimate wanted',
+    'Outcome:',
+    'Resolution:',
+  ]) {
+    assert.ok(source.includes(needle), `page should include ${needle}`);
+  }
+  assert.ok(source.includes('Due {formatIst(ticket.due_at)}'));
+  assert.ok(source.includes("profileMap[ticket.assigned_to]?.full_name || 'Unassigned'"));
+  assert.ok(source.includes("ticket.status === 'closed' || ticket.outcome"));
+  assert.ok(source.includes("ticket.type === 'estimate_request'"));
+  assert.ok(source.includes('Could not load tickets. Try again.'));
+  assert.ok(source.includes('onClick={() => load()}'));
+  assert.ok(source.includes('requestSeqRef'));
+  assert.ok(source.includes('const seq = requestSeqRef.current + 1'));
+  assert.ok(source.includes('setLoading(true)'));
+  assert.ok(!source.includes('error.message'));
+});
+
+test('Tickets read view stays write-free, read-only-safe and free of logging, storage, secrets, search and assignment controls', () => {
+  const source = read('src/app/tickets/page.jsx');
+  for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
+    assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
+  }
+  assert.ok(!source.includes('console.'));
+  assert.ok(!source.includes('localStorage'));
+  assert.ok(!source.includes('sessionStorage'));
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
+  assert.ok(!source.includes('process.env'));
+  assert.ok(!source.includes('@supabase/supabase-js'));
+  assert.ok(!source.includes('NEXT_PUBLIC_'));
+  assert.ok(!/service_role/i.test(source));
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/Bearer [A-Za-z0-9._~-]{10,}/.test(source));
+  assert.ok(!source.includes('Assign ticket'));
+  assert.ok(!/reassign/i.test(source));
+  assert.ok(!source.includes('type="search"'));
+  assert.ok(!source.includes('<input'));
+  assert.ok(!source.includes('phone'));
+  assert.ok(!source.includes('window.'));
+  assert.ok(!source.includes('assigned_to:'));
+  assert.ok(!source.includes('priority:'));
+});

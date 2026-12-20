@@ -129,16 +129,23 @@ function CallsView() {
 
   return (
     <main className="page">
-      <div className="page-head">
-        <h1>Calls</h1>
-        <p className="muted">
+      <header className="page-head">
+        <div className="page-head-row">
+          <div>
+            <h1>Calls</h1>
+            <p className="page-subtitle">Filter the call log and open a call to review its conversation, quote, and follow-up.</p>
+          </div>
+          <span className="role-badge">{profile?.role === 'viewer' ? 'Viewer · read-only' : profile?.role || 'Staff'}</span>
+        </div>
+        <p className="muted small">
           Times shown in IST.{' '}
           {profile?.role === 'viewer' ? 'Phone numbers are masked for viewer accounts.' : ''}
         </p>
-      </div>
+      </header>
 
-      <form className="card" onSubmit={handleApply}>
-        <div className="grid-3">
+      <form className="filter-toolbar" onSubmit={handleApply}>
+        <div className="filter-grid">
+          <h2 className="filter-group-title">Call details</h2>
           <div className="field">
             <label className="label" htmlFor="calls-filter-intent">
               Intent
@@ -282,6 +289,7 @@ function CallsView() {
             />
           </div>
 
+          <h2 className="filter-group-title">Review</h2>
           <div className="field">
             <label className="label" htmlFor="calls-filter-transferred">
               Transferred
@@ -317,18 +325,22 @@ function CallsView() {
           </div>
         </div>
 
-        <div className="row">
+        <div className="toolbar">
+          <div className="row">
+            {notice ? (
+              <span className="muted" role="status" aria-live="polite">
+                {notice}
+              </span>
+            ) : null}
+          </div>
+          <div className="row">
           <button type="submit" className="btn btn-primary">
             Apply
           </button>
           <button type="button" className="btn" onClick={handleClear}>
             Clear
           </button>
-          {notice ? (
-            <span className="muted" role="status" aria-live="polite">
-              {notice}
-            </span>
-          ) : null}
+          </div>
         </div>
       </form>
 
@@ -344,9 +356,17 @@ function CallsView() {
           </button>
         </div>
       ) : rows.length === 0 ? (
-        <p className="muted">No calls match these filters.</p>
+        <div className="empty-state">
+          <strong className="empty-state-title">No calls match these filters.</strong>
+          <span>Adjust or clear the filters to review more calls.</span>
+        </div>
       ) : (
-        <div className="table-wrap">
+        <div className="card">
+          <div className="card-head">
+            <div><h2>Call log</h2><p className="muted small">50 calls per page · newest first</p></div>
+            <span className="pill pill-cold">Live updates on</span>
+          </div>
+          <div className="table-wrap" tabIndex={0} aria-label="Scrollable calls table">
           <table className="table">
             <thead>
               <tr>
@@ -365,7 +385,10 @@ function CallsView() {
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={row.id}>
+                <tr
+                  key={row.id}
+                  className={row.review_state === 'flagged' ? 'call-row call-row-flagged' : 'call-row'}
+                >
                   <td className="mono">{formatIst(row.started_at)}</td>
                   <td className="mono">{row.phone_e164 || '—'}</td>
                   <td>
@@ -402,7 +425,7 @@ function CallsView() {
                     )}
                   </td>
                   <td>
-                    <div>{row.summary || '—'}</div>
+                          <div className="clip-2" title={row.summary || undefined}>{row.summary || '—'}</div>
                     {row.charge !== null && row.charge !== undefined ? (
                       <div className="muted">{formatCurrencyINR(row.charge)}</div>
                     ) : null}
@@ -419,11 +442,12 @@ function CallsView() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {!loading && !error ? (
-        <div className="row">
+        <div className="pagination">
           <button
             type="button"
             className="btn"

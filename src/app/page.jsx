@@ -114,15 +114,19 @@ function TodayItem({ sectionKey, item, view }) {
 
 function TodaySection({ section, view }) {
   return (
-    <section className="card" aria-labelledby={`today-${section.key}`}>
+    <section
+      className="card"
+      data-section={section.key}
+      aria-labelledby={`today-${section.key}`}
+    >
       <div className="card-head">
         <h2 id={`today-${section.key}`} className="section-title">
           {section.title} <span className="count-badge">{section.count}</span>
         </h2>
-        <span className="muted">{SECTION_DESCRIPTIONS[section.key] || ''}</span>
+        <p className="muted small">{SECTION_DESCRIPTIONS[section.key] || ''}</p>
       </div>
       {section.items.length === 0 ? (
-        <p className="muted">Nothing here right now.</p>
+        <p className="empty-quiet">Nothing here right now.</p>
       ) : (
         <ul className="today-list">
           {section.items.map((item, index) => (
@@ -250,18 +254,20 @@ export default function TodayPage() {
   return (
     <main className="page">
       <header className="page-head">
-        <div className="row">
-          <h1>Today</h1>
-          {profile ? (
-            <span className="pill pill-cold">
-              {profile.full_name || 'Staff'} ({profile.role})
-            </span>
-          ) : null}
+        <div className="page-head-row">
+          <div>
+            <p className="eyebrow">{view ? formatIst(view.now) : 'Operations overview'}</p>
+            <h1>Today</h1>
+          </div>
+          <div className="wallet-summary">
+            <span className="muted small">Prepaid wallet</span>
+            <strong className="numeric">
+              {view && Number.isFinite(view.balance) ? formatCurrency(view.balance) : '—'}
+            </strong>
+          </div>
         </div>
-        <p className="muted">Times shown in IST</p>
-        <p className="muted">
-          Wallet balance: {view && Number.isFinite(view.balance) ? formatCurrency(view.balance) : '—'}
-        </p>
+        <p className="page-subtitle">A clear view of the calls and follow-ups that need the team’s attention.</p>
+        <p className="muted small">Times shown in IST</p>
         {lowBalanceAlarm ? (
           <p className="notice notice-warn" role="status">
             Low balance: {formatCurrency(view.balance)} is at or below the alert threshold{' '}
@@ -283,9 +289,28 @@ export default function TodayPage() {
         </div>
       ) : view ? (
         <div className="stack">
-          {view.sections.map((section) => (
-            <TodaySection key={section.key} section={section} view={view} />
-          ))}
+          <section className="kpi-grid" aria-label="Today overview">
+            {[
+              { key: 'estimate_requests', label: 'Estimate requests', meta: 'Waiting for staff follow-up' },
+              { key: 'complaints_urgent', label: 'Complaints & urgent', meta: 'Needs staff attention' },
+              { key: 'due_callbacks', label: 'Callbacks due', meta: 'Manual tasks · no auto-dial' },
+              { key: 'missed_lost_calls', label: 'Missed & lost calls', meta: 'Review and follow up' },
+            ].map((stat) => {
+              const section = view.sections.find((item) => item.key === stat.key);
+              return (
+                <article className="stat-card" key={stat.key}>
+                  <span className="stat-card-label">{stat.label}</span>
+                  <strong className="stat-card-value">{section?.count ?? 0}</strong>
+                  <span className="stat-card-meta">{stat.meta}</span>
+                </article>
+              );
+            })}
+          </section>
+          <div className="today-layout">
+            {view.sections.map((section) => (
+              <TodaySection key={section.key} section={section} view={view} />
+            ))}
+          </div>
         </div>
       ) : null}
     </main>

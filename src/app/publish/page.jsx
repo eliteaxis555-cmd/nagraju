@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDashboardSession } from '../../lib/session-context.jsx';
 import { canManage } from '../../lib/admin-capabilities.mjs';
 import { invokeDashboardFunction } from '../../lib/edge-client.mjs';
@@ -11,6 +11,11 @@ import {
   formatExcludedReason,
   summarisePublishResult,
   buildPublishBody,
+  buildRecordAppliedBody,
+  buildStagingTestedBody,
+  isStagingTested,
+  stagingReady,
+  applyMethodLabel,
 } from '../../lib/knowledge.mjs';
 
 const STALE_CATALOG_MESSAGE =
@@ -29,6 +34,29 @@ const PUBLISH_ERRORS = Object.freeze({
   invalid_request: 'Could not publish knowledge. Load the preview again and try.',
   stale_catalog_version: STALE_CATALOG_MESSAGE,
 });
+
+const RECORD_ERRORS = Object.freeze({
+  forbidden: 'You do not have permission to record an applied version.',
+  unauthorized: 'Your session has expired. Sign in again.',
+  publication_not_found: 'That publication no longer exists. Reload the publication history.',
+  invalid_request: 'Check the app ID, apply method, agent version and note, then try again.',
+  app_id_required: 'Enter the Sarvam app ID before recording the applied version.',
+});
+
+const STAGING_ERRORS = Object.freeze({
+  forbidden: 'You do not have permission to mark staging tested.',
+  unauthorized: 'Your session has expired. Sign in again.',
+  publication_not_found: 'That publication no longer exists. Reload the publication history.',
+  invalid_request: 'Record the applied agent version before marking staging tested.',
+});
+
+function hasAppliedRecord(publication) {
+  if (!publication || typeof publication !== 'object') return false;
+  const appId =
+    typeof publication.applied_app_id === 'string' ? publication.applied_app_id.trim() : '';
+  const version = publication.applied_agent_version;
+  return appId !== '' || (version !== null && version !== undefined && version !== '');
+}
 
 function mappedErrorMessage(code, messages, fallback) {
   if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(messages, code)) {
@@ -72,6 +100,23 @@ export default function PublishPage() {
   const [publishError, setPublishError] = useState('');
   const [publishNotice, setPublishNotice] = useState('');
   const [lastPublish, setLastPublish] = useState(null);
+  const [publicationId, setPublicationId] = useState(null);
+
+  const [appId, setAppId] = useState('');
+  const [applyMethod, setApplyMethod] = useState('paste');
+  const [agentVersion, setAgentVersion] = useState('');
+  const [applyNote, setApplyNote] = useState('');
+  const [recordSaving, setRecordSaving] = useState(false);
+  const [recordError, setRecordError] = useState('');
+  const [recordNotice, setRecordNotice] = useState('');
+
+  const [stagingNote, setStagingNote] = useState('');
+  const [stagingSaving, setStagingSaving] = useState(false);
+  const [stagingError, setStagingError] = useState('');
+  const [stagingNotice, setStagingNotice] = useState('');
+
+  const [copyNotice, setCopyNotice] = useState('');
+  const [copyError, setCopyError] = useState('');
 
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
@@ -115,6 +160,15 @@ export default function PublishPage() {
       setSettings(settingsRes?.data ?? null);
       setLatestAgent(agentRows.length > 0 ? agentRows[0] : null);
       setPublications(publicationRows);
+      setPublicationId((current) => {
+        if (
+          current !== null &&
+          publicationRows.some((row) => row && String(row.id) === String(current))
+        ) {
+          return current;
+        }
+        return publicationRows.length > 0 ? publicationRows[0].id : current;
+      });
       loadedRef.current = true;
       setLoading(false);
     } catch {
@@ -140,6 +194,27 @@ export default function PublishPage() {
       requestSeqRef.current += 1;
     };
   }, []);
+
+  const latestAppId =
+    latestAgent && typeof latestAgent.sarvam_app_id === 'string'
+      ? latestAgent.sarvam_app_id.trim()
+      : '';
+
+  useEffect(() => {
+    if (latestAppId) {
+      setAppId((current) => (current === '' ? latestAppId : current));
+    }
+  }, [latestAppId]);
+
+  const selectedPublication = useMemo(() => {
+    if (publicationId !== null && publicationId !== undefined) {
+      const match = publications.find((row) => row && String(row.id) === String(publicationId));
+      if (match) return match;
+      if (lastPublish && String(lastPublish.id) === String(publicationId)) return lastPublish;
+    }
+    if (publications.length > 0) return publications[0];
+    return lastPublish || null;
+  }, [publications, publicationId, lastPublish]);
 
   const handleLoadPreview = async () => {
     if (!client || previewLoading) return;
@@ -196,6 +271,9 @@ export default function PublishPage() {
           data.publication && typeof data.publication === 'object' ? data.publication : null;
         if (savedPublication) {
           setLastPublish(savedPublication);
+          if (savedPublication.id !== undefined && savedPublication.id !== null) {
+            setPublicationId(savedPublication.id);
+          }
         }
         setPreviewResult((current) => {
           const base = current && typeof current === 'object' ? current : {};
@@ -241,6 +319,180 @@ export default function PublishPage() {
     }
   };
 
+  const handleCopyBlock = async () => {
+    setCopyNotice('');
+    setCopyError('');
+    const text =
+      previewResult && typeof previewResult.knowledge_text === 'string'
+        ? previewResult.knowledge_text
+        : '';
+    if (!text) {
+      setCopyError('Load the preview first so there is a knowledge block to copy.');
+      return;
+    }
+    try {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.clipboard ||
+        typeof navigator.clipboard.writeText !== 'function'
+      ) {
+        throw new Error('clipboard_unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+      setCopyNotice('Knowledge block copied. Paste it into the Sarvam agent or MCP session.');
+    } catch {
+      setCopyError('Could not copy automatically. Select the knowledge text and copy it manually.');
+    }
+  };
+
+  const handleRecordApplied = async (event) => {
+    event.preventDefault();
+    if (recordSaving) return;
+    setRecordError('');
+    setRecordNotice('');
+    if (
+      !selectedPublication ||
+      selectedPublication.id === null ||
+      selectedPublication.id === undefined
+    ) {
+      setRecordError('Publish a version first so there is a saved publication to record.');
+      return;
+    }
+    const body = buildRecordAppliedBody({
+      publicationId: selectedPublication.id,
+      appId,
+      applyMethod,
+      agentVersion,
+      note: applyNote,
+    });
+    if (
+      typeof body.publication_id !== 'number' ||
+      !Number.isInteger(body.publication_id) ||
+      body.publication_id <= 0
+    ) {
+      setRecordError('Publish a version first so there is a saved publication to record.');
+      return;
+    }
+    if (typeof body.app_id !== 'string' || body.app_id.trim() === '') {
+      setRecordError('Enter the Sarvam app ID for the agent version.');
+      return;
+    }
+    if (
+      typeof body.agent_version !== 'number' ||
+      !Number.isInteger(body.agent_version) ||
+      body.agent_version <= 0
+    ) {
+      setRecordError('Enter the agent version as a positive whole number.');
+      return;
+    }
+    if (body.apply_method !== 'paste' && body.apply_method !== 'mcp') {
+      setRecordError('Choose paste or MCP as the apply method.');
+      return;
+    }
+    setRecordSaving(true);
+    try {
+      // knowledge-publish record_applied action: developer-reported manual paste or MCP apply only.
+      const result = await invokeDashboardFunction(client, 'knowledge-publish', body);
+      if (result && result.ok) {
+        const changed = !(result.data && result.data.changed === false);
+        setRecordNotice(
+          changed
+            ? `Applied version ${body.agent_version} recorded for publication #${body.publication_id}.`
+            : `Applied version ${body.agent_version} was already recorded for publication #${body.publication_id}.`,
+        );
+        setAgentVersion('');
+        setApplyNote('');
+        await load();
+      } else {
+        const code =
+          result && result.data && typeof result.data.error === 'string'
+            ? result.data.error
+            : '';
+        setRecordError(
+          mappedErrorMessage(
+            code,
+            RECORD_ERRORS,
+            'Could not record the applied version. Try again.',
+          ),
+        );
+      }
+    } catch {
+      setRecordError('Could not record the applied version. Try again.');
+    } finally {
+      setRecordSaving(false);
+    }
+  };
+
+  const handleMarkStaging = async (event) => {
+    event.preventDefault();
+    if (stagingSaving) return;
+    setStagingError('');
+    setStagingNotice('');
+    if (
+      !selectedPublication ||
+      selectedPublication.id === null ||
+      selectedPublication.id === undefined
+    ) {
+      setStagingError('Publish a version first so there is a saved publication to mark staging tested.');
+      return;
+    }
+    if (!stagingReady(selectedPublication)) {
+      setStagingError('Record the applied agent version before marking staging tested.');
+      return;
+    }
+    const body = buildStagingTestedBody({
+      publicationId: selectedPublication.id,
+      note: stagingNote,
+    });
+    if (
+      typeof body.publication_id !== 'number' ||
+      !Number.isInteger(body.publication_id) ||
+      body.publication_id <= 0
+    ) {
+      setStagingError('Publish a version first so there is a saved publication to mark staging tested.');
+      return;
+    }
+    setStagingSaving(true);
+    try {
+      // knowledge-publish mark_staging_tested action: records staging verification only.
+      const result = await invokeDashboardFunction(client, 'knowledge-publish', body);
+      if (result && result.ok) {
+        const testedAt =
+          result.data && result.data.staging_tested_at ? result.data.staging_tested_at : null;
+        const alreadyRecorded = result.data && result.data.changed === false;
+        if (testedAt) {
+          setStagingNotice(
+            alreadyRecorded
+              ? `Staging test was already recorded at ${formatIst(testedAt)}.`
+              : `Staging test recorded at ${formatIst(testedAt)}.`,
+          );
+        } else {
+          setStagingNotice(
+            alreadyRecorded ? 'Staging test was already recorded.' : 'Staging test recorded.',
+          );
+        }
+        setStagingNote('');
+        await load();
+      } else {
+        const code =
+          result && result.data && typeof result.data.error === 'string'
+            ? result.data.error
+            : '';
+        setStagingError(
+          mappedErrorMessage(
+            code,
+            STAGING_ERRORS,
+            'Could not mark staging tested. Try again.',
+          ),
+        );
+      }
+    } catch {
+      setStagingError('Could not mark staging tested. Try again.');
+    } finally {
+      setStagingSaving(false);
+    }
+  };
+
   if (status !== 'active') {
     return (
       <main className="page">
@@ -280,6 +532,7 @@ export default function PublishPage() {
       : '';
   const previewSummaryText =
     previewResult && typeof previewResult.preview === 'string' ? previewResult.preview : '';
+  const canMarkStaging = stagingReady(selectedPublication);
 
   return (
     <main className="page">
@@ -596,6 +849,322 @@ export default function PublishPage() {
                 </button>
               </div>
             </form>
+          </section>
+
+          <section className="card stack" aria-labelledby="manual-apply-heading">
+            <div className="card-head">
+              <div>
+                <h2 id="manual-apply-heading" className="section-title">
+                  Manual-assisted apply
+                </h2>
+                <p className="muted small">
+                  Developer-reported apply steps; the dashboard never calls Sarvam on its own.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleCopyBlock}
+                disabled={!knowledgeText}
+              >
+                Copy block
+              </button>
+            </div>
+            <p>
+              No unattended Sarvam authoring API is called. A developer copies the generated
+              knowledge block, applies it with a manual paste or a Sarvam MCP session, commits a
+              new agent version, and tests it on staging.
+            </p>
+            <ol className="stack">
+              <li>Load the preview and review included, excluded and warning rows.</li>
+              <li>Publish the versioned knowledge record.</li>
+              <li>
+                Copy the block and apply it via paste or a Sarvam MCP session, then commit a new
+                agent version.
+              </li>
+              <li>
+                Test the committed version on staging, then record the applied version and mark
+                staging tested below.
+              </li>
+            </ol>
+            {copyNotice ? (
+              <p className="notice notice-ok" role="status">
+                {copyNotice}
+              </p>
+            ) : null}
+            {copyError ? (
+              <p className="notice notice-error" role="alert">
+                {copyError}
+              </p>
+            ) : null}
+          </section>
+
+          <form
+            className="form-section stack"
+            onSubmit={handleRecordApplied}
+            aria-labelledby="record-applied-heading"
+          >
+            <div className="card-head">
+              <div>
+                <h2 id="record-applied-heading" className="section-title">
+                  Record applied version
+                </h2>
+                <p className="muted small">
+                  Record the version the developer committed after applying the block. No Sarvam
+                  call is made and nothing is fabricated.
+                </p>
+              </div>
+            </div>
+            {selectedPublication ? (
+              <p className="muted small">
+                Working publication:{' '}
+                <span className="mono">#{selectedPublication.id}</span> · Catalog version{' '}
+                {selectedPublication.catalog_version ?? '—'}
+              </p>
+            ) : (
+              <p className="field-hint">
+                Publish a version first; recording an applied version needs a saved publication.
+              </p>
+            )}
+            <div className="form-grid">
+              <div className="field">
+                <label className="label" htmlFor="record-app-id">
+                  Sarvam app ID
+                </label>
+                <input
+                  id="record-app-id"
+                  className="input"
+                  type="text"
+                  maxLength={200}
+                  autoComplete="off"
+                  value={appId}
+                  disabled={recordSaving}
+                  onChange={(event) => setAppId(event.target.value)}
+                />
+                <p className="field-hint">
+                  Prefilled from the latest recorded agent when available; edit if the agent
+                  changed.
+                </p>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="record-apply-method">
+                  Apply method
+                </label>
+                <select
+                  id="record-apply-method"
+                  className="select"
+                  value={applyMethod}
+                  disabled={recordSaving}
+                  onChange={(event) => setApplyMethod(event.target.value)}
+                >
+                  <option value="paste">Paste (manual)</option>
+                  <option value="mcp">MCP session</option>
+                </select>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="record-agent-version">
+                  Agent version
+                </label>
+                <input
+                  id="record-agent-version"
+                  className="input"
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputMode="numeric"
+                  value={agentVersion}
+                  disabled={recordSaving}
+                  onChange={(event) => setAgentVersion(event.target.value)}
+                />
+                <p className="field-hint">
+                  Positive whole number from the committed Sarvam agent version.
+                </p>
+              </div>
+              <div className="field">
+                <label className="label" htmlFor="record-note">
+                  Note (optional)
+                </label>
+                <textarea
+                  id="record-note"
+                  className="textarea"
+                  maxLength={500}
+                  value={applyNote}
+                  disabled={recordSaving}
+                  onChange={(event) => setApplyNote(event.target.value)}
+                />
+              </div>
+            </div>
+            {recordError ? (
+              <p className="notice notice-error" role="alert">
+                {recordError}
+              </p>
+            ) : null}
+            {recordNotice ? (
+              <p className="notice notice-ok" role="status">
+                {recordNotice}
+              </p>
+            ) : null}
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={recordSaving || !selectedPublication}
+              >
+                {recordSaving ? 'Recording…' : 'Record applied version'}
+              </button>
+            </div>
+          </form>
+
+          <form
+            className="form-section stack"
+            onSubmit={handleMarkStaging}
+            aria-labelledby="staging-tested-heading"
+          >
+            <div className="card-head">
+              <div>
+                <h2 id="staging-tested-heading" className="section-title">
+                  Mark staging tested
+                </h2>
+                <p className="muted small">
+                  Record that the applied agent version was tested on staging before any guarded
+                  release.
+                </p>
+              </div>
+            </div>
+            {selectedPublication ? (
+              <p className="muted small">
+                Working publication:{' '}
+                <span className="mono">#{selectedPublication.id}</span> · Applied agent version{' '}
+                {selectedPublication.applied_agent_version ?? 'not recorded'}
+              </p>
+            ) : null}
+            <div className="field">
+              <label className="label" htmlFor="staging-note">
+                Staging test note (optional)
+              </label>
+              <textarea
+                id="staging-note"
+                className="textarea"
+                maxLength={500}
+                value={stagingNote}
+                disabled={stagingSaving}
+                onChange={(event) => setStagingNote(event.target.value)}
+              />
+            </div>
+            {!canMarkStaging ? (
+              <p className="field-hint">
+                Record the applied agent version before marking staging tested.
+              </p>
+            ) : null}
+            {stagingError ? (
+              <p className="notice notice-error" role="alert">
+                {stagingError}
+              </p>
+            ) : null}
+            {stagingNotice ? (
+              <p className="notice notice-ok" role="status">
+                {stagingNotice}
+              </p>
+            ) : null}
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={!canMarkStaging || stagingSaving}
+              >
+                {stagingSaving ? 'Saving…' : 'Mark staging tested'}
+              </button>
+            </div>
+          </form>
+
+          <section className="card stack" aria-labelledby="publish-history-heading">
+            <div className="card-head">
+              <div>
+                <h2 id="publish-history-heading" className="section-title">
+                  Publication history
+                </h2>
+                <p className="muted small">
+                  Latest 20 recorded versions under row-level security. Times shown in IST.
+                </p>
+              </div>
+              <span className="pill pill-cold">{publications.length} shown</span>
+            </div>
+            {publications.length === 0 ? (
+              <div className="empty-state">
+                <strong className="empty-state-title">No publications yet.</strong>
+                <span>Load the preview and publish to record the first version.</span>
+              </div>
+            ) : (
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                aria-label="Scrollable publication history table"
+              >
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">ID</th>
+                      <th scope="col">Catalog version</th>
+                      <th scope="col">Created (IST)</th>
+                      <th scope="col">Apply method</th>
+                      <th scope="col">Applied app / version</th>
+                      <th scope="col">Staging tested</th>
+                      <th scope="col">Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {publications.map((publication) => {
+                      const tested = isStagingTested(publication);
+                      const ready = stagingReady(publication);
+                      const applied = hasAppliedRecord(publication);
+                      return (
+                        <tr key={publication.id}>
+                          <td className="mono">#{publication.id}</td>
+                          <td className="numeric">{publication.catalog_version ?? '—'}</td>
+                          <td className="mono">{formatIst(publication.created_at)}</td>
+                          <td>{applyMethodLabel(publication.apply_method)}</td>
+                          <td>
+                            {applied ? (
+                              <div className="stack">
+                                <span className="mono">{publication.applied_app_id || '—'}</span>
+                                <span className="muted">
+                                  Version {publication.applied_agent_version ?? '—'}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="muted">Not recorded</span>
+                            )}
+                          </td>
+                          <td>
+                            {tested ? (
+                              <div className="stack">
+                                <span className="mono">
+                                  {formatIst(publication.staging_tested_at)}
+                                </span>
+                                {publication.staging_tested_note ? (
+                                  <span className="muted">{publication.staging_tested_note}</span>
+                                ) : null}
+                              </div>
+                            ) : ready ? (
+                              <span className="pill pill-warm">Not staging tested</span>
+                            ) : (
+                              <span className="pill">Not applied</span>
+                            )}
+                          </td>
+                          <td>
+                            {publication.note ? (
+                              publication.note
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
         </div>
       )}

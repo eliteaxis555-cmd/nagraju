@@ -261,4 +261,267 @@ test('knowledge helpers imported by the publish page exist and keep confirmed-on
     publication_id: 7,
     note: 'tested',
   });
+  assert.equal(applyMethodLabel('paste'), 'Paste (manual)');
+  assert.equal(applyMethodLabel('mcp'), 'MCP session');
+  assert.equal(applyMethodLabel(null), 'Not recorded');
+  assert.equal(isStagingTested({ staging_tested_at: '2026-12-20T10:00:00Z' }), true);
+  assert.equal(isStagingTested({ staging_tested_at: null }), false);
+  assert.equal(stagingReady({ applied_agent_version: 2 }), true);
+  assert.equal(stagingReady({ applied_agent_version: null }), false);
+  assert.equal(outOfDateState(3, 2).outOfDate, true);
+  assert.equal(outOfDateState(3, 3).outOfDate, false);
+  assert.equal(formatExcludedReason('needs_confirmation'), 'Needs confirmation');
+  assert.equal(formatExcludedReason('wire_never_priced'), 'Wire price not quoted');
+  assert.equal(
+    formatIncludedEntry({ type: 'catalog', label: 'Switch', missing_fields: ['price'] }),
+    'Catalog: Switch (missing: price)',
+  );
+  assert.equal(summarisePublishResult({ included: [], excluded: [], warnings: [] }).excludedCount, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 - manual-assisted apply, record applied, staging mark and history
+// ---------------------------------------------------------------------------
+
+test('manual-assisted apply explains no unattended Sarvam authoring API and copies the block via clipboard try/catch without logging', () => {
+  const source = read('src/app/publish/page.jsx');
+  const flat = flatText(source);
+  assert.ok(source.includes('Manual-assisted apply'));
+  assert.ok(flat.includes('No unattended Sarvam authoring API is called.'));
+  assert.ok(flat.includes('manual paste or a Sarvam MCP session'));
+  assert.ok(flat.includes('commits a new agent version, and tests it on staging'));
+  assert.ok(source.includes('Copy block'));
+  assert.ok(source.includes('onClick={handleCopyBlock}'));
+  assert.ok(source.includes('disabled={!knowledgeText}'));
+  assert.ok(source.includes('const handleCopyBlock = async () => {'));
+  assert.ok(source.includes('navigator.clipboard.writeText(text)'));
+
+  const copyStart = source.indexOf('const handleCopyBlock = async () => {');
+  const copyEnd = source.indexOf('const handleRecordApplied = async (event) => {');
+  assert.ok(copyStart > -1 && copyEnd > copyStart);
+  const copyBody = source.slice(copyStart, copyEnd);
+  assert.ok(copyBody.includes('try {'));
+  assert.ok(copyBody.includes('navigator.clipboard.writeText('));
+  assert.ok(copyBody.includes('} catch {'));
+  assert.ok(copyBody.includes('setCopyNotice('));
+  assert.ok(copyBody.includes('setCopyError('));
+  assert.ok(copyBody.includes('Could not copy automatically.'));
+  assert.ok(copyBody.includes('Load the preview first so there is a knowledge block to copy.'));
+  assert.ok(!copyBody.includes('console.'));
+  assert.ok(!copyBody.includes('localStorage'));
+  assert.ok(!copyBody.includes('sessionStorage'));
+
+  assert.ok(source.includes('{copyNotice ? ('));
+  assert.ok(source.includes('{copyError ? ('));
+  assert.ok(source.includes('role="status"'));
+  assert.ok(source.includes('role="alert"'));
+  assert.ok(source.includes('notice-ok'));
+  assert.ok(source.includes('notice-error'));
+});
+
+test('record applied version form validates input, prefills app id from agents, invokes record_applied and maps safe errors', () => {
+  const source = read('src/app/publish/page.jsx');
+  assert.ok(source.includes('Record applied version'));
+  assert.ok(source.includes('id="record-app-id"'));
+  assert.ok(source.includes('id="record-apply-method"'));
+  assert.ok(source.includes('id="record-agent-version"'));
+  assert.ok(source.includes('id="record-note"'));
+  for (const label of ['Sarvam app ID', 'Apply method', 'Agent version', 'Note (optional)']) {
+    assert.ok(source.includes(label), `record form should label ${label}`);
+  }
+  assert.ok(source.includes('type="number"'));
+  assert.ok(source.includes('min="1"'));
+  assert.ok(source.includes('step="1"'));
+  assert.ok(source.includes('inputMode="numeric"'));
+  assert.ok(source.includes('maxLength={500}'));
+  assert.ok(source.includes('autoComplete="off"'));
+  assert.ok(source.includes('<option value="paste">Paste (manual)</option>'));
+  assert.ok(source.includes('<option value="mcp">MCP session</option>'));
+  assert.ok(source.includes('type="submit"'));
+  assert.ok(source.includes('disabled={recordSaving || !selectedPublication}'));
+  assert.ok(source.includes('{recordSaving ? \'Recording…\' : \'Record applied version\'}'));
+
+  // Prefilled from the latest agents row when available, editable afterwards.
+  assert.ok(source.includes('latestAgent && typeof latestAgent.sarvam_app_id === \'string\''));
+  assert.ok(source.includes("setAppId((current) => (current === '' ? latestAppId : current))"));
+  assert.ok(source.includes('onChange={(event) => setAppId(event.target.value)}'));
+
+  assert.ok(source.includes('const handleRecordApplied = async (event) => {'));
+  assert.ok(source.includes('const body = buildRecordAppliedBody({'));
+  assert.ok(source.includes('publicationId: selectedPublication.id,'));
+  assert.ok(source.includes('appId,'));
+  assert.ok(source.includes('applyMethod,'));
+  assert.ok(source.includes('agentVersion,'));
+  assert.ok(source.includes('note: applyNote,'));
+  assert.ok(source.includes("if (typeof body.app_id !== 'string' || body.app_id.trim() === '') {"));
+  assert.ok(source.includes('Enter the Sarvam app ID for the agent version.'));
+  assert.ok(source.includes('Enter the agent version as a positive whole number.'));
+  assert.ok(source.includes('Choose paste or MCP as the apply method.'));
+  assert.ok(source.includes('Publish a version first so there is a saved publication to record.'));
+  assert.ok(source.includes('Number.isInteger(body.agent_version)'));
+  assert.ok(source.includes('Number.isInteger(body.publication_id)'));
+
+  // record_applied action is sent via the approved Edge action body only.
+  assert.ok(source.includes('// knowledge-publish record_applied action'));
+  assert.ok(source.includes("invokeDashboardFunction(client, 'knowledge-publish', body)"));
+  assert.ok(source.includes('setRecordSaving(true)'));
+  assert.ok(source.includes('await load()'));
+  assert.ok(source.includes("setAgentVersion('')"));
+  assert.ok(source.includes("setApplyNote('')"));
+  assert.ok(source.includes('setRecordNotice('));
+  assert.ok(source.includes('{recordNotice ? ('));
+  assert.ok(source.includes('{recordError ? ('));
+  assert.ok(source.includes('Applied version ${body.agent_version} recorded for publication #${body.publication_id}.'));
+
+  // Mapped safe errors include publication_not_found, invalid_request, app_id_required and generic fallback.
+  assert.ok(source.includes("publication_not_found: 'That publication no longer exists. Reload the publication history.'"));
+  assert.ok(source.includes("invalid_request: 'Check the app ID, apply method, agent version and note, then try again.'"));
+  assert.ok(source.includes("app_id_required: 'Enter the Sarvam app ID before recording the applied version.'"));
+  assert.ok(source.includes("forbidden: 'You do not have permission to record an applied version.'"));
+  assert.ok(source.includes("'Could not record the applied version. Try again.'"));
+  assert.ok(source.includes('mappedErrorMessage('));
+  assert.ok(source.includes('RECORD_ERRORS'));
+
+  assert.ok(!source.includes('type="password"'));
+  assert.ok(!source.includes('console.'));
+});
+
+test('mark staging tested form is gated by stagingReady, invokes mark_staging_tested and shows recorded IST state', () => {
+  const source = read('src/app/publish/page.jsx');
+  assert.ok(source.includes('Mark staging tested'));
+  assert.ok(source.includes('id="staging-note"'));
+  assert.ok(source.includes('Staging test note (optional)'));
+  assert.ok(source.includes('const canMarkStaging = stagingReady(selectedPublication);'));
+  assert.ok(source.includes('disabled={!canMarkStaging || stagingSaving}'));
+  assert.ok(source.includes('{stagingSaving ? \'Saving…\' : \'Mark staging tested\'}'));
+  assert.ok(source.includes('if (!stagingReady(selectedPublication)) {'));
+  assert.ok(source.includes('Record the applied agent version before marking staging tested.'));
+
+  assert.ok(source.includes('const handleMarkStaging = async (event) => {'));
+  assert.ok(source.includes('const body = buildStagingTestedBody({'));
+  assert.ok(source.includes('note: stagingNote,'));
+  assert.ok(source.includes('Number.isInteger(body.publication_id)'));
+  assert.ok(source.includes('// knowledge-publish mark_staging_tested action'));
+  assert.ok(source.includes("invokeDashboardFunction(client, 'knowledge-publish', body)"));
+  assert.ok(source.includes('setStagingSaving(true)'));
+  assert.ok(source.includes('const testedAt ='));
+  assert.ok(source.includes('formatIst(testedAt)'));
+  assert.ok(source.includes('setStagingNotice('));
+  assert.ok(source.includes('{stagingNotice ? ('));
+  assert.ok(source.includes('{stagingError ? ('));
+  assert.ok(source.includes('setStagingNote(\'\')'));
+  assert.ok(source.includes('await load()'));
+
+  assert.ok(source.includes("publication_not_found: 'That publication no longer exists. Reload the publication history.'"));
+  assert.ok(source.includes("invalid_request: 'Record the applied agent version before marking staging tested.'"));
+  assert.ok(source.includes("forbidden: 'You do not have permission to mark staging tested.'"));
+  assert.ok(source.includes("'Could not mark staging tested. Try again.'"));
+  assert.ok(source.includes('STAGING_ERRORS'));
+});
+
+test('publication history table lists versions, apply method labels, applied info and truthful staging states with loading and empty states', () => {
+  const source = read('src/app/publish/page.jsx');
+  assert.ok(source.includes('Publication history'));
+  assert.ok(source.includes('aria-label="Scrollable publication history table"'));
+  assert.ok(source.includes('table-wrap'));
+  assert.ok(source.includes('scope="col"'));
+  for (const header of [
+    'ID',
+    'Catalog version',
+    'Created (IST)',
+    'Apply method',
+    'Applied app / version',
+    'Staging tested',
+    'Note',
+  ]) {
+    assert.ok(source.includes(header), `history should include ${header} column`);
+  }
+
+  assert.ok(source.includes('formatIst(publication.created_at)'));
+  assert.ok(source.includes('formatIst(publication.staging_tested_at)'));
+  assert.ok(source.includes('applyMethodLabel(publication.apply_method)'));
+  assert.ok(source.includes('isStagingTested(publication)'));
+  assert.ok(source.includes('stagingReady(publication)'));
+  assert.ok(source.includes('hasAppliedRecord(publication)'));
+  assert.ok(source.includes('publication.applied_app_id'));
+  assert.ok(source.includes('publication.applied_agent_version'));
+  assert.ok(source.includes('publication.staging_tested_note'));
+  assert.ok(source.includes('publication.note'));
+  assert.ok(source.includes('Not recorded'));
+  assert.ok(source.includes('Not staging tested'));
+  assert.ok(source.includes('Not applied'));
+  assert.ok(source.includes('No publications yet.'));
+  assert.ok(source.includes('empty-state'));
+  assert.ok(source.includes('Loading publish data…'));
+  assert.ok(source.includes('Could not load publish data. Try again.'));
+  assert.ok(source.includes('Retry'));
+
+  // No fabricated versions, random values or client-generated applied records.
+  assert.ok(!source.includes('Math.random'));
+  assert.ok(!/agent_version\s*:\s*['"\d]/.test(source));
+  assert.ok(!/applied_agent_version\s*:\s*['"\d]/.test(source));
+  assert.ok(!/staging_tested_at\s*:\s*['"\d]/.test(source));
+  assert.ok(!/apply_method\s*:\s*['"\d]/.test(source));
+});
+
+test('publish page uses every planned knowledge helper and keeps actions limited to four knowledge-publish invokes', () => {
+  const source = read('src/app/publish/page.jsx');
+  for (const call of [
+    'outOfDateState(',
+    'formatIncludedEntry(',
+    'formatExcludedReason(',
+    'summarisePublishResult(',
+    'buildPublishBody(',
+    'buildRecordAppliedBody(',
+    'buildStagingTestedBody(',
+    'stagingReady(',
+    'isStagingTested(',
+    'applyMethodLabel(',
+  ]) {
+    assert.ok(source.includes(call), `page should use ${call}`);
+  }
+  assert.equal((source.match(/invokeDashboardFunction\(/g) || []).length, 4);
+  assert.equal((source.match(/'knowledge-publish'/g) || []).length, 4);
+  assert.ok(source.includes('record_applied'));
+  assert.ok(source.includes('mark_staging_tested'));
+  // Only the two RLS tables plus settings/agents are read; no reads on behalf of other roles.
+  assert.equal((source.match(/\.from\(/g) || []).length, 3);
+});
+
+test('publish page stays write-free, log-free, storage-free, secret-free and free of unsafe HTML or new dependencies', () => {
+  const source = read('src/app/publish/page.jsx');
+  for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
+    assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
+  }
+  assert.ok(!source.includes('console.'));
+  assert.ok(!source.includes('localStorage'));
+  assert.ok(!source.includes('sessionStorage'));
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
+  assert.ok(!source.includes('innerHTML'));
+  assert.ok(!source.includes('process.env'));
+  assert.ok(!source.includes('@supabase/supabase-js'));
+  assert.ok(!source.includes('NEXT_PUBLIC_'));
+  assert.ok(!source.includes('next/image'));
+  assert.ok(!source.includes('useSearchParams'));
+  assert.ok(!source.includes('use server'));
+  assert.ok(!source.includes('fetch('));
+  assert.ok(!source.includes('XMLHttpRequest'));
+  assert.ok(!source.includes('eval('));
+  assert.ok(!source.includes('new Function'));
+  assert.ok(!source.includes('window.'));
+  assert.ok(!source.includes('document.'));
+  assert.ok(!source.includes('password'));
+  assert.ok(!source.includes('service_role'));
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source));
+  assert.ok(!/Bearer [A-Za-z0-9._~-]{10,}/.test(source));
+
+  const specifiers = [...source.matchAll(/\bfrom ['"]([^'"]+)['"]/g)].map((match) => match[1]);
+  assert.ok(specifiers.length >= 6);
+  for (const specifier of specifiers) {
+    assert.ok(
+      specifier === 'react' || specifier.startsWith('../../lib/'),
+      `unexpected dependency import ${specifier}`,
+    );
+  }
 });

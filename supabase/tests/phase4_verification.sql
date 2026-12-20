@@ -1026,7 +1026,104 @@ end
 $$;
 
 -- ----------------------------------------------------------------------------
--- 9. v_review_block_suggestions >10-per-IST-day boundary.
+-- 9. Canonical trimmed idempotency keys and priority monotonicity on merge.
+-- Expected output: PASS notices for whitespace-padded interaction_id and
+-- args_digest canonicalised to one key with one ticket and one tool_requests
+-- row, and a lower-priority repeat on an urgent merged ticket leaving priority
+-- urgent (monotonic; concurrent/stale rank cannot downgrade it).
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  v_args jsonb;
+  v_first jsonb;
+  v_second jsonb;
+  v_first_id uuid;
+  v_ticket_count int;
+  v_tr_count int;
+  v_urgent public.tickets%rowtype;
+  v_res jsonb;
+  v_urgent_id uuid;
+begin
+  v_args := jsonb_build_object(
+    'caller_number', '+919000000031',
+    'ticket_type', 'callback',
+    'priority', 'normal',
+    'summary', 'Synthetic whitespace key proof'
+  );
+  v_first := public.apply_ticket_tool(
+    'create_ticket',
+    ' 20261218/synthetic-phase4-ws ',
+    v_args,
+    ' phase4-digest-ws '
+  );
+  v_first_id := (v_first->>'ticket_id')::uuid;
+  v_second := public.apply_ticket_tool(
+    'create_ticket',
+    '20261218/synthetic-phase4-ws',
+    v_args,
+    'phase4-digest-ws'
+  );
+  if coalesce((v_first->>'duplicate')::boolean, true) = false
+     and coalesce((v_second->>'duplicate')::boolean, false) = true
+     and (v_second->>'ticket_id')::uuid = v_first_id then
+    raise notice 'PASS: whitespace-padded interaction_id/args_digest replay as duplicate with same ticket';
+  else
+    raise exception 'FAIL: whitespace key replay wrong (first=%, second=%)', v_first, v_second;
+  end if;
+
+  select count(*)::int into v_tr_count
+    from public.tool_requests tr
+   where tr.interaction_id = '20261218/synthetic-phase4-ws'
+     and tr.tool = 'create_ticket'
+     and tr.args_digest = 'phase4-digest-ws';
+  select count(*)::int into v_ticket_count
+    from public.tickets t
+    join public.contacts c on c.id = t.contact_id
+   where c.phone_e164 = '+919000000031';
+  if v_tr_count = 1 and v_ticket_count = 1 then
+    raise notice 'PASS: whitespace key stores trimmed key with one tool_requests row and one ticket';
+  else
+    raise exception 'FAIL: whitespace key stored rows wrong (tr=%, tickets=%)', v_tr_count, v_ticket_count;
+  end if;
+
+  select t.* into v_urgent
+    from public.tickets t
+    join public.contacts c on c.id = t.contact_id
+   where c.phone_e164 = '+919000000002'
+     and t.type = 'complaint'
+     and t.status = 'open'
+   order by coalesce(t.updated_at, t.created_at) desc
+   limit 1;
+  v_urgent_id := v_urgent.id;
+  if v_urgent_id is not null and v_urgent.priority = 'urgent' then
+    v_res := public.apply_ticket_tool(
+      'create_ticket',
+      '20261218/synthetic-phase4-mono-high',
+      jsonb_build_object(
+        'caller_number', '+919000000002',
+        'ticket_type', 'complaint',
+        'priority', 'high',
+        'summary', 'Synthetic complaint high after urgent'
+      ),
+      'phase4-digest-mono-high'
+    );
+    select * into v_urgent from public.tickets where id = v_urgent_id;
+    if (v_res->>'ticket_id')::uuid = v_urgent_id
+       and v_urgent.priority = 'urgent'
+       and coalesce(v_urgent.repeat_count, 0) = 5 then
+      raise notice 'PASS: lower-priority repeat on urgent merged ticket leaves priority urgent (monotonic)';
+    else
+      raise exception 'FAIL: priority monotonicity wrong (priority=%, repeat=%, res=%)',
+        v_urgent.priority, v_urgent.repeat_count, v_res;
+    end if;
+  else
+    raise exception 'FAIL: expected urgent open merged ticket from section 7 missing';
+  end if;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 10. v_review_block_suggestions >10-per-IST-day boundary.
 -- Expected output: PASS notices for 11-call phone suggested on 2026-12-18,
 -- 10-call phone absent, split-day (10 + 1 across IST midnight) phone absent,
 -- outbound-only phone absent and withheld (null phone) excluded.

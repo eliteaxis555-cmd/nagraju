@@ -115,7 +115,6 @@ declare
   v_final_charge numeric;
   v_charged boolean;
   v_priority_rank int;
-  v_existing_rank int;
   v_tool_ticket_exists boolean;
   v_tries int;
   v_new_flags text[];
@@ -645,6 +644,13 @@ begin
       v_merge_hours := v_settings.merge_tickets_hours;
 
       if v_merge_hours is not null and v_merge_hours > 0 then
+        -- Serialise merges/reopens per contact+type with the live create_ticket
+        -- tool (migration 012) so concurrent tool/post-call applies cannot
+        -- duplicate events or downgrade a raised priority.
+        perform pg_advisory_xact_lock(
+          hashtextextended('ticket:' || v_contact_id::text || ':' || v_ticket_type, 0)
+        );
+
         select t.*
           into v_merge_ticket
           from public.tickets t
@@ -655,7 +661,8 @@ begin
              coalesce(v_started_at, v_event_time) - make_interval(hours => v_merge_hours)
            )
          order by coalesce(t.updated_at, t.created_at) desc
-         limit 1;
+         limit 1
+         for update;
 
         if found then
           v_merge_ticket_id := v_merge_ticket.id;
@@ -674,12 +681,13 @@ begin
 
           if v_ticket_event_inserted then
             v_priority_rank := case v_priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
-            v_existing_rank := case v_merge_ticket.priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
             update public.tickets t
                set repeat_count = coalesce(t.repeat_count, 0) + 1,
                    updated_at = now(),
                    priority = case
-                     when v_priority is not null and v_priority_rank > v_existing_rank then v_priority
+                     when v_priority is not null and v_priority_rank > case t.priority
+                       when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0
+                     end then v_priority
                      else t.priority
                    end
              where t.id = v_merge_ticket_id;
@@ -698,12 +706,12 @@ begin
                coalesce(v_started_at, v_event_time) - make_interval(hours => v_merge_hours)
              )
            order by coalesce(t.updated_at, t.resolved_at, t.created_at) desc
-           limit 1;
+           limit 1
+           for update;
 
           if found then
             v_reopen_ticket_id := v_reopen_ticket.id;
             v_priority_rank := case v_priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
-            v_existing_rank := case v_reopen_ticket.priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
             update public.tickets t
                set status = 'open',
                    resolved_at = null,
@@ -711,7 +719,9 @@ begin
                    updated_at = now(),
                    repeat_count = coalesce(t.repeat_count, 0) + 1,
                    priority = case
-                     when v_priority is not null and v_priority_rank > v_existing_rank then v_priority
+                     when v_priority is not null and v_priority_rank > case t.priority
+                       when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0
+                     end then v_priority
                      else t.priority
                    end
              where t.id = v_reopen_ticket_id;

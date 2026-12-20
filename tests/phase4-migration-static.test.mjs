@@ -15,8 +15,10 @@ const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
 const stripSqlComments = (sql) => sql.replace(/--.*$/gm, '');
 const flatten = (sql) => sql.replace(/\s+/g, ' ').trim();
 
+const migration011Path = 'supabase/migrations/011_apply_inbound_result.sql';
 const migration012Path = 'supabase/migrations/012_live_call.sql';
 const verificationPath = 'supabase/tests/phase4_verification.sql';
+const migration011 = read(migration011Path);
 const migration012 = read(migration012Path);
 const verificationSql = read(verificationPath);
 
@@ -297,4 +299,71 @@ test('6. verification SQL has zero bare DDL/DML lines outside DO blocks', () => 
 
   assert.equal(inDo, false, 'every DO block must be closed');
   assert.deepEqual(offenders, [], `unexpected top-level SQL lines: ${JSON.stringify(offenders)}`);
+});
+
+test('7. 011/012 merge/reopen serialise per contact+type with row locks, current-row priority rank and trimmed idempotency keys', () => {
+  const sql011 = stripSqlComments(migration011);
+  const sql012 = stripSqlComments(migration012);
+
+  // CR-04-03: 012 validates, locks, looks up and stores the canonical trimmed
+  // idempotency keys; the unreachable raw-NULL checks are gone.
+  assert.ok(!/p_interaction_id\s+is\s+null/i.test(sql012), 'unreachable p_interaction_id NULL check must be removed');
+  assert.ok(!/p_args_digest\s+is\s+null/i.test(sql012), 'unreachable p_args_digest NULL check must be removed');
+  assert.match(
+    sql012,
+    /hashtextextended\(\s*coalesce\(p_tool, ''\)\s*\|\|\s*':' \|\| v_interaction_id \|\| ':' \|\| v_digest,/i,
+    'idempotency advisory lock must use trimmed v_interaction_id and v_digest',
+  );
+  assert.match(
+    sql012,
+    /where tr\.interaction_id = v_interaction_id[\s\S]*?and tr\.args_digest = v_digest/i,
+    'replay lookup must use trimmed v_interaction_id and v_digest',
+  );
+  assert.match(
+    sql012,
+    /values\s*\(\s*p_tool, v_interaction_id, v_args, v_response,\s*v_args, v_digest, true, null\s*\)/i,
+    'tool_requests insert must store trimmed interaction_id and args_digest',
+  );
+  assert.ok(
+    !/where tr\.interaction_id = p_interaction_id|and tr\.args_digest = p_args_digest/i.test(sql012),
+    'replay lookup must not use raw untrimmed keys',
+  );
+
+  // CR-04-02: contact+type advisory lock plus FOR UPDATE row locks in both
+  // 012 (live tool) and 011 (post-call apply), and no stale v_existing_rank.
+  for (const [name, sql] of [
+    ['011', sql011],
+    ['012', sql012],
+  ]) {
+    assert.match(
+      sql,
+      /pg_advisory_xact_lock\(\s*hashtextextended\('ticket:'\s*\|\|\s*v_contact_id::text\s*\|\|\s*':' \|\|\s*v_ticket_type, 0\)\s*\)/i,
+      `${name} must take the per contact+type advisory lock before merge/reopen`,
+    );
+    assert.ok(
+      (sql.match(/limit 1\s+for update/gi) || []).length >= 2,
+      `${name} merge and reopen selects must both use FOR UPDATE`,
+    );
+    assert.ok(!/v_existing_rank/.test(sql), `${name} must not use stale v_existing_rank`);
+    assert.match(
+      sql,
+      /when (?:v_priority is not null and )?v_priority_rank > case t\.priority\s+when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0\s+end then v_priority/i,
+      `${name} priority raise must compare against the current row priority`,
+    );
+  }
+  assert.match(
+    sql012,
+    /priority = case\s+when v_priority_rank > case t\.priority/i,
+    '012 UPDATE must compute priority against t.priority, not a pre-read snapshot',
+  );
+  assert.match(
+    sql011,
+    /priority = case\s+when v_priority is not null and v_priority_rank > case t\.priority/i,
+    '011 UPDATE must compute priority against t.priority, not a pre-read snapshot',
+  );
+
+  // Verification SQL proofs for whitespace idempotency and priority monotonicity.
+  assert.match(verificationSql, /' 20261218\/synthetic-phase4-ws '/, 'verification SQL must prove whitespace-padded interaction_id');
+  assert.match(verificationSql, /' phase4-digest-ws '/, 'verification SQL must prove whitespace-padded args_digest');
+  assert.match(verificationSql, /leaves priority urgent \(monotonic\)/i, 'verification SQL must prove priority monotonicity');
 });

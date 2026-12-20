@@ -94,7 +94,6 @@ declare
   v_priority_text text;
   v_priority public.ticket_priority;
   v_priority_rank int;
-  v_existing_rank int;
   v_summary text;
   v_details jsonb;
   v_phone text;
@@ -114,19 +113,15 @@ begin
     raise exception 'unsupported_tool';
   end if;
 
+  -- Canonicalise idempotency keys once; validation, lock, replay lookup and
+  -- storage all use the trimmed values so ' x ' and 'x' are the same key.
   v_interaction_id := btrim(coalesce(p_interaction_id, ''));
   if v_interaction_id = '' then
-    raise exception 'invalid_interaction_id';
-  end if;
-  if p_interaction_id is null then
     raise exception 'invalid_interaction_id';
   end if;
 
   v_digest := btrim(coalesce(p_args_digest, ''));
   if v_digest = '' then
-    raise exception 'invalid_args_digest';
-  end if;
-  if p_args_digest is null then
     raise exception 'invalid_args_digest';
   end if;
 
@@ -138,7 +133,7 @@ begin
   -- Serialise concurrent/replayed calls with the same idempotency key.
   perform pg_advisory_xact_lock(
     hashtextextended(
-      coalesce(p_tool, '') || ':' || coalesce(p_interaction_id, '') || ':' || coalesce(p_args_digest, ''),
+      coalesce(p_tool, '') || ':' || v_interaction_id || ':' || v_digest,
       0
     )
   );
@@ -148,9 +143,9 @@ begin
   select tr.*
     into v_existing
     from public.tool_requests tr
-   where tr.interaction_id = p_interaction_id
+   where tr.interaction_id = v_interaction_id
      and tr.tool = p_tool
-     and tr.args_digest = p_args_digest
+     and tr.args_digest = v_digest
    limit 1;
 
   if found then
@@ -247,9 +242,19 @@ begin
   v_ticket_id := null;
   v_ticket_num := null;
   v_merge_hours := v_settings.merge_tickets_hours;
+  v_priority_rank := case v_priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
 
   -- Merge/reopen only when merge_tickets_hours is set and the caller is known.
+  -- Serialise per contact+type (in addition to the idempotency lock) so two
+  -- different interactions, or a concurrent post-call apply, cannot both
+  -- create repeat/reopen events or downgrade a raised priority; row locks make
+  -- the event check and update atomic against writers that do not take this
+  -- advisory lock.
   if v_contact_id is not null and v_merge_hours is not null and v_merge_hours > 0 then
+    perform pg_advisory_xact_lock(
+      hashtextextended('ticket:' || v_contact_id::text || ':' || v_ticket_type, 0)
+    );
+
     select t.*
       into v_merge_ticket
       from public.tickets t
@@ -258,7 +263,8 @@ begin
        and t.status in ('open', 'in_progress', 'waiting_customer')
        and coalesce(t.updated_at, t.created_at) >= now() - make_interval(hours => v_merge_hours)
      order by coalesce(t.updated_at, t.created_at) desc
-     limit 1;
+     limit 1
+     for update;
 
     if found then
       if not exists (
@@ -273,14 +279,13 @@ begin
         values (v_merge_ticket.id, 'repeat_call', v_summary, null, null);
       end if;
 
-      v_priority_rank := case v_priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
-      v_existing_rank := case v_merge_ticket.priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
-
       update public.tickets t
          set repeat_count = coalesce(t.repeat_count, 0) + 1,
              updated_at = now(),
              priority = case
-               when v_priority_rank > v_existing_rank then v_priority
+               when v_priority_rank > case t.priority
+                 when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0
+               end then v_priority
                else t.priority
              end
        where t.id = v_merge_ticket.id;
@@ -296,12 +301,10 @@ begin
          and t.status = 'resolved'
          and coalesce(t.updated_at, t.resolved_at, t.created_at) >= now() - make_interval(hours => v_merge_hours)
        order by coalesce(t.updated_at, t.resolved_at, t.created_at) desc
-       limit 1;
+       limit 1
+       for update;
 
       if found then
-        v_priority_rank := case v_priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
-        v_existing_rank := case v_reopen_ticket.priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0 end;
-
         update public.tickets t
            set status = 'open',
                resolved_at = null,
@@ -309,7 +312,9 @@ begin
                updated_at = now(),
                repeat_count = coalesce(t.repeat_count, 0) + 1,
                priority = case
-                 when v_priority_rank > v_existing_rank then v_priority
+                 when v_priority_rank > case t.priority
+                   when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 when 'low' then 1 else 0
+                 end then v_priority
                  else t.priority
                end
          where t.id = v_reopen_ticket.id;
@@ -365,8 +370,8 @@ begin
     args_normalised, args_digest, ok, ms
   )
   values (
-    p_tool, p_interaction_id, v_args, v_response,
-    v_args, p_args_digest, true, null
+    p_tool, v_interaction_id, v_args, v_response,
+    v_args, v_digest, true, null
   )
   on conflict (interaction_id, tool, args_digest) do nothing;
 

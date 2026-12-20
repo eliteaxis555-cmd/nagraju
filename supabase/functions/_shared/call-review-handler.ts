@@ -6,7 +6,7 @@
  * no environment reads, no network calls, no table access, no logging.
  *
  * Pipeline:
- *   - non-POST requests return 405 with Allow: POST before any other work;
+ *   - non-POST requests return 405 with Allow: POST before further work;
  *   - authenticateDashboardRequest checks the Bearer token, active profile and
  *     admin/manager/agent role (viewer is rejected with 403) before the body
  *     or store is touched;

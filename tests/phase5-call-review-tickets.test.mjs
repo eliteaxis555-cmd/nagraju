@@ -1253,8 +1253,8 @@ test('24. handlers stay pure, reuse shared helpers/enums and hold no secrets, lo
   );
   for (const outcome of OUTPUT_VARIABLE_ENUMS.call_outcome) {
     assert.ok(
-      !reviewSource.includes(`'${outcome}'`) && !reviewSource.includes(`"${outcome}"`),
-      `call-review-handler.ts must not re-declare the outcome literal ${outcome}`,
+      !reviewSource.includes(outcome),
+      `call-review-handler.ts must not contain the outcome literal ${outcome}`,
     );
   }
   for (const needle of [

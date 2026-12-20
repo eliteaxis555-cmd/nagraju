@@ -46,11 +46,19 @@ export default function LoginPage() {
         : null;
 
   return (
-    <main className="page">
-      <div className="card" style={{ maxWidth: 420, width: '100%', margin: '48px auto' }}>
+    <main className="login-page">
+      <section className="login-card" aria-labelledby="login-title">
+        <div className="login-brand">
+          <span className="brand-mark" aria-hidden="true">N</span>
+          <div>
+            <strong>Inbound operations</strong>
+            <p className="muted small">AI Inbound Call Dashboard</p>
+          </div>
+        </div>
         <div className="page-head">
-          <h1>Sign in</h1>
-          <p className="muted">Staff access only. Times shown in IST.</p>
+          <p className="eyebrow">Staff access only</p>
+          <h1 id="login-title">Sign in</h1>
+          <p className="page-subtitle">Use your staff account to review calls, contacts, and store follow-ups.</p>
         </div>
         {configError ? (
           <p className="notice notice-error" role="alert">
@@ -62,7 +70,7 @@ export default function LoginPage() {
             {errorMessage}
           </p>
         ) : null}
-        <form onSubmit={handleSubmit} className="stack">
+        <form onSubmit={handleSubmit} className="stack login-form">
           <div className="field">
             <label className="label" htmlFor="login-email">
               Email
@@ -99,7 +107,8 @@ export default function LoginPage() {
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
-      </div>
+        <p className="login-footnote">Staff access only · Times shown in IST</p>
+      </section>
     </main>
   );
 }

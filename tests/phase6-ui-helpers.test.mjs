@@ -49,14 +49,46 @@ import {
   applyMethodLabel,
   stagingReady,
 } from '../src/lib/knowledge.mjs';
+import {
+  DAY_LABELS as HOURS_DAY_LABELS,
+  istPartsFromEpochMs,
+  computeBusinessStatus,
+  selectRotaTransfer,
+  whoIsOnRotaNow,
+  formatBusinessStatus,
+  formatTimeRange,
+} from '../src/lib/hours.mjs';
+import {
+  AGENT_OUTPUT_VARIABLE_NAMES,
+  START_HOOK_MODES,
+  TICKET_TOOL_MODES,
+  RELEASE_ACTIONS,
+  RELEASE_STRATEGIES,
+  modeLabel,
+  deploymentStatusLabel,
+  currentCallCountLabel,
+  versionsForRollback,
+  validateReleaseForm,
+  buildReleaseBody,
+  buildRollbackBody,
+  buildAgentModesBody,
+} from '../src/lib/agent.mjs';
+import {
+  computeBusinessStatus as tsComputeBusinessStatus,
+  selectRotaTransfer as tsSelectRotaTransfer,
+  istPartsFromEpochMs as tsIstPartsFromEpochMs,
+} from '../supabase/functions/_shared/caller-context.ts';
+import { OUTPUT_VARIABLE_NAMES } from '../supabase/functions/_shared/agent-variables.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
 
-const TASK1_MODULES = [
+const PURE_MODULES = [
   'src/lib/admin-capabilities.mjs',
   'src/lib/editors.mjs',
   'src/lib/knowledge.mjs',
+  'src/lib/hours.mjs',
+  'src/lib/agent.mjs',
 ];
 
 function deepFreeze(value) {
@@ -1385,7 +1417,7 @@ test('isStagingTested, stagingReady and applyMethodLabel handle known and unknow
 // ---------------------------------------------------------------------------
 
 test('pure browser helpers contain no framework/node/env/network/log/storage/secret/direct-write tokens', () => {
-  for (const file of TASK1_MODULES) {
+  for (const file of PURE_MODULES) {
     assert.ok(existsSync(path.join(root, file)), `${file} must exist`);
     const source = read(file);
     assert.ok(!/^\s*import\s/m.test(source), `${file} must not import modules`);
@@ -1422,5 +1454,862 @@ test('pure browser helpers contain no framework/node/env/network/log/storage/sec
     ]) {
       assert.ok(!source.includes(name), `${file} must not reference ${name}`);
     }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 - hours parity and whoIsOnRotaNow
+// ---------------------------------------------------------------------------
+
+const FRI_0859_IST = Date.parse('2026-12-18T03:29:00Z');
+const FRI_0900_IST = Date.parse('2026-12-18T03:30:00Z');
+const FRI_1730_IST = Date.parse('2026-12-18T12:00:00Z');
+const FRI_1800_IST = Date.parse('2026-12-18T12:30:00Z');
+const FRI_1830_IST = Date.parse('2026-12-18T13:00:00Z');
+const FRI_2300_IST = Date.parse('2026-12-18T17:30:00Z');
+const FRI_0100_IST = Date.parse('2026-12-17T19:30:00Z');
+const FRI_0200_IST = Date.parse('2026-12-17T20:30:00Z');
+const FRI_1200_IST = Date.parse('2026-12-18T06:30:00Z');
+const SAT_0100_IST = Date.parse('2026-12-18T19:30:00Z');
+const SAT_0300_IST = Date.parse('2026-12-18T21:30:00Z');
+const SAT_0900_IST = Date.parse('2026-12-19T03:30:00Z');
+const SUN_2300_IST = Date.parse('2026-12-20T17:30:00Z');
+const MON_0100_IST = Date.parse('2026-12-20T19:30:00Z');
+const MON_1200_IST = Date.parse('2026-12-21T06:30:00Z');
+
+const FRIDAY_HOURS = [
+  { day_of_week: 5, open_time: '09:00:00', close_time: '18:00:00', closed: false },
+];
+const FRIDAY_SETTINGS = { transfer_enabled: true, timezone: 'Asia/Kolkata' };
+
+test('hours DAY_LABELS and istPartsFromEpochMs match caller-context.ts parity', () => {
+  assert.deepEqual([...HOURS_DAY_LABELS], [...DAY_LABELS]);
+  const epochs = [
+    FRI_0859_IST,
+    FRI_0900_IST,
+    FRI_1730_IST,
+    FRI_1800_IST,
+    FRI_2300_IST,
+    SAT_0100_IST,
+    SAT_0900_IST,
+    Date.parse('2026-12-18T18:29:59Z'),
+    Date.parse('2026-12-18T18:30:00Z'),
+    0,
+    -1,
+    NaN,
+    null,
+    undefined,
+    'not-a-number',
+  ];
+  for (const epoch of epochs) {
+    assert.deepEqual(
+      istPartsFromEpochMs(epoch),
+      tsIstPartsFromEpochMs(epoch),
+      String(epoch),
+    );
+  }
+  assert.deepEqual(istPartsFromEpochMs(FRI_0900_IST), {
+    date: '2026-12-18',
+    dayOfWeek: 5,
+    minutes: 540,
+  });
+  assert.deepEqual(istPartsFromEpochMs(Date.parse('2026-12-18T18:30:00Z')), {
+    date: '2026-12-19',
+    dayOfWeek: 6,
+    minutes: 0,
+  });
+});
+
+test('hours computeBusinessStatus matches caller-context.ts over open/closed/holiday/unknown/overnight cases', () => {
+  const overnight = [
+    { day_of_week: 5, open_time: '22:00:00', close_time: '02:00:00', closed: false },
+  ];
+  const sundayOvernight = [
+    { day_of_week: 0, open_time: '22:00:00', close_time: '02:00:00', closed: false },
+  ];
+  const closedMonday = [
+    ...sundayOvernight,
+    { day_of_week: 1, open_time: '09:00:00', close_time: '18:00:00', closed: true },
+  ];
+  const cases = [
+    { label: 'empty hours', hours: [], holidays: [{ day: '2026-12-18', name: 'Synthetic Holiday' }], now: FRI_0900_IST, expected: 'unknown' },
+    { label: 'null hours', hours: null, holidays: [], now: FRI_0900_IST, expected: 'unknown' },
+    { label: 'object hours', hours: {}, holidays: [], now: FRI_0900_IST, expected: 'unknown' },
+    { label: 'before open', hours: FRIDAY_HOURS, holidays: [], now: FRI_0859_IST, expected: 'closed' },
+    { label: 'at open', hours: FRIDAY_HOURS, holidays: [], now: FRI_0900_IST, expected: 'open' },
+    { label: 'inside', hours: FRIDAY_HOURS, holidays: [], now: FRI_1730_IST, expected: 'open' },
+    { label: 'at close exclusive', hours: FRIDAY_HOURS, holidays: [], now: FRI_1800_IST, expected: 'closed' },
+    { label: 'closed flag wins', hours: [{ day_of_week: 5, open_time: '09:00:00', close_time: '18:00:00', closed: true }], holidays: [], now: FRI_0900_IST, expected: 'closed' },
+    { label: 'holiday wins', hours: FRIDAY_HOURS, holidays: [{ day: '2026-12-18', name: 'Holiday' }], now: FRI_0900_IST, expected: 'holiday' },
+    { label: 'holiday timestamp day', hours: FRIDAY_HOURS, holidays: [{ day: ' 2026-12-18T00:00:00Z ' }], now: FRI_0900_IST, expected: 'holiday' },
+    { label: 'missing today row', hours: FRIDAY_HOURS, holidays: [], now: SAT_0900_IST, expected: 'unknown' },
+    { label: 'null open time', hours: [{ day_of_week: 5, open_time: null, close_time: '18:00:00', closed: false }], holidays: [], now: FRI_0900_IST, expected: 'unknown' },
+    { label: 'null close time', hours: [{ day_of_week: 5, open_time: '09:00:00', close_time: null, closed: false }], holidays: [], now: FRI_0900_IST, expected: 'unknown' },
+    { label: 'equal open close', hours: [{ day_of_week: 5, open_time: '09:00:00', close_time: '09:00:00', closed: false }], holidays: [], now: FRI_0900_IST, expected: 'closed' },
+    { label: 'string day and HH:MM', hours: [{ day_of_week: '5', open_time: '09:00', close_time: '18:00', closed: false }], holidays: [], now: FRI_0900_IST, expected: 'open' },
+    { label: 'invalid now', hours: FRIDAY_HOURS, holidays: [], now: NaN, expected: 'unknown' },
+    { label: 'overnight fri 23:00', hours: overnight, holidays: [], now: FRI_2300_IST, expected: 'open' },
+    { label: 'overnight fri 01:00 no thursday row', hours: overnight, holidays: [], now: FRI_0100_IST, expected: 'closed' },
+    { label: 'overnight fri 02:00', hours: overnight, holidays: [], now: FRI_0200_IST, expected: 'closed' },
+    { label: 'overnight fri 12:00', hours: overnight, holidays: [], now: FRI_1200_IST, expected: 'closed' },
+    { label: 'overnight continuation sat 01:00', hours: overnight, holidays: [], now: SAT_0100_IST, expected: 'open' },
+    { label: 'overnight after close sat 03:00', hours: overnight, holidays: [], now: SAT_0300_IST, expected: 'unknown' },
+    { label: 'sunday overnight sun 23:00', hours: sundayOvernight, holidays: [], now: SUN_2300_IST, expected: 'open' },
+    { label: 'sunday overnight mon 01:00', hours: sundayOvernight, holidays: [], now: MON_0100_IST, expected: 'open' },
+    { label: 'sunday overnight mon 12:00', hours: sundayOvernight, holidays: [], now: MON_1200_IST, expected: 'unknown' },
+    { label: 'closed monday continuation wins', hours: closedMonday, holidays: [], now: MON_0100_IST, expected: 'open' },
+    { label: 'closed monday daytime', hours: closedMonday, holidays: [], now: MON_1200_IST, expected: 'closed' },
+    { label: 'malformed rows ignored', hours: [null, 'x', 4, ...FRIDAY_HOURS], holidays: [null, 'x'], now: FRI_1730_IST, expected: 'open' },
+    { label: 'midnight boundary', hours: [{ day_of_week: 5, open_time: '09:00:00', close_time: '23:59:00', closed: false }, { day_of_week: 6, open_time: '00:00:00', close_time: '18:00:00', closed: false }], holidays: [], now: Date.parse('2026-12-18T18:29:59Z'), expected: 'closed' },
+    { label: 'midnight boundary open', hours: [{ day_of_week: 5, open_time: '09:00:00', close_time: '23:59:00', closed: false }, { day_of_week: 6, open_time: '00:00:00', close_time: '18:00:00', closed: false }], holidays: [], now: Date.parse('2026-12-18T18:30:00Z'), expected: 'open' },
+  ];
+  for (const entry of cases) {
+    const browser = computeBusinessStatus(entry.hours, entry.holidays, entry.now);
+    const shared = tsComputeBusinessStatus(entry.hours, entry.holidays, entry.now);
+    assert.equal(browser, entry.expected, entry.label);
+    assert.equal(browser, shared, `parity: ${entry.label}`);
+  }
+});
+
+test('hours selectRotaTransfer matches caller-context.ts across gating, rota windows and tie-breaks', () => {
+  const baseStaff = [
+    {
+      name: 'Front Desk',
+      department: 'Counter',
+      phone_e164: '+919000000002',
+      days: [5],
+      from_time: '09:00:00',
+      to_time: '18:00:00',
+      rank: 2,
+      active: true,
+    },
+    {
+      name: 'Backup Desk',
+      department: 'Counter',
+      phone_e164: '+919000000003',
+      days: [5],
+      from_time: '09:00:00',
+      to_time: '18:00:00',
+      rank: 1,
+      active: true,
+    },
+  ];
+  const baseBundle = {
+    contact: null,
+    settings: FRIDAY_SETTINGS,
+    staff_directory: baseStaff,
+  };
+  const bundles = [
+    baseBundle,
+    { ...baseBundle, settings: { transfer_enabled: false } },
+    { ...baseBundle, settings: null },
+    { ...baseBundle, settings: 'nope' },
+    { ...baseBundle, contact: { blocked: true } },
+    { ...baseBundle, contact: { blocked: false } },
+    {
+      ...baseBundle,
+      staff_directory: [
+        ...baseStaff,
+        {
+          name: 'Inactive Desk',
+          phone_e164: '+919000000004',
+          days: [5],
+          from_time: '09:00:00',
+          to_time: '18:00:00',
+          rank: 0,
+          active: false,
+        },
+        {
+          name: 'Same Time Desk',
+          phone_e164: '+919000000005',
+          days: [5],
+          from_time: '09:00:00',
+          to_time: '09:00:00',
+          rank: 0,
+          active: true,
+        },
+        {
+          name: 'Bad Phone Desk',
+          phone_e164: 'withheld',
+          days: [5],
+          from_time: '09:00:00',
+          to_time: '18:00:00',
+          rank: 0,
+          active: true,
+        },
+      ],
+    },
+    {
+      ...baseBundle,
+      staff_directory: [
+        {
+          name: 'Tie B',
+          phone_e164: '+919000000012',
+          days: [5],
+          from_time: '09:00:00',
+          to_time: '18:00:00',
+          rank: 1,
+          active: true,
+        },
+        {
+          name: 'Tie A',
+          phone_e164: '+919000000011',
+          days: [5],
+          from_time: '09:00:00',
+          to_time: '18:00:00',
+          rank: 1,
+          active: true,
+        },
+      ],
+    },
+    {
+      ...baseBundle,
+      staff_directory: [
+        {
+          name: 'Same Name High Phone',
+          phone_e164: '+919000000022',
+          days: [5],
+          from_time: '09:00:00',
+          to_time: '18:00:00',
+          rank: '1',
+          active: true,
+        },
+        {
+          name: 'Same Name Low Phone',
+          phone_e164: '9000000021',
+          days: [5],
+          from_time: '09:00:00',
+          to_time: '18:00:00',
+          rank: 1,
+          active: undefined,
+        },
+      ],
+    },
+    {
+      ...baseBundle,
+      staff_directory: [
+        {
+          name: 'Overnight Desk',
+          phone_e164: '+919000000031',
+          days: [5],
+          from_time: '22:00:00',
+          to_time: '02:00:00',
+          rank: 1,
+          active: true,
+        },
+      ],
+    },
+    {
+      ...baseBundle,
+      staff_directory: [
+        {
+          name: 'No Days Desk',
+          phone_e164: '+919000000032',
+          days: '5',
+          from_time: '09:00:00',
+          to_time: '18:00:00',
+          rank: 1,
+          active: true,
+        },
+      ],
+    },
+    null,
+    'not a bundle',
+    {},
+  ];
+  const epochs = [
+    FRI_0859_IST,
+    FRI_0900_IST,
+    FRI_1730_IST,
+    FRI_1800_IST,
+    FRI_2300_IST,
+    FRI_0100_IST,
+    SAT_0100_IST,
+    SAT_0300_IST,
+    NaN,
+  ];
+  const statuses = ['open', 'closed', 'holiday', 'unknown'];
+  for (const bundle of bundles) {
+    for (const epoch of epochs) {
+      for (const status of statuses) {
+        const browser = selectRotaTransfer(bundle, epoch, status);
+        const shared = tsSelectRotaTransfer(bundle, epoch, status);
+        assert.deepEqual(browser, shared, `${status} ${epoch}`);
+      }
+    }
+  }
+
+  assert.deepEqual(selectRotaTransfer(baseBundle, FRI_0900_IST, 'open'), {
+    available: 'yes',
+    number: '+919000000003',
+  });
+  assert.deepEqual(selectRotaTransfer(baseBundle, FRI_1730_IST, 'open'), {
+    available: 'yes',
+    number: '+919000000003',
+  });
+  assert.deepEqual(selectRotaTransfer(baseBundle, FRI_1800_IST, 'open'), {
+    available: 'no',
+    number: '',
+  });
+  assert.deepEqual(selectRotaTransfer(baseBundle, FRI_0900_IST, 'closed'), {
+    available: 'no',
+    number: '',
+  });
+  assert.deepEqual(selectRotaTransfer(baseBundle, FRI_0900_IST, 'holiday'), {
+    available: 'no',
+    number: '',
+  });
+  assert.deepEqual(selectRotaTransfer(baseBundle, FRI_0900_IST, 'unknown'), {
+    available: 'yes',
+    number: '+919000000003',
+  });
+  assert.deepEqual(
+    selectRotaTransfer({ ...baseBundle, contact: { blocked: true } }, FRI_0900_IST, 'open'),
+    { available: 'no', number: '' },
+  );
+  const overnightBundle = bundles.find(
+    (bundle) =>
+      bundle &&
+      Array.isArray(bundle.staff_directory) &&
+      bundle.staff_directory.some((row) => row.name === 'Overnight Desk'),
+  );
+  assert.deepEqual(selectRotaTransfer(overnightBundle, FRI_2300_IST, 'open'), {
+    available: 'yes',
+    number: '+919000000031',
+  });
+  assert.deepEqual(selectRotaTransfer(overnightBundle, SAT_0100_IST, 'open'), {
+    available: 'yes',
+    number: '+919000000031',
+  });
+  assert.deepEqual(selectRotaTransfer(overnightBundle, FRI_0100_IST, 'open'), {
+    available: 'no',
+    number: '',
+  });
+  assert.deepEqual(selectRotaTransfer(overnightBundle, SAT_0300_IST, 'open'), {
+    available: 'no',
+    number: '',
+  });
+});
+
+test('whoIsOnRotaNow reports status, transfers, target and reason codes without mutating input', () => {
+  const staff = deepFreeze([
+    {
+      name: 'Backup Desk',
+      department: ' Counter ',
+      phone_e164: '+919000000003',
+      days: [5],
+      from_time: '09:00:00',
+      to_time: '18:00:00',
+      rank: 1,
+      active: true,
+    },
+  ]);
+  const openInput = deepFreeze({
+    businessHours: FRIDAY_HOURS,
+    holidays: [],
+    staffDirectory: staff,
+    settings: FRIDAY_SETTINGS,
+  });
+  assert.deepEqual(whoIsOnRotaNow(openInput, FRI_0900_IST), {
+    businessStatus: 'open',
+    transfersEnabled: true,
+    available: 'yes',
+    target: { name: 'Backup Desk', department: 'Counter', phone: '+91 90000 00003' },
+    reason: 'available',
+  });
+
+  assert.deepEqual(
+    whoIsOnRotaNow(
+      {
+        businessHours: FRIDAY_HOURS,
+        holidays: [],
+        staffDirectory: staff,
+        settings: { transfer_enabled: false },
+      },
+      FRI_0900_IST,
+    ),
+    {
+      businessStatus: 'open',
+      transfersEnabled: false,
+      available: 'no',
+      target: null,
+      reason: 'transfers_disabled',
+    },
+  );
+
+  const closedHours = [
+    { day_of_week: 5, open_time: '09:00:00', close_time: '18:00:00', closed: false },
+  ];
+  assert.equal(
+    whoIsOnRotaNow(
+      { businessHours: closedHours, holidays: [], staffDirectory: staff, settings: FRIDAY_SETTINGS },
+      FRI_1800_IST,
+    ).reason,
+    'closed',
+  );
+  assert.deepEqual(
+    whoIsOnRotaNow(
+      { businessHours: closedHours, holidays: [], staffDirectory: staff, settings: FRIDAY_SETTINGS },
+      FRI_1800_IST,
+    ),
+    {
+      businessStatus: 'closed',
+      transfersEnabled: true,
+      available: 'no',
+      target: null,
+      reason: 'closed',
+    },
+  );
+  assert.deepEqual(
+    whoIsOnRotaNow(
+      {
+        businessHours: closedHours,
+        holidays: [{ day: '2026-12-18', name: 'Synthetic Holiday' }],
+        staffDirectory: staff,
+        settings: FRIDAY_SETTINGS,
+      },
+      FRI_0900_IST,
+    ),
+    {
+      businessStatus: 'holiday',
+      transfersEnabled: true,
+      available: 'no',
+      target: null,
+      reason: 'holiday',
+    },
+  );
+
+  assert.deepEqual(
+    whoIsOnRotaNow(
+      { businessHours: [], holidays: [], staffDirectory: [], settings: FRIDAY_SETTINGS },
+      FRI_0900_IST,
+    ),
+    {
+      businessStatus: 'unknown',
+      transfersEnabled: true,
+      available: 'no',
+      target: null,
+      reason: 'unknown_hours',
+    },
+  );
+
+  // Unknown hours with a covering rota mirrors caller-context: the live hook
+  // allows the transfer pool because only closed/holiday block it.
+  assert.deepEqual(
+    whoIsOnRotaNow(
+      { businessHours: [], holidays: [], staffDirectory: staff, settings: FRIDAY_SETTINGS },
+      FRI_0900_IST,
+    ),
+    {
+      businessStatus: 'unknown',
+      transfersEnabled: true,
+      available: 'yes',
+      target: { name: 'Backup Desk', department: 'Counter', phone: '+91 90000 00003' },
+      reason: 'available',
+    },
+  );
+
+  assert.equal(
+    whoIsOnRotaNow(
+      { businessHours: FRIDAY_HOURS, holidays: [], staffDirectory: staff, settings: FRIDAY_SETTINGS },
+      FRI_1830_IST,
+    ).reason,
+    'closed',
+  );
+
+  const noCoverage = whoIsOnRotaNow(
+    {
+      businessHours: FRIDAY_HOURS,
+      holidays: [],
+      staffDirectory: [
+        {
+          name: 'Night Desk',
+          department: 'Counter',
+          phone_e164: '+919000000009',
+          days: [5],
+          from_time: '18:00:00',
+          to_time: '23:00:00',
+          rank: 1,
+          active: true,
+        },
+      ],
+      settings: FRIDAY_SETTINGS,
+    },
+    FRI_0900_IST,
+  );
+  assert.deepEqual(noCoverage, {
+    businessStatus: 'open',
+    transfersEnabled: true,
+    available: 'no',
+    target: null,
+    reason: 'no_rota_coverage',
+  });
+
+  // Snake_case table-style keys are accepted too.
+  assert.deepEqual(
+    whoIsOnRotaNow(
+      {
+        business_hours: FRIDAY_HOURS,
+        holidays: [],
+        staff_directory: staff,
+        settings: FRIDAY_SETTINGS,
+      },
+      FRI_0900_IST,
+    ),
+    whoIsOnRotaNow(openInput, FRI_0900_IST),
+  );
+
+  for (const bad of [null, undefined, {}, 'x', 42]) {
+    const result = whoIsOnRotaNow(bad, FRI_0900_IST);
+    assert.equal(result.businessStatus, 'unknown');
+    assert.equal(result.transfersEnabled, false);
+    assert.equal(result.available, 'no');
+    assert.equal(result.target, null);
+    assert.equal(result.reason, 'transfers_disabled');
+  }
+});
+
+test('formatBusinessStatus and formatTimeRange format display text safely', () => {
+  assert.equal(formatBusinessStatus('open'), 'Open');
+  assert.equal(formatBusinessStatus('closed'), 'Closed');
+  assert.equal(formatBusinessStatus('holiday'), 'Holiday');
+  assert.equal(formatBusinessStatus('unknown'), 'Unknown');
+  assert.equal(formatBusinessStatus(null), 'Unknown');
+  assert.equal(formatBusinessStatus('other'), 'Unknown');
+  assert.equal(formatTimeRange('09:00:00', '18:00'), '09:00 to 18:00');
+  assert.equal(formatTimeRange('9:00', '18:30:45'), '09:00 to 18:30');
+  assert.equal(formatTimeRange('22:00', '02:00'), '22:00 to 02:00');
+  assert.equal(formatTimeRange(null, '18:00'), '');
+  assert.equal(formatTimeRange('09:00', 'bad'), '');
+  assert.equal(formatTimeRange('25:00', '18:00'), '');
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 - agent helpers
+// ---------------------------------------------------------------------------
+
+test('AGENT_OUTPUT_VARIABLE_NAMES matches agent-variables.ts order exactly (26 names)', () => {
+  assert.equal(AGENT_OUTPUT_VARIABLE_NAMES.length, 26);
+  assert.deepEqual([...AGENT_OUTPUT_VARIABLE_NAMES], [...OUTPUT_VARIABLE_NAMES]);
+  assert.ok(Object.isFrozen(AGENT_OUTPUT_VARIABLE_NAMES));
+  assert.equal(AGENT_OUTPUT_VARIABLE_NAMES[0], 'call_intent');
+  assert.equal(AGENT_OUTPUT_VARIABLE_NAMES[25], 'call_summary');
+  assert.deepEqual([...START_HOOK_MODES], ['off', 'lite', 'full']);
+  assert.deepEqual([...TICKET_TOOL_MODES], ['on', 'lite']);
+  assert.deepEqual([...RELEASE_ACTIONS], ['release', 'rollback']);
+  assert.deepEqual([...RELEASE_STRATEGIES], ['pause_resume', 'active_patch']);
+});
+
+test('mode, deployment status and current call count labels use safe honest wording', () => {
+  assert.equal(modeLabel('off'), 'Off');
+  assert.equal(modeLabel('lite'), 'Lite');
+  assert.equal(modeLabel('full'), 'Full');
+  assert.equal(modeLabel('on'), 'On');
+  assert.equal(modeLabel(' ON '), 'On');
+  assert.equal(modeLabel('auto'), 'Unknown');
+  assert.equal(modeLabel(''), 'Unknown');
+  assert.equal(modeLabel(null), 'Unknown');
+
+  assert.equal(deploymentStatusLabel('active'), 'Active');
+  assert.equal(deploymentStatusLabel('PAUSED'), 'Paused');
+  assert.equal(deploymentStatusLabel('failed'), 'Failed');
+  assert.equal(deploymentStatusLabel('not_configured'), 'Not configured');
+  assert.equal(deploymentStatusLabel('pending'), 'pending');
+  assert.equal(deploymentStatusLabel(null), 'Not synced');
+  assert.equal(deploymentStatusLabel(undefined), 'Not synced');
+  assert.equal(deploymentStatusLabel('   '), 'Not synced');
+
+  for (const count of [0, 1, 3, '4']) {
+    const label = currentCallCountLabel(count);
+    assert.match(label, /Current call count: \d+/);
+    assert.ok(label.includes('last 15 minutes'));
+    assert.ok(label.includes('rows without end time'));
+    assert.ok(label.includes('in-progress calls are recorded after they end'));
+  }
+  assert.match(currentCallCountLabel(0), /Current call count: 0/);
+  assert.match(currentCallCountLabel('4'), /Current call count: 4/);
+  for (const bad of [null, undefined, '', 'abc', -1, 1.5, NaN, Infinity, {}, []]) {
+    const label = currentCallCountLabel(bad);
+    assert.match(label, /unavailable/i);
+    assert.ok(label.includes('last 15 minutes'));
+    assert.ok(label.includes('rows without end time'));
+    assert.ok(label.includes('in-progress calls are recorded after they end'));
+  }
+});
+
+test('versionsForRollback returns deterministic descending unique versions excluding the current one', () => {
+  const versions = deepFreeze([
+    { app_version: 3, note: 'old' },
+    { app_version: 5, note: 'current' },
+    { app_version: '4' },
+    { app_version: 3 },
+    { app_version: 0 },
+    { app_version: -1 },
+    { app_version: 1.5 },
+    { app_version: 'abc' },
+    { note: 'missing version' },
+    null,
+    'bad',
+  ]);
+  assert.deepEqual(versionsForRollback(versions, 5), [4, 3]);
+  assert.deepEqual(versionsForRollback(versions, '5'), [4, 3]);
+  assert.deepEqual(versionsForRollback([1, 2, 3], 3), [2, 1]);
+  assert.deepEqual(versionsForRollback([1, 2, 3], null), [3, 2, 1]);
+  assert.deepEqual(versionsForRollback([1, 2, 3], 'bad'), [3, 2, 1]);
+  assert.deepEqual(versionsForRollback([], 5), []);
+  assert.deepEqual(versionsForRollback(null, 5), []);
+  assert.deepEqual(versionsForRollback('nope', 5), []);
+});
+
+test('validateReleaseForm uses exact input keys, enforces guards and returns the pinned body shape', () => {
+  const baseRelease = deepFreeze({
+    action: 'release',
+    targetVersion: 4,
+    strategy: 'pause_resume',
+    confirm: true,
+    activePatchVerified: false,
+    stagingTested: true,
+    currentAppVersion: 3,
+  });
+  assert.deepEqual(validateReleaseForm(baseRelease), {
+    ok: true,
+    value: {
+      action: 'release',
+      target_app_version: 4,
+      strategy: 'pause_resume',
+      confirm: true,
+    },
+  });
+
+  assert.deepEqual(validateReleaseForm({ ...baseRelease, strategy: undefined }), {
+    ok: true,
+    value: {
+      action: 'release',
+      target_app_version: 4,
+      strategy: 'pause_resume',
+      confirm: true,
+    },
+  });
+  const { strategy: _omitted, ...withoutStrategy } = baseRelease;
+  assert.deepEqual(validateReleaseForm(withoutStrategy), {
+    ok: true,
+    value: {
+      action: 'release',
+      target_app_version: 4,
+      strategy: 'pause_resume',
+      confirm: true,
+    },
+  });
+  assert.deepEqual(
+    validateReleaseForm({
+      ...baseRelease,
+      targetVersion: '4',
+      currentAppVersion: '3',
+    }),
+    {
+      ok: true,
+      value: {
+        action: 'release',
+        target_app_version: 4,
+        strategy: 'pause_resume',
+        confirm: true,
+      },
+    },
+  );
+  assert.deepEqual(
+    validateReleaseForm({
+      action: 'release',
+      targetVersion: 5,
+      strategy: 'active_patch',
+      confirm: true,
+      activePatchVerified: true,
+      stagingTested: true,
+      currentAppVersion: 3,
+    }),
+    {
+      ok: true,
+      value: {
+        action: 'release',
+        target_app_version: 5,
+        strategy: 'active_patch',
+        confirm: true,
+      },
+    },
+  );
+  assert.deepEqual(
+    validateReleaseForm({
+      action: 'rollback',
+      targetVersion: 2,
+      strategy: 'pause_resume',
+      confirm: true,
+      activePatchVerified: false,
+      stagingTested: false,
+      currentAppVersion: 3,
+    }),
+    {
+      ok: true,
+      value: {
+        action: 'rollback',
+        target_app_version: 2,
+        strategy: 'pause_resume',
+        confirm: true,
+      },
+    },
+  );
+  assert.equal(
+    validateReleaseForm({
+      action: 'rollback',
+      targetVersion: 2,
+      confirm: true,
+      activePatchVerified: false,
+      stagingTested: false,
+      currentAppVersion: null,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    validateReleaseForm({
+      action: 'release',
+      targetVersion: 3,
+      confirm: true,
+      activePatchVerified: false,
+      stagingTested: true,
+      currentAppVersion: 3,
+    }).ok,
+    true,
+  );
+
+  const invalidInputs = [
+    null,
+    [],
+    'release',
+    { ...baseRelease, extra: true },
+    { ...baseRelease, action: 'other' },
+    { ...baseRelease, action: undefined },
+    { ...baseRelease, targetVersion: 0 },
+    { ...baseRelease, targetVersion: -1 },
+    { ...baseRelease, targetVersion: 1.5 },
+    { ...baseRelease, targetVersion: 'abc' },
+    { ...baseRelease, targetVersion: null },
+    { ...baseRelease, strategy: 'other' },
+    { ...baseRelease, strategy: null },
+    { ...baseRelease, confirm: false },
+    { ...baseRelease, confirm: 'true' },
+    { ...baseRelease, confirm: undefined },
+    { ...baseRelease, activePatchVerified: 'true' },
+    { ...baseRelease, activePatchVerified: undefined },
+    { ...baseRelease, stagingTested: 'yes' },
+    { ...baseRelease, stagingTested: undefined },
+    { ...baseRelease, currentAppVersion: 'abc' },
+    { ...baseRelease, currentAppVersion: 0 },
+    { ...baseRelease, currentAppVersion: 1.5 },
+    { ...baseRelease, strategy: 'active_patch', activePatchVerified: false },
+    {
+      ...baseRelease,
+      strategy: 'active_patch',
+      activePatchVerified: true,
+      stagingTested: false,
+    },
+    { ...baseRelease, stagingTested: false },
+    {
+      action: 'rollback',
+      targetVersion: 3,
+      strategy: 'pause_resume',
+      confirm: true,
+      activePatchVerified: false,
+      stagingTested: false,
+      currentAppVersion: 3,
+    },
+    {
+      action: 'rollback',
+      targetVersion: '3',
+      confirm: true,
+      activePatchVerified: false,
+      stagingTested: true,
+      currentAppVersion: '3',
+    },
+  ];
+  for (const input of invalidInputs) {
+    const result = validateReleaseForm(input);
+    assert.equal(result.ok, false, JSON.stringify(input));
+    assert.ok(Array.isArray(result.errors) && result.errors.length > 0);
+    assert.ok(result.errors.every((message) => typeof message === 'string' && message.length > 0));
+    assert.equal('value' in result, false);
+  }
+  assert.equal(baseRelease.targetVersion, 4);
+});
+
+test('buildReleaseBody, buildRollbackBody and buildAgentModesBody return exact plain payloads', () => {
+  const releaseInput = deepFreeze({
+    action: 'release',
+    targetVersion: 4,
+    strategy: 'pause_resume',
+    confirm: true,
+    activePatchVerified: false,
+    stagingTested: true,
+    currentAppVersion: 3,
+  });
+  const releaseBody = buildReleaseBody(releaseInput);
+  assert.deepEqual(releaseBody, {
+    action: 'release',
+    target_app_version: 4,
+    strategy: 'pause_resume',
+    confirm: true,
+  });
+  assert.deepEqual(Object.keys(releaseBody).sort(), [
+    'action',
+    'confirm',
+    'strategy',
+    'target_app_version',
+  ]);
+  assert.deepEqual(
+    buildReleaseBody({ action: 'release', target_app_version: '5', strategy: 'active_patch', confirm: true }),
+    { action: 'release', target_app_version: 5, strategy: 'active_patch', confirm: true },
+  );
+  assert.deepEqual(
+    buildRollbackBody({
+      action: 'rollback',
+      targetVersion: 2,
+      strategy: 'pause_resume',
+      confirm: true,
+      activePatchVerified: false,
+      stagingTested: false,
+      currentAppVersion: 3,
+    }),
+    { action: 'rollback', target_app_version: 2, strategy: 'pause_resume', confirm: true },
+  );
+  assert.deepEqual(buildRollbackBody({ targetVersion: 2, confirm: true }), {
+    action: 'rollback',
+    target_app_version: 2,
+    strategy: 'pause_resume',
+    confirm: true,
+  });
+  assert.equal(buildReleaseBody({ targetVersion: 4, confirm: false }).confirm, false);
+
+  for (const [startHookMode, ticketToolMode] of [
+    ['off', 'on'],
+    ['lite', 'lite'],
+    ['full', 'on'],
+    ['full', 'lite'],
+  ]) {
+    assert.deepEqual(buildAgentModesBody({ startHookMode, ticketToolMode }), {
+      start_hook_mode: startHookMode,
+      ticket_tool_mode: ticketToolMode,
+    });
+  }
+  assert.deepEqual(
+    buildAgentModesBody({ start_hook_mode: 'lite', ticket_tool_mode: 'on' }),
+    { start_hook_mode: 'lite', ticket_tool_mode: 'on' },
+  );
+  for (const bad of [
+    null,
+    undefined,
+    {},
+    { startHookMode: 'on', ticketToolMode: 'on' },
+    { startHookMode: 'off', ticketToolMode: 'off' },
+    { startHookMode: 'full', ticketToolMode: 'full' },
+    { startHookMode: '', ticketToolMode: 'on' },
+  ]) {
+    assert.equal(buildAgentModesBody(bad), null, JSON.stringify(bad));
   }
 });

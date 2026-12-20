@@ -665,7 +665,12 @@ test('Tickets page reads tickets, profiles and manager-only deactivation alerts 
   );
   assert.ok(source.includes('assignee_deactivated'));
   assert.ok(source.includes("select('id, full_name, role, active')"));
-  assert.match(source, /\.from\('tickets'\)[\s\S]{0,800}\.limit\(500\)/);
+  assert.ok(source.includes("from '../../lib/paging.mjs'"));
+  assert.match(
+    source,
+    /fetchAllRows\(\(\) =>\s*client\s*\.from\('tickets'\)[\s\S]{0,900}\.order\('created_at', \{ ascending: false \}\)\s*\.order\('id', \{ ascending: true \}\)/,
+  );
+  assert.ok(!/\.from\('tickets'\)[\s\S]{0,900}\.limit\(500\)/.test(source));
   assert.match(source, /\.from\('notifications'\)[\s\S]{0,500}\.limit\(20\)/);
   for (const column of [
     'id',

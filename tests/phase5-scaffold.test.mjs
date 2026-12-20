@@ -21,6 +21,7 @@ import {
   createSessionGuard,
 } from '../src/lib/session.mjs';
 import { invokeDashboardFunction } from '../src/lib/edge-client.mjs';
+import { fetchAllRows, DEFAULT_PAGE_SIZE, MAX_PAGES } from '../src/lib/paging.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -1155,6 +1156,96 @@ test('Today page renders loading, error/Retry, empty and low-balance/SLA conditi
   // Error state is generic, never raw error text.
   assert.ok(source.includes('Could not load Today. Please try again.'));
   assert.ok(!source.includes('error.message'));
+});
+
+test('fetchAllRows pages until a short page, advances ranges and guards invalid or endless queries', async () => {
+  assert.equal(DEFAULT_PAGE_SIZE, 500);
+  assert.equal(MAX_PAGES, 1000);
+
+  const ranges = [];
+  const pages = [[1, 2], [3, 4], [5]];
+  let pageIndex = 0;
+  let builderCalls = 0;
+  const result = await fetchAllRows(
+    () => {
+      builderCalls += 1;
+      const page = pages[pageIndex] ?? [];
+      pageIndex += 1;
+      return {
+        async range(from, to) {
+          ranges.push([from, to]);
+          return { data: page, error: null };
+        },
+      };
+    },
+    { pageSize: 2 },
+  );
+  assert.deepEqual(result, { data: [1, 2, 3, 4, 5], error: null });
+  assert.equal(builderCalls, 3);
+  assert.deepEqual(ranges, [[0, 1], [2, 3], [4, 5]]);
+
+  assert.deepEqual(await fetchAllRows(null), { data: [], error: 'invalid_query' });
+  assert.deepEqual(
+    await fetchAllRows(() => {
+      throw new Error('boom');
+    }),
+    { data: [], error: 'invalid_query' },
+  );
+  assert.deepEqual(await fetchAllRows(() => ({})), { data: [], error: 'invalid_query' });
+  assert.deepEqual(
+    await fetchAllRows(() => ({
+      async range() {
+        throw new Error('network');
+      },
+    })),
+    { data: [], error: 'query_failed' },
+  );
+  assert.deepEqual(
+    await fetchAllRows(() => ({
+      async range() {
+        return { data: [], error: { code: 'rls' } };
+      },
+    })),
+    { data: [], error: { code: 'rls' } },
+  );
+
+  const endlessRanges = [];
+  const endless = await fetchAllRows(
+    () => ({
+      async range(from, to) {
+        endlessRanges.push([from, to]);
+        return { data: [from], error: null };
+      },
+    }),
+    { pageSize: 1, maxPages: 3 },
+  );
+  assert.deepEqual(endless, { data: [], error: 'pagination_limit_exceeded' });
+  assert.deepEqual(endlessRanges, [[0, 0], [1, 1], [2, 2]]);
+});
+
+test('Today, Tickets and Call pages use complete range paging without hard .limit truncation', () => {
+  for (const file of [
+    'src/app/page.jsx',
+    'src/app/tickets/page.jsx',
+    'src/app/call/page.jsx',
+  ]) {
+    const source = read(file);
+    assert.ok(source.includes('fetchAllRows'), `${file} must use fetchAllRows paging`);
+    assert.ok(source.includes('from \'../lib/paging.mjs\'') || source.includes('from \'../../lib/paging.mjs\''), `${file} must import paging.mjs`);
+    assert.ok(!source.includes('.limit(1000)'), `${file} must not truncate with .limit(1000)`);
+    assert.ok(!source.includes('.limit(500)'), `${file} must not truncate with .limit(500)`);
+  }
+  const tickets = read('src/app/tickets/page.jsx');
+  assert.match(tickets, /fetchAllRows\(\(\) =>\s*client\s*\.from\('tickets'\)/);
+  const today = read('src/app/page.jsx');
+  assert.match(today, /fetchAllRows\(\(\) =>\s*client\s*\.from\('v_calls_masked'\)/);
+  const call = read('src/app/call/page.jsx');
+  assert.match(call, /fetchAllRows\(\(\) =>\s*client\s*\.from\('catalog_items'\)/);
+  const paging = read('src/lib/paging.mjs');
+  assert.ok(!paging.includes('console.'));
+  assert.ok(!paging.includes('process.env'));
+  assert.ok(!paging.includes('@supabase'));
+  assert.ok(!paging.includes('fetch('));
 });
 
 test('Today page separates initial loading from background Realtime refresh', () => {

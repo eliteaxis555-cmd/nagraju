@@ -999,6 +999,10 @@ test('Call page loads masked row/ticket/catalog, renders blocks and guards state
   assert.ok(source.includes('invokeDashboardFunction'));
   assert.ok(source.includes('formatIst('));
   assert.ok(source.includes('comparisonSummary'));
+  assert.ok(source.includes('fetchAllRows'));
+  assert.ok(source.includes("from '../../lib/paging.mjs'"));
+  assert.ok(!source.includes('.limit(500)'));
+  assert.match(source, /fetchAllRows\(\(\) =>\s*client\s*\.from\('catalog_items'\)/);
   assert.ok(source.includes('formatExtractedAnswers'));
   assert.ok(source.includes('formatTranscriptTurns'));
   assert.ok(source.includes('buildRecordingRequest('));

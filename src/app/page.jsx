@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useDashboardSession } from '../lib/session-context.jsx';
 import { buildTodayViewModel } from '../lib/today.mjs';
 import { formatIst } from '../lib/ist.mjs';
+import { fetchAllRows } from '../lib/paging.mjs';
 import { useLiveRefresh } from '../lib/use-live-refresh.mjs';
 
 const rupeeFormatter = new Intl.NumberFormat('en-IN');
@@ -156,25 +157,31 @@ export default function TodayPage() {
       const now = new Date();
       const cutoffIso = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString();
       const [ticketsRes, callsRes, followupsRes, walletRes, settingsRes] = await Promise.all([
-        client
-          .from('tickets')
-          .select('id, number, type, priority, status, summary, due_at, created_at, updated_at')
-          .in('status', ['open', 'in_progress', 'waiting_customer'])
-          .order('created_at', { ascending: true })
-          .limit(500),
-        client
-          .from('v_calls_masked')
-          .select('id, contact_id, direction, started_at, sentiment, review_flags, outcome, transferred, transfer_answered, unanswered_question, visit_planned, visit_branch, visit_time_text, summary')
-          .gte('started_at', cutoffIso)
-          .order('started_at', { ascending: false })
-          .limit(1000),
-        client
-          .from('v_followups_masked')
-          .select('id, contact_id, ticket_id, kind, status, mode, requested_text, due_at, created_at')
-          .in('kind', ['callback', 'missed_call'])
-          .in('status', ['scheduled', 'needs_review'])
-          .order('created_at', { ascending: false })
-          .limit(500),
+        fetchAllRows(() =>
+          client
+            .from('tickets')
+            .select('id, number, type, priority, status, summary, due_at, created_at, updated_at')
+            .in('status', ['open', 'in_progress', 'waiting_customer'])
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true }),
+        ),
+        fetchAllRows(() =>
+          client
+            .from('v_calls_masked')
+            .select('id, contact_id, direction, started_at, sentiment, review_flags, outcome, transferred, transfer_answered, unanswered_question, visit_planned, visit_branch, visit_time_text, summary')
+            .gte('started_at', cutoffIso)
+            .order('started_at', { ascending: false })
+            .order('id', { ascending: true }),
+        ),
+        fetchAllRows(() =>
+          client
+            .from('v_followups_masked')
+            .select('id, contact_id, ticket_id, kind, status, mode, requested_text, due_at, created_at')
+            .in('kind', ['callback', 'missed_call'])
+            .in('status', ['scheduled', 'needs_review'])
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true }),
+        ),
         client.from('v_wallet').select('balance').maybeSingle(),
         client.from('settings').select('sla_hours, low_balance_amount').eq('id', 1).maybeSingle(),
       ]);

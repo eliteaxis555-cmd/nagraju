@@ -5,6 +5,7 @@ import { useDashboardSession } from '../../lib/session-context.jsx';
 import { can } from '../../lib/session.mjs';
 import { invokeDashboardFunction } from '../../lib/edge-client.mjs';
 import { formatIst } from '../../lib/ist.mjs';
+import { fetchAllRows } from '../../lib/paging.mjs';
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
 import {
   TICKET_TYPES,
@@ -299,13 +300,15 @@ export default function TicketsPage() {
     }
     setError(null);
     try {
-      const ticketsQuery = client
-        .from('tickets')
-        .select(
-          'id, number, type, priority, status, summary, details, source, assigned_to, due_at, first_response_at, resolved_at, outcome, resolution_note, repeat_count, created_at, updated_at, contact_id',
-        )
-        .order('created_at', { ascending: false })
-        .limit(500);
+      const ticketsQuery = fetchAllRows(() =>
+        client
+          .from('tickets')
+          .select(
+            'id, number, type, priority, status, summary, details, source, assigned_to, due_at, first_response_at, resolved_at, outcome, resolution_note, repeat_count, created_at, updated_at, contact_id',
+          )
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true }),
+      );
       const profilesQuery = client
         .from('profiles')
         .select('id, full_name, role, active')

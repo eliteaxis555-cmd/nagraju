@@ -16,6 +16,7 @@ import {
   buildRecordingRequest,
 } from '../../lib/calls.mjs';
 import { comparisonSummary } from '../../lib/quoted-compare.mjs';
+import { fetchAllRows } from '../../lib/paging.mjs';
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
 
 // Call page: on-demand audio streams through the recording-stream Edge
@@ -104,13 +105,15 @@ function CallView() {
               .eq('id', callData.ticket_id)
               .maybeSingle()
           : Promise.resolve({ data: null, error: null }),
-        client
-          .from('catalog_items')
-          .select(
-            'id, category, brand, series, price, price_unit, price_approx, recommended, on_request, notes, needs_confirmation, active',
-          )
-          .order('category', { ascending: true })
-          .limit(500),
+        fetchAllRows(() =>
+          client
+            .from('catalog_items')
+            .select(
+              'id, category, brand, series, price, price_unit, price_approx, recommended, on_request, notes, needs_confirmation, active',
+            )
+            .order('category', { ascending: true })
+            .order('id', { ascending: true }),
+        ),
       ]);
       if (seq !== requestSeqRef.current) return;
 

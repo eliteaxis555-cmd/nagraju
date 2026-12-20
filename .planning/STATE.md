@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 04
-current_phase_name: Live Ticket Tool, Hook Shell & Call-Path Safety
+current_phase: 05
+current_phase_name: Dashboard Reads — Today, Calls, Contacts & Tickets
 status: executing
-stopped_at: "Phase 3 closed 2026-12-19 (verifier passed 5/5 criteria, 21/21 reqs; review 12/12 fixed; hosted checkpoint 29/29 pass); Phase 4 executing (04-01 live ticket tool in progress; 04-02/04-03 parallel next; 04-04 runbook/checkpoint); Phase 2 code complete at manual telephony checkpoint"
-last_updated: "2026-12-19T10:35:00.000Z"
-last_activity: 2026-12-19
-last_activity_desc: Phase 3 closed (verified); Phase 4 autonomous execution in progress
-state_head: "7be09ba"
+stopped_at: "Phase 4 closed 2026-12-20 (4/4 plans, verifier passed code/local + hosted-endpoint level, review 7/7 fixed, 121/121 Phase 4 tests, hosted checkpoint 18 pass / 13 BLOCKED manual items); Phase 5 9 plans + UI-SPEC drafted, plan-checker NEEDS_REVISION (2 blockers + warnings) returned to planner, execution pending; Phase 2 code complete at manual telephony checkpoint"
+last_updated: "2026-12-20T10:30:00.000Z"
+last_activity: 2026-12-20
+last_activity_desc: Phase 4 closed (verified; 13 manual blocked items tracked); Phase 5 planning revision in progress
+state_head: "28b0854"
 progress:
   total_phases: 9
-  completed_phases: 2
-  total_plans: 16
-  completed_plans: 11
-  percent: 22
+  completed_phases: 3
+  total_plans: 25
+  completed_plans: 15
+  percent: 33
 ---
 
 # Project State
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-17)
 
 **Core value:** Every inbound call is answered, correctly understood, and turned into either a right answer or a staff action — with nothing invented, nothing lost, and no server to babysit.
-**Current focus:** Phase 04 — Live Ticket Tool, Hook Shell & Call-Path Safety
+**Current focus:** Phase 05 — Dashboard Reads — Today, Calls, Contacts & Tickets
 
 ## Current Position
 
-Phase: 04 (Live Ticket Tool, Hook Shell & Call-Path Safety) — EXECUTING AUTONOMOUSLY
-Plan: 04-01 in progress (live ticket tool + migration 012); 04-02 + 04-03 parallel next; 04-04 runbook/checkpoint; final verify/review after
-Status: Phase 3 CLOSED 2026-12-19 (4/4 plans, verifier passed 5/5 criteria & 21/21 requirements, 116/116 Phase 3 tests, review 12/12 fixed, hosted checkpoint 29/29 pass on non-production test project; synthetic fixture rows cleaned to seed baseline); Phase 2 code complete 3/4 plans at manual Vobiz/number/test-call checkpoint; Phase 1 closed
-Last activity: 2026-12-19 — Phase 3 verified & closed; Phase 4 plans committed (`a5d3e28`) & execution started; Sarvam stored webhook config rotated to `ai-inbound--31666032-3218` (docs/STATE updated `21d8f7f`); Phase 4 hosted steps will be executed by orchestrator on test project (012 + verification SQL + deploys + probes)
+Phase: 05 (Dashboard Reads — Today, Calls, Contacts & Tickets) — PLANNING REVISION / EXECUTION NEXT
+Plan: 9 plans (`05-01`..`05-09`) + `05-UI-SPEC.md` drafted; plan-checker returned NEEDS_REVISION (2 blockers in 05-01: supabase-js v2 getSession token shape + zero-dep test import; plus warnings on build gate, quote comparison scope, recording prerequisites, fixture cleanup, auth-lock guard, state-agnostic runbook tests); planner revision running now; execution waves planned 05-01/05-02 → 05-03/05-04/05-05 → 05-06/05-07/05-08 → 05-09
+Status: Phase 4 CLOSED 2026-12-20 (4/4 plans, verifier passed code/local + hosted-endpoint level, 0 code gaps, review 7/7 fixed `32ad68f`/`8408b1f`/`d57271a`/`52efc2a`/`1e49270`, 121/121 Phase 4 tests + 376/376 full suite, hosted `011`/`012`/`phase4_verification.sql` re-applied HTTP 201, `live-call` v10 + `keep-warm` v1 deployed, strict probes exit 0; hosted Step 8 18 pass / 13 BLOCKED manual items: 2 LIVE-03 audits + 2 agent version commits blocked on Sarvam console `x-tool-secret` credential selection, 9 P4 real-phone calls blocked on missing Phase 2 Vobiz number/deployment + uncommitted Step 5 versions; P4-10 keep-warm probe pass; keep-warm pg_cron schedule carried to Phase 8 JOB-10; `versions.json` slots pending/null). Phase 3 CLOSED 2026-12-19 (verifier passed 5/5 criteria & 21/21 requirements, 116/116 tests, review 12/12 fixed, hosted 29/29 pass). Phase 2 code complete 3/4 plans at manual Vobiz/number/test-call checkpoint; Phase 1 closed
+Last activity: 2026-12-20 — Phase 4 closed (verified; 13 manual blocked items tracked); Phase 5 plan-checker + planner revision in progress; held hosted test project `wbuqyyyucicobxygadfq` baseline plus synthetic probe rows (2 tool tickets T-0045/T-0046, 2 tool_requests, 1 linked synthetic call); stored webhook config rotated to `ai-inbound--31666032-3218`
 Phase 1 (Day-0 Setup, Secure Schema & Seed Foundation): CLOSED 2026-12-18 — 4/4 plans, 57/57 local tests green, code review 0 critical / 8 warnings fixed, security threats_open 0 (T-1-13 closed 2026-12-19: stored webhook config `ai-inbound--31666032-3218` + Edge secret `SARVAM_WEBHOOK_SIGNING_SECRET` stored). Open manual/vendor items (Vobiz wiring, usage alerts, §21 client answers, production Mumbai project) are tracked in docs/runbook-phase1.md Step 3 and 01-VERIFICATION.md; SQL migrations 001-009 are FROZEN (no further edits).
 
 Progress: [█░░░░░░░░░] 11%

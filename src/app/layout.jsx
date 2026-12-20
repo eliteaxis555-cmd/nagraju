@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { DashboardSessionProvider, useDashboardSession } from '../lib/session-context.jsx';
+import { isManagerOrAdmin } from '../lib/admin-capabilities.mjs';
 import './globals.css';
 
 const NAV_ITEMS = [
@@ -11,7 +12,18 @@ const NAV_ITEMS = [
   { href: '/calls', label: 'Calls' },
   { href: '/contacts', label: 'Contacts' },
   { href: '/tickets', label: 'Tickets' },
+  { href: '/catalog', label: 'Catalog' },
+  { href: '/branches', label: 'Branches' },
+  { href: '/staff-hours', label: 'Staff & hours' },
+  { href: '/agent', label: 'Agent' },
 ];
+
+const MANAGER_NAV_ITEMS = [
+  { href: '/publish', label: 'Publish' },
+  { href: '/settings', label: 'Settings' },
+];
+
+const MOBILE_NAV_HREFS = ['/', '/calls', '/contacts', '/tickets'];
 
 function normalisePath(pathname) {
   if (typeof pathname !== 'string' || pathname.length === 0) return '/';
@@ -51,6 +63,54 @@ const ICON_PATHS = {
       <path d="M9 10h6" />
       <path d="M9 14h6" />
       <path d="M9 18h4" />
+    </>
+  ),
+  catalog: (
+    <>
+      <path d="M21 8 12 3 3 8v8l9 5 9-5V8Z" />
+      <path d="m3 8 9 5 9-5" />
+      <path d="M12 13v8" />
+    </>
+  ),
+  branches: (
+    <>
+      <path d="M12 21s-6-5.1-6-10a6 6 0 1 1 12 0c0 4.9-6 10-6 10Z" />
+      <circle cx="12" cy="11" r="2.5" />
+    </>
+  ),
+  'staff & hours': (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  agent: (
+    <>
+      <rect x="4" y="8" width="16" height="12" rx="2" />
+      <path d="M12 8V4" />
+      <circle cx="12" cy="3" r="1" />
+      <path d="M9 13h.01" />
+      <path d="M15 13h.01" />
+    </>
+  ),
+  publish: (
+    <>
+      <path d="M12 16V4" />
+      <path d="m7 9 5-5 5 5" />
+      <path d="M4 20h16" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M4 6h6" />
+      <path d="M14 6h6" />
+      <path d="M4 12h10" />
+      <path d="M18 12h2" />
+      <path d="M4 18h4" />
+      <path d="M12 18h8" />
+      <circle cx="12" cy="6" r="2" />
+      <circle cx="16" cy="12" r="2" />
+      <circle cx="10" cy="18" r="2" />
     </>
   ),
   menu: (
@@ -132,7 +192,11 @@ function Shell({ children }) {
 
   const displayName = (profile && profile.full_name) || 'Staff';
   const role = (profile && profile.role) || 'viewer';
-  const pageTitle = NAV_ITEMS.find((item) => isActivePath(currentPath, item.href))?.label || 'Operations';
+  const navItems = isManagerOrAdmin(role)
+    ? [...NAV_ITEMS, ...MANAGER_NAV_ITEMS]
+    : NAV_ITEMS;
+  const mobileNavItems = navItems.filter((item) => MOBILE_NAV_HREFS.includes(item.href));
+  const pageTitle = navItems.find((item) => isActivePath(currentPath, item.href))?.label || 'Operations';
 
   const closeMenu = () => {
     setMenuOpen(false);
@@ -169,7 +233,7 @@ function Shell({ children }) {
             Close navigation
           </button>
           <nav id="primary-navigation" aria-label="Primary" className="nav-links">
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const active = isActivePath(currentPath, item.href);
               return (
                 <Link
@@ -228,7 +292,7 @@ function Shell({ children }) {
         </div>
       </div>
       <nav className="mobile-bottom-nav" aria-label="Primary mobile navigation">
-        {NAV_ITEMS.map((item) => {
+        {mobileNavItems.map((item) => {
           const active = isActivePath(currentPath, item.href);
           return (
             <Link

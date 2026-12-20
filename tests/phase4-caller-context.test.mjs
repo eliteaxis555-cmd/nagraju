@@ -269,12 +269,36 @@ test('4. computeBusinessStatus supports overnight windows and IST day boundaries
   const fri_0200 = Date.parse('2026-12-17T20:30:00Z'); // Friday 02:00 IST
   const fri_1200 = Date.parse('2026-12-18T06:30:00Z'); // Friday 12:00 IST
   const sat_0100 = Date.parse('2026-12-18T19:30:00Z'); // Saturday 01:00 IST
+  const sat_0300 = Date.parse('2026-12-18T21:30:00Z'); // Saturday 03:00 IST
   assert.equal(computeBusinessStatus(overnight, [], fri_2300), 'open');
-  assert.equal(computeBusinessStatus(overnight, [], fri_0100), 'open');
+  // The post-midnight half belongs to the day that STARTED the shift:
+  // Friday 01:00 needs Thursday's row (none) -> closed, not open.
+  assert.equal(computeBusinessStatus(overnight, [], fri_0100), 'closed');
   assert.equal(computeBusinessStatus(overnight, [], fri_0200), 'closed');
   assert.equal(computeBusinessStatus(overnight, [], fri_1200), 'closed');
-  // Saturday has no row -> unknown
-  assert.equal(computeBusinessStatus(overnight, [], sat_0100), 'unknown');
+  // Friday 22:00->02:00 continues into Saturday 00:00-02:00.
+  assert.equal(computeBusinessStatus(overnight, [], sat_0100), 'open');
+  // After the overnight close, Saturday has no row -> unknown.
+  assert.equal(computeBusinessStatus(overnight, [], sat_0300), 'unknown');
+
+  // Sunday -> Monday week boundary and closed-today precedence: an overnight
+  // continuation from Sunday is open Monday 01:00 even when Monday's own row
+  // is marked closed.
+  const sundayOvernight = [
+    { day_of_week: 0, open_time: '22:00:00', close_time: '02:00:00', closed: false },
+  ];
+  const sun_2300 = Date.parse('2026-12-20T17:30:00Z'); // Sunday 23:00 IST
+  const mon_0100 = Date.parse('2026-12-20T19:30:00Z'); // Monday 01:00 IST
+  const mon_1200 = Date.parse('2026-12-21T06:30:00Z'); // Monday 12:00 IST
+  assert.equal(computeBusinessStatus(sundayOvernight, [], sun_2300), 'open');
+  assert.equal(computeBusinessStatus(sundayOvernight, [], mon_0100), 'open');
+  assert.equal(computeBusinessStatus(sundayOvernight, [], mon_1200), 'unknown');
+  const closedMonday = [
+    ...sundayOvernight,
+    { day_of_week: 1, open_time: '09:00:00', close_time: '18:00:00', closed: true },
+  ];
+  assert.equal(computeBusinessStatus(closedMonday, [], mon_0100), 'open');
+  assert.equal(computeBusinessStatus(closedMonday, [], mon_1200), 'closed');
 
   // IST midnight boundary: 18:29:59Z is 23:59:59 IST on the 18th,
   // 18:30:00Z is 00:00 IST on the 19th.
@@ -399,6 +423,24 @@ test('6. selectRotaTransfer ignores inactive/invalid rows, supports overnight an
   assert.deepEqual(selectRotaTransfer(overnightBundle, now, 'open'), {
     available: 'yes',
     number: TRANSFER_PHONE,
+  });
+  // Overnight shift listed on Friday ([5]) continues into Saturday 00:00-02:00.
+  const sat_0100 = Date.parse('2026-12-18T19:30:00Z'); // Saturday 01:00 IST
+  const sat_0200 = Date.parse('2026-12-18T20:30:00Z'); // Saturday 02:00 IST
+  const fri_0100 = Date.parse('2026-12-17T19:30:00Z'); // Friday 01:00 IST
+  assert.deepEqual(selectRotaTransfer(overnightBundle, sat_0100, 'open'), {
+    available: 'yes',
+    number: TRANSFER_PHONE,
+  });
+  // To is exclusive.
+  assert.deepEqual(selectRotaTransfer(overnightBundle, sat_0200, 'open'), {
+    available: 'no',
+    number: '',
+  });
+  // Friday 01:00 belongs to Thursday's shift, not Friday's.
+  assert.deepEqual(selectRotaTransfer(overnightBundle, fri_0100, 'open'), {
+    available: 'no',
+    number: '',
   });
 
   // inactive and invalid-phone rows ignored

@@ -177,7 +177,13 @@ function isHolidayDate(holidays: unknown, istDate: string): boolean {
   return false;
 }
 
-function minutesWithinWindow(
+/**
+ * Match the same-day portion of a window: normal windows (from < to) cover
+ * [from, to), while an overnight window (from > to) covers only its
+ * pre-midnight portion [from, 24:00) on its start day. The post-midnight
+ * portion belongs to the previous day's row (see isOvernightContinuation).
+ */
+function isOpenOnStartDay(
   minutes: number,
   fromMinutes: number,
   toMinutes: number,
@@ -186,8 +192,19 @@ function minutesWithinWindow(
   if (fromMinutes < toMinutes) {
     return minutes >= fromMinutes && minutes < toMinutes;
   }
-  // Overnight window: from inclusive, to exclusive.
-  return minutes >= fromMinutes || minutes < toMinutes;
+  return minutes >= fromMinutes;
+}
+
+/**
+ * Match the post-midnight continuation [00:00, to) of an overnight window
+ * (from > to) whose start day was the previous IST calendar day.
+ */
+function isOvernightContinuation(
+  minutes: number,
+  fromMinutes: number,
+  toMinutes: number,
+): boolean {
+  return fromMinutes > toMinutes && minutes < toMinutes;
 }
 
 /**
@@ -208,12 +225,28 @@ export function computeBusinessStatus(
   if (isHolidayDate(holidays, parts.date)) return 'holiday';
 
   let today: Record<string, unknown> | null = null;
+  let previous: Record<string, unknown> | null = null;
+  const previousDayOfWeek = (parts.dayOfWeek + 6) % 7;
   for (const row of hourRows) {
-    if (parseInteger(row.day_of_week) === parts.dayOfWeek) {
-      today = row;
-      break;
+    const day = parseInteger(row.day_of_week);
+    if (day === parts.dayOfWeek && today === null) today = row;
+    if (day === previousDayOfWeek && previous === null) previous = row;
+  }
+
+  // An overnight window belongs to its start day: its post-midnight portion
+  // is evaluated from yesterday's row before today's row is considered.
+  if (previous !== null && previous.closed !== true) {
+    const prevOpen = parseTimeToMinutes(previous.open_time);
+    const prevClose = parseTimeToMinutes(previous.close_time);
+    if (
+      prevOpen !== null &&
+      prevClose !== null &&
+      isOvernightContinuation(parts.minutes, prevOpen, prevClose)
+    ) {
+      return 'open';
     }
   }
+
   if (today === null) return 'unknown';
   if (today.closed === true) return 'closed';
 
@@ -221,7 +254,7 @@ export function computeBusinessStatus(
   const closeMinutes = parseTimeToMinutes(today.close_time);
   if (openMinutes === null || closeMinutes === null) return 'unknown';
   if (openMinutes === closeMinutes) return 'closed';
-  return minutesWithinWindow(parts.minutes, openMinutes, closeMinutes)
+  return isOpenOnStartDay(parts.minutes, openMinutes, closeMinutes)
     ? 'open'
     : 'closed';
 }
@@ -251,16 +284,36 @@ export function selectRotaTransfer(
   const parts = istPartsFromEpochMs(nowMs);
 
   let best: { rank: number; name: string; phone: string } | null = null;
+  const previousDayOfWeek = (parts.dayOfWeek + 6) % 7;
   for (const row of objectRows(safeBundle.staff_directory)) {
     if (row.active === false) continue;
     if (!Array.isArray(row.days)) continue;
-    const coversDay = row.days.some((day) => parseInteger(day) === parts.dayOfWeek);
-    if (!coversDay) continue;
+    const parsedDays: number[] = [];
+    for (const day of row.days) {
+      const value = parseInteger(day);
+      if (value !== null) parsedDays.push(value);
+    }
 
     const fromMinutes = parseTimeToMinutes(row.from_time);
     const toMinutes = parseTimeToMinutes(row.to_time);
-    if (fromMinutes === null || toMinutes === null) continue;
-    if (!minutesWithinWindow(parts.minutes, fromMinutes, toMinutes)) continue;
+    if (fromMinutes === null || toMinutes === null || fromMinutes === toMinutes) continue;
+
+    // Shift `days` are start days. A normal window matches its start day;
+    // an overnight window matches its start day before midnight and the day
+    // after its start day after midnight.
+    let covers = false;
+    if (fromMinutes < toMinutes) {
+      covers =
+        parsedDays.includes(parts.dayOfWeek) &&
+        isOpenOnStartDay(parts.minutes, fromMinutes, toMinutes);
+    } else {
+      covers =
+        (parsedDays.includes(parts.dayOfWeek) &&
+          isOpenOnStartDay(parts.minutes, fromMinutes, toMinutes)) ||
+        (parsedDays.includes(previousDayOfWeek) &&
+          isOvernightContinuation(parts.minutes, fromMinutes, toMinutes));
+    }
+    if (!covers) continue;
 
     const phone = normalisePhoneE164(row.phone_e164);
     if (phone === null) continue;

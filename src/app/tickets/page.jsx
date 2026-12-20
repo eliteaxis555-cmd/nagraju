@@ -384,18 +384,24 @@ export default function TicketsPage() {
   return (
     <main className="page">
       <header className="page-head">
-        <div className="row">
-          <h1>Tickets</h1>
-          {profile ? (
-            <span className="pill pill-cold">
-              {profile.full_name || 'Staff'} ({profile.role})
-            </span>
-          ) : null}
+        <div className="page-head-row">
+          <div>
+            <h1>Tickets</h1>
+            <p className="page-subtitle">Move each request through the agreed status flow.</p>
+          </div>
+          <div className="row">
+            {profile ? (
+              <span className="role-badge">
+                {profile.role === 'viewer' ? 'Viewer · read-only' : profile.role}
+              </span>
+            ) : null}
+            <span className="pill pill-cold">{tickets.length} total</span>
+          </div>
         </div>
-        <p className="muted">Times shown in IST.</p>
+        <p className="muted small">Times shown in IST.</p>
       </header>
 
-      <div className="card stack">
+      <div className="filter-toolbar">
         <div className="row wrap">
           <div className="field">
             <label className="label" htmlFor="ticket-type-filter">
@@ -415,10 +421,10 @@ export default function TicketsPage() {
               ))}
             </select>
           </div>
-          <div className="row" role="group" aria-label="Ticket view">
+          <div className="segmented" role="group" aria-label="Ticket view">
             <button
               type="button"
-              className={view === 'board' ? 'btn btn-primary' : 'btn'}
+              className="btn"
               aria-pressed={view === 'board'}
               onClick={() => setView('board')}
             >
@@ -426,7 +432,7 @@ export default function TicketsPage() {
             </button>
             <button
               type="button"
-              className={view === 'list' ? 'btn btn-primary' : 'btn'}
+              className="btn"
               aria-pressed={view === 'list'}
               onClick={() => setView('list')}
             >
@@ -482,12 +488,12 @@ export default function TicketsPage() {
               {typeFilter ? 'No tickets of this type.' : 'No tickets yet.'}
             </p>
           ) : view === 'board' ? (
-            <div className="grid-3">
+            <div className="ticket-board grid-3">
               {columns.map((column) => (
                 <section
                   key={column.status}
                   aria-labelledby={`ticket-column-${column.status}`}
-                  className="stack"
+                  className="ticket-column stack"
                 >
                   <h2 id={`ticket-column-${column.status}`} className="section-title">
                     {statusLabel(column.status)}{' '}
@@ -514,7 +520,7 @@ export default function TicketsPage() {
               ))}
             </div>
           ) : (
-            <div className="table-wrap">
+            <div className="table-wrap" tabIndex={0} aria-label="Scrollable tickets table">
               <table className="table">
                 <thead>
                   <tr>

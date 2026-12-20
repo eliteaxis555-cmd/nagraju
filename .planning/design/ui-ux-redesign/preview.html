@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Harbour — AI Inbound Call Dashboard UI Preview</title>
+  <link rel="stylesheet" href="./globals-redesign.css">
+  <style>
+    /* Preview-only composition; production component styles live in globals-redesign.css. */
+    body { background: #e9eef5; }
+    .preview-intro { max-width: 1440px; margin: 0 auto; padding: 28px 32px 8px; }
+    .preview-intro h1 { font-size: 24px; }
+    .preview-intro p { margin-top: 6px; color: #536174; }
+    .preview-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 24px 0 10px; }
+    .preview-label h2 { font-size: 13px; letter-spacing: .02em; text-transform: uppercase; }
+    .preview-label span { color: #536174; font-size: 11px; }
+    .mock-window { overflow: hidden; max-width: 1440px; min-height: 610px; margin: 0 auto 34px; border: 1px solid #d8e0ea; border-radius: 12px; background: #f3f6fa; box-shadow: 0 14px 44px rgb(23 36 58 / 9%); }
+    .mock-frame { display: grid; min-height: 610px; grid-template-columns: 220px minmax(0, 1fr); }
+    .mock-sidebar { display: flex; flex-direction: column; gap: 22px; padding: 18px 12px; border-right: 1px solid #d8e0ea; background: #fff; }
+    .mock-sidebar .nav-links { margin-top: 0; }
+    .mock-sidebar .nav-link { min-height: 36px; font-size: 12px; }
+    .mock-sidebar .brand-lockup { padding: 0 5px; font-size: 12px; }
+    .mock-sidebar .brand-mark { width: 32px; height: 32px; flex-basis: 32px; }
+    .mock-sidebar .sidebar-footer { margin-top: auto; }
+    .mock-main { min-width: 0; }
+    .mock-main .app-topbar { position: static; min-height: 54px; padding: 0 24px; }
+    .mock-main .page { padding: 22px 24px 30px; gap: 16px; }
+    .mock-main .card { padding: 16px; }
+    .mock-main .today-list { gap: 0; }
+    .mock-main .today-item { padding: 11px 0; }
+    .mock-main .today-item:first-child { padding-top: 0; }
+    .today-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+    .today-layout .priority-wide { grid-column: 1 / -1; }
+    .mock-small { color: #536174; font-size: 11px; }
+    .call-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, .9fr); gap: 14px; align-items: start; }
+    .call-layout .stack { gap: 12px; }
+    .call-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .call-kpi { padding: 10px; border: 1px solid #d8e0ea; border-radius: 6px; background: #fafbfd; }
+    .call-kpi span { display: block; color: #536174; font-size: 10px; }
+    .call-kpi strong { display: block; margin-top: 3px; font-size: 12px; }
+    .call-log { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; font-size: 12px; }
+    .call-log time { color: #536174; font-family: var(--font-mono); font-size: 10px; }
+    .quote-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid #e8edf3; font-size: 12px; }
+    .quote-row:first-of-type { border-top: 0; }
+    .contact-header { display: flex; align-items: center; gap: 14px; }
+    .contact-header .avatar { width: 44px; height: 44px; flex-basis: 44px; font-size: 14px; }
+    .ticket-lane { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .ticket-lane .ticket-column { padding: 10px; }
+    .ticket-lane .ticket-card { padding: 12px; }
+    .login-window { display: grid; min-height: 610px; place-items: center; padding: 28px; background: radial-gradient(ellipse at 12% 8%, rgb(36 87 197 / 6%), transparent 35%), #f3f6fa; }
+    .login-window .login-card { box-shadow: 0 14px 44px rgb(23 36 58 / 8%); }
+    .phase6-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .catalog-row { display: grid; grid-template-columns: 1.2fr 1fr .7fr .8fr; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid #e8edf3; font-size: 11px; }
+    .catalog-row:first-of-type { border-top: 0; }
+    .preview-disclaimer { max-width: 1440px; margin: 0 auto; padding: 0 32px 40px; color: #536174; font-size: 12px; }
+    .preview-disclaimer strong { color: #17243a; }
+    @media (max-width: 820px) {
+      .preview-intro, .preview-disclaimer { padding-right: 16px; padding-left: 16px; }
+      .mock-window { margin-right: 8px; margin-left: 8px; border-radius: 8px; }
+      .mock-frame { display: block; min-height: 0; }
+      .mock-sidebar { display: none; }
+      .mock-main .app-topbar { padding: 0 14px; }
+      .mock-main .page { padding: 18px 14px 22px; }
+      .today-layout, .call-layout, .phase6-grid { grid-template-columns: minmax(0, 1fr); }
+      .today-layout .priority-wide { grid-column: auto; }
+      .ticket-lane { grid-template-columns: minmax(0, 1fr); }
+      .call-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ticket-lane .ticket-column { min-width: 0; }
+      .preview-label { margin-top: 20px; }
+    }
+    @media (max-width: 520px) {
+      .mock-main .app-topbar .topbar-meta { display: none; }
+      .mock-main .page { padding-bottom: 22px; }
+      .table-wrap { max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="preview-intro">
+    <span class="eyebrow">Product design direction · Harbour</span>
+    <h1>AI Inbound Call Dashboard</h1>
+    <p>Static design-system preview · synthetic sample content · light-first operations UI</p>
+  </header>
+
+  <div class="preview-content">
+    <section class="preview-label" style="max-width:1440px;margin-right:auto;margin-left:auto;padding:0 32px;">
+      <h2>01 · System tiles &amp; Today</h2><span>Desktop workspace · 1440px reference</span>
+    </section>
+    <section class="mock-window" id="today" aria-label="Today dashboard preview">
+      <div class="mock-frame">
+        <aside class="mock-sidebar">
+          <div class="brand-lockup"><span class="brand-mark">N</span><span>Inbound operations<span class="brand-caption">Call &amp; store desk</span></span></div>
+          <nav aria-label="Primary" class="nav-links">
+            <a class="nav-link nav-link-active" aria-current="page" href="#today"><span class="nav-icon">⌂</span>Today</a>
+            <a class="nav-link" href="#calls"><span class="nav-icon">◖</span>Calls</a>
+            <a class="nav-link" href="#contacts"><span class="nav-icon">◎</span>Contacts</a>
+            <a class="nav-link" href="#tickets"><span class="nav-icon">▤</span>Tickets</a>
+            <p class="nav-group-label">Manage</p>
+            <a class="nav-link" href="#phase6"><span class="nav-icon">▦</span>Catalog</a>
+            <a class="nav-link" href="#phase6"><span class="nav-icon">⌖</span>Branches</a>
+            <a class="nav-link" href="#phase6"><span class="nav-icon">◷</span>Staff &amp; hours</a>
+            <a class="nav-link" href="#phase6"><span class="nav-icon">◉</span>Agent</a>
+            <a class="nav-link" href="#phase6"><span class="nav-icon">↗</span>Publish</a>
+            <a class="nav-link" href="#phase6"><span class="nav-icon">⚙</span>Settings</a>
+          </nav>
+          <div class="sidebar-footer">
+            <div class="profile-chip"><span class="avatar">AR</span><span class="profile-chip-copy"><span class="profile-chip-name">Asha Rao</span><span class="profile-chip-meta">Manager</span></span></div>
+            <span class="mock-small">Times shown in IST</span>
+          </div>
+        </aside>
+        <div class="mock-main">
+          <header class="app-topbar">
+            <div class="topbar-context"><span class="topbar-title">Operations</span><span class="topbar-divider"></span><span class="topbar-meta">Vizag · Today</span></div>
+            <div class="topbar-actions"><span class="role-badge">Manager</span><span class="topbar-meta">20 Dec 2026 · IST</span><button class="btn btn-ghost btn-sm" type="button">Sign out</button></div>
+          </header>
+          <main class="page">
+            <header class="page-head">
+              <div class="page-head-row"><div><p class="eyebrow">Sunday · 20 December 2026</p><h1>Today</h1></div><div class="row"><span class="muted small">Prepaid wallet</span><strong class="numeric">₹4,850</strong></div></div>
+              <p class="page-subtitle">A clear view of the calls and follow-ups that need the team’s attention.</p>
+            </header>
+            <section class="kpi-grid" aria-label="Today overview">
+              <article class="stat-card"><span class="stat-card-label">Estimate requests</span><strong class="stat-card-value">3</strong><span class="stat-card-meta">Waiting for staff follow-up</span></article>
+              <article class="stat-card"><span class="stat-card-label">Complaints &amp; urgent</span><strong class="stat-card-value">2</strong><span class="stat-card-meta">1 urgent · 1 high priority</span><span class="stat-card-accent" style="background:#a92b27"></span></article>
+              <article class="stat-card"><span class="stat-card-label">Callbacks due</span><strong class="stat-card-value">4</strong><span class="stat-card-meta">Manual tasks · no auto-dial</span></article>
+              <article class="stat-card"><span class="stat-card-label">Missed &amp; lost calls</span><strong class="stat-card-value">1</strong><span class="stat-card-meta">Review and follow up</span></article>
+            </section>
+            <div class="today-layout">
+              <section class="card queue-card queue-card--warning priority-wide" aria-labelledby="estimates-title">
+                <div class="card-head"><div><h2 id="estimates-title" class="section-title">Estimate requests waiting <span class="count-badge">3</span></h2><p class="muted small">Active estimate tickets, highest priority first.</p></div><a href="#tickets">View tickets →</a></div>
+                <ul class="today-list">
+                  <li class="today-item"><div class="queue-item"><div><a class="queue-item-title" href="#tickets">T-0048 · House wiring estimate</a><p class="queue-item-meta">MVP Colony · 3 bedrooms + kitchen · estimate wanted</p></div><span class="pill pill-high">High</span></div></li>
+                  <li class="today-item"><div class="queue-item"><div><a class="queue-item-title" href="#tickets">T-0046 · New construction enquiry</a><p class="queue-item-meta">Gajuwaka · full electrical fitting · call received 10:42 IST</p></div><span class="pill pill-normal">Normal</span></div></li>
+                </ul>
+              </section>
+              <section class="card queue-card queue-card--danger" aria-labelledby="complaint-title">
+                <div class="card-head"><h2 id="complaint-title" class="section-title">Complaints &amp; urgent tickets <span class="count-badge">2</span></h2><a href="#tickets">Open board</a></div>
+                <ul class="today-list">
+                  <li class="today-item"><a class="queue-item-title" href="#tickets">T-0049 · Delivery follow-up</a><p class="queue-item-meta">Customer asks for an update on a pending delivery.</p><span class="pill pill-urgent">Urgent</span></li>
+                </ul>
+              </section>
+              <section class="card" aria-labelledby="callbacks-title">
+                <div class="card-head"><h2 id="callbacks-title" class="section-title">Callbacks due <span class="count-badge">4</span></h2><a href="#contacts">Open contacts</a></div>
+                <ul class="today-list">
+                  <li class="today-item"><a href="#contacts">Caller · +919000000012</a><p class="queue-item-meta">“Please call after 5 pm” · Manual · Due 16:30 IST</p></li>
+                  <li class="today-item"><a href="#contacts">Caller · +919000000027</a><p class="queue-item-meta">Requested product confirmation · Manual · No time set</p></li>
+                </ul>
+              </section>
+              <section class="card" aria-labelledby="visits-title">
+                <div class="card-head"><h2 id="visits-title" class="section-title">Planned visits <span class="count-badge">2</span></h2></div>
+                <ul class="today-list">
+                  <li class="today-item"><a class="queue-item-title" href="#calls">Call · 20 Dec 2026 10:18 IST</a><p class="queue-item-meta">Vizag Main · “Tomorrow afternoon”</p></li>
+                  <li class="today-item"><a class="queue-item-title" href="#calls">Call · 19 Dec 2026 16:02 IST</a><p class="queue-item-meta">Gajuwaka · “Saturday morning”</p></li>
+                </ul>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2 class="section-title">Flagged calls <span class="count-badge">1</span></h2><span class="pill pill-warm">Review</span></div>
+                <p><a href="#calls">Possible failed transfer · 20 Dec 2026 09:44 IST</a></p>
+                <p class="queue-item-meta">Caller rang again within 30 minutes. Please review before treating this as confirmed.</p>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2 class="section-title">Unanswered questions <span class="count-badge">1</span></h2></div>
+                <p class="queue-item-meta">“Do you have the 20A modular switch in white?”</p>
+                <a href="#calls">Review call →</a>
+              </section>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-label" style="max-width:1440px;margin-right:auto;margin-left:auto;padding:0 32px;">
+      <h2>02 · Calls list</h2><span>Filters, masked-view context, high-density table</span>
+    </section>
+    <section class="mock-window" id="calls" aria-label="Calls list preview">
+      <div class="mock-frame">
+        <aside class="mock-sidebar">
+          <div class="brand-lockup"><span class="brand-mark">N</span><span>Inbound operations<span class="brand-caption">Call &amp; store desk</span></span></div>
+          <nav aria-label="Primary" class="nav-links"><a class="nav-link" href="#today">Today</a><a class="nav-link nav-link-active" aria-current="page" href="#calls">Calls</a><a class="nav-link" href="#contacts">Contacts</a><a class="nav-link" href="#tickets">Tickets</a></nav>
+          <div class="sidebar-footer"><div class="profile-chip"><span class="avatar">RV</span><span class="profile-chip-copy"><span class="profile-chip-name">Ravi Varma</span><span class="profile-chip-meta">Agent</span></span></div><span class="mock-small">Times shown in IST</span></div>
+        </aside>
+        <div class="mock-main">
+          <header class="app-topbar"><div class="topbar-context"><span class="topbar-title">Calls</span></div><div class="topbar-actions"><span class="role-badge">Agent</span><span class="topbar-meta">Times shown in IST</span></div></header>
+          <main class="page">
+            <header class="page-head"><div class="page-head-row"><div><h1>Calls</h1><p class="page-subtitle">Filter the call log and open a call to review its transcript, quote, and follow-up.</p></div><a class="btn btn-secondary" href="#call-detail">Review flagged calls</a></div><p class="muted small">Phone numbers are masked for viewer accounts. Times shown in IST.</p></header>
+            <form class="filter-toolbar">
+              <div class="filter-grid">
+                <div class="field"><label class="label" for="f-intent">Intent</label><select class="select" id="f-intent"><option>All intents</option><option>Price enquiry</option></select></div>
+                <div class="field"><label class="label" for="f-outcome">Outcome</label><select class="select" id="f-outcome"><option>All outcomes</option><option>Ticket created</option></select></div>
+                <div class="field"><label class="label" for="f-product">Product category</label><select class="select" id="f-product"><option>All categories</option><option>Switches</option></select></div>
+                <div class="field"><label class="label" for="f-date">Date (IST)</label><input class="input" id="f-date" type="date" value="2026-12-20"></div>
+              </div>
+              <div class="toolbar"><div class="row"><span class="pill pill-warm">Flagged · 1</span><span class="pill">In Vizag · Any</span></div><div class="row"><button class="btn btn-primary" type="button">Apply filters</button><button class="btn btn-ghost" type="reset">Clear</button></div></div>
+            </form>
+            <section class="card" style="gap:12px">
+              <div class="card-head"><div><h2>Call log</h2><p class="muted small">50 calls per page · newest first</p></div><span class="pill pill-cold">Live updates on</span></div>
+              <div class="table-wrap" tabindex="0" aria-label="Scrollable calls table">
+                <table class="table">
+                  <thead><tr><th scope="col">Started (IST)</th><th scope="col">Caller</th><th scope="col">Intent / Outcome</th><th scope="col">Product</th><th scope="col">Review</th><th scope="col">Transfer</th><th scope="col">Summary</th><th scope="col">Links</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">20 Dec 10:42</td><td class="mono">+919000000012</td><td><strong>estimate_request</strong><br><span class="muted">ticket_created</span></td><td>Wires · Finolex</td><td><span class="pill pill-warm">Flagged</span></td><td>—</td><td>New house wiring estimate for MVP Colony.</td><td><a href="#call-detail">Open call</a></td></tr>
+                    <tr><td class="mono">20 Dec 09:44</td><td class="mono">+919000000027</td><td><strong>complaint</strong><br><span class="muted">transferred</span></td><td>Sanitary plumbing</td><td><span class="pill pill-urgent">Review</span></td><td>Unknown</td><td>Asked to speak with staff about a delivery update.</td><td><a href="#call-detail">Open call</a></td></tr>
+                    <tr><td class="mono">20 Dec 09:16</td><td class="mono">+919000000034</td><td><strong>price_enquiry</strong><br><span class="muted">info_given</span></td><td>Switches · Anchor</td><td>—</td><td>No</td><td>Asked for a modular switch price per piece.</td><td><a href="#call-detail">Open call</a></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="pagination"><button class="btn" type="button" disabled>Previous</button><span class="muted small">Page 1</span><button class="btn" type="button">Next</button></div>
+            </section>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-label" style="max-width:1440px;margin-right:auto;margin-left:auto;padding:0 32px;">
+      <h2>03 · Call detail</h2><span>Recording, transcript, quote comparison and staff action</span>
+    </section>
+    <section class="mock-window" id="call-detail" aria-label="Call detail preview">
+      <div class="mock-frame">
+        <aside class="mock-sidebar"><div class="brand-lockup"><span class="brand-mark">N</span><span>Inbound operations<span class="brand-caption">Call &amp; store desk</span></span></div><nav aria-label="Primary" class="nav-links"><a class="nav-link" href="#today">Today</a><a class="nav-link nav-link-active" aria-current="page" href="#calls">Calls</a><a class="nav-link" href="#contacts">Contacts</a><a class="nav-link" href="#tickets">Tickets</a></nav><div class="sidebar-footer"><div class="profile-chip"><span class="avatar">AR</span><span class="profile-chip-copy"><span class="profile-chip-name">Asha Rao</span><span class="profile-chip-meta">Manager</span></span></div></div></aside>
+        <div class="mock-main">
+          <header class="app-topbar"><div class="topbar-context"><a href="#calls">← Calls</a><span class="topbar-divider"></span><span class="topbar-title">Call · 20 Dec 2026 10:42 IST</span></div><div class="topbar-actions"><span class="topbar-meta">Times shown in IST</span><span class="role-badge">Manager</span></div></header>
+          <main class="page">
+            <header class="page-head"><div class="page-head-row"><div><p class="eyebrow">Call review</p><h1>Estimate request</h1></div><div class="row"><span class="pill pill-high">High urgency</span><span class="pill pill-open">Ticket created</span></div></div><p class="page-subtitle">Review what was said, confirm the recorded details, then leave a clear staff action.</p></header>
+            <section class="call-kpis" aria-label="Call summary"><div class="call-kpi"><span>Started</span><strong>20 Dec · 10:42 IST</strong></div><div class="call-kpi"><span>Duration</span><strong>03:18</strong></div><div class="call-kpi"><span>Cost</span><strong>₹10.50</strong></div><div class="call-kpi"><span>Catalog version</span><strong>v12</strong></div></section>
+            <div class="call-layout">
+              <div class="stack">
+                <section class="card"><div class="card-head"><div><h2>Recording</h2><p class="muted small">Audio streams on demand and is not stored by the dashboard.</p></div><span class="pill pill-cold">Staff audio</span></div><div class="row"><button class="btn btn-primary" type="button">▶ Play recording</button><span class="muted small">No audio is downloaded until requested.</span></div></section>
+                <section class="card"><div class="card-head"><h2>Transcript</h2><span class="muted small">English · Telugu</span></div><div class="transcript-scroll" tabindex="0" aria-label="Call transcript"><div class="transcript-turn"><span class="eyebrow">Caller</span><p>We are building a house in MVP Colony. Can you prepare an estimate for the wiring?</p><p class="muted small">మేము ఇల్లు కడుతున్నాము…</p></div><div class="transcript-turn transcript-turn--agent"><span class="eyebrow">Agent</span><p>May I note the requirements so the team can follow up with you?</p></div><div class="transcript-turn"><span class="eyebrow">Caller</span><p>Yes, wiring for three bedrooms and a kitchen.</p></div></div></section>
+                <section class="card"><div class="card-head"><h2>Extracted answers</h2><span class="pill pill-cold">Recorded</span></div><div class="detail-grid"><div class="detail-row"><span class="detail-label">Intent</span><strong class="detail-value">house_construction</strong></div><div class="detail-row"><span class="detail-label">Estimate wanted</span><strong class="detail-value">Yes</strong></div><div class="detail-row"><span class="detail-label">Location</span><strong class="detail-value">MVP Colony · Vizag</strong></div><div class="detail-row"><span class="detail-label">Requirements</span><strong class="detail-value">3 bedrooms + kitchen wiring</strong></div></div></section>
+              </div>
+              <aside class="stack">
+                <section class="card"><div class="card-head"><h2>Quoted vs published</h2><span class="pill pill-cold">No quote</span></div><p class="muted small">No price was quoted during this call.</p><div class="notice notice-info"><span>i</span><p class="notice-copy">Compared with the current confirmed catalog. No auto-correction is applied.</p></div><p class="muted small">Catalog version in force: v12</p></section>
+                <section class="card"><div class="card-head"><h2>Linked ticket</h2><span class="pill pill-high">High</span></div><p><strong class="mono">T-0048</strong> · Estimate request</p><p class="muted small">House wiring estimate for MVP Colony · Open</p><a href="#tickets">View ticket →</a></section>
+                <section class="card"><div class="card-head"><h2>Staff actions</h2><span class="role-badge">Manager</span></div><div class="field"><label class="label" for="outcome-preview">Correct outcome</label><select class="select" id="outcome-preview"><option>ticket_created</option></select></div><div class="field"><label class="label" for="reason-preview">Reason (optional)</label><input class="input" id="reason-preview" placeholder="Add context for the correction"></div><button class="btn btn-primary" type="button">Save outcome</button><div class="row"><span class="label">Transfer answered?</span><button class="btn btn-sm" type="button" aria-pressed="false">Yes</button><button class="btn btn-sm" type="button" aria-pressed="false">No</button></div><button class="btn btn-ghost" type="button">☆ Star for archive</button></section>
+              </aside>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-label" style="max-width:1440px;margin-right:auto;margin-left:auto;padding:0 32px;">
+      <h2>04 · Tickets board</h2><span>Status flow remains explicit; no drag-and-drop implied</span>
+    </section>
+    <section class="mock-window" id="tickets" aria-label="Tickets board preview">
+      <div class="mock-frame">
+        <aside class="mock-sidebar"><div class="brand-lockup"><span class="brand-mark">N</span><span>Inbound operations<span class="brand-caption">Call &amp; store desk</span></span></div><nav aria-label="Primary" class="nav-links"><a class="nav-link" href="#today">Today</a><a class="nav-link" href="#calls">Calls</a><a class="nav-link" href="#contacts">Contacts</a><a class="nav-link nav-link-active" aria-current="page" href="#tickets">Tickets</a></nav><div class="sidebar-footer"><div class="profile-chip"><span class="avatar">AR</span><span class="profile-chip-copy"><span class="profile-chip-name">Asha Rao</span><span class="profile-chip-meta">Manager</span></span></div></div></aside>
+        <div class="mock-main"><header class="app-topbar"><div class="topbar-context"><span class="topbar-title">Tickets</span></div><div class="topbar-actions"><span class="topbar-meta">Times shown in IST</span><span class="role-badge">Manager</span></div></header>
+          <main class="page"><header class="page-head"><div class="page-head-row"><div><h1>Tickets</h1><p class="page-subtitle">Move each request through the agreed status flow.</p></div><div class="segmented" role="group" aria-label="Ticket view"><button class="btn" aria-pressed="true" type="button">Board</button><button class="btn" aria-pressed="false" type="button">List</button></div></div></header>
+            <div class="notice notice-warn"><span>!</span><p class="notice-copy"><strong>Manager alert</strong><br>One ticket returned to the unassigned queue after a staff account was deactivated.</p><a href="#tickets">Review alert</a></div>
+            <div class="toolbar"><div class="field" style="max-width:250px"><label class="label" for="ticket-filter">Filter by type</label><select id="ticket-filter" class="select"><option>All types</option><option>Estimate request</option></select></div><span class="muted small">Unassigned tickets wait here; tickets assigned to a deactivated user return automatically.</span></div>
+            <div class="ticket-lane">
+              <section class="ticket-column"><div class="card-head"><h2>Open</h2><span class="count-badge">2</span></div><article class="ticket-card stack"><div class="row"><strong class="mono">T-0048</strong><span class="pill">Estimate request</span><span class="pill pill-high">High</span></div><p><strong>House wiring estimate</strong><br><span class="muted small">MVP Colony · 3 bedrooms + kitchen</span></p><p class="muted small">Assignee: Unassigned · Due 20 Dec 14:00 IST</p><div class="field"><label class="label" for="next-status">Next status</label><select id="next-status" class="select"><option>Choose status</option><option>In progress</option><option>Waiting customer</option></select></div><button class="btn btn-primary" type="button">Update ticket</button></article></section>
+              <section class="ticket-column"><div class="card-head"><h2>In progress</h2><span class="count-badge">1</span></div><article class="ticket-card stack"><div class="row"><strong class="mono">T-0044</strong><span class="pill">Product follow-up</span><span class="pill pill-normal">Normal</span></div><p>Confirm availability of 20A modular switch in white.</p><p class="muted small">Assignee: Ravi Varma · Updated 20 Dec 09:12 IST</p><span class="pill pill-in_progress">In progress</span></article></section>
+              <section class="ticket-column"><div class="card-head"><h2>Waiting customer</h2><span class="count-badge">1</span></div><article class="ticket-card stack"><div class="row"><strong class="mono">T-0041</strong><span class="pill">Complaint</span><span class="pill pill-urgent">Urgent</span></div><p>Customer to share the delivery invoice for review.</p><p class="muted small">Assignee: Meena K. · Updated 19 Dec 17:26 IST</p><span class="pill pill-waiting_customer">Waiting customer</span></article></section>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-label" style="max-width:1440px;margin-right:auto;margin-left:auto;padding:0 32px;">
+      <h2>05 · Contact profile</h2><span>Masked-view data, timeline, score explanation, protected actions</span>
+    </section>
+    <section class="mock-window" id="contacts" aria-label="Contact profile preview">
+      <div class="mock-frame">
+        <aside class="mock-sidebar"><div class="brand-lockup"><span class="brand-mark">N</span><span>Inbound operations<span class="brand-caption">Call &amp; store desk</span></span></div><nav aria-label="Primary" class="nav-links"><a class="nav-link" href="#today">Today</a><a class="nav-link" href="#calls">Calls</a><a class="nav-link nav-link-active" aria-current="page" href="#contacts">Contacts</a><a class="nav-link" href="#tickets">Tickets</a></nav><div class="sidebar-footer"><div class="profile-chip"><span class="avatar">AR</span><span class="profile-chip-copy"><span class="profile-chip-name">Asha Rao</span><span class="profile-chip-meta">Manager</span></span></div></div></aside>
+        <div class="mock-main"><header class="app-topbar"><div class="topbar-context"><a href="#contacts">← Contacts</a><span class="topbar-divider"></span><span class="topbar-title">Caller profile</span></div><div class="topbar-actions"><span class="topbar-meta">Times shown in IST</span><span class="role-badge">Manager</span></div></header>
+          <main class="page"><header class="page-head"><div class="page-head-row"><div class="contact-header"><span class="avatar">SR</span><div><h1>Suresh Reddy</h1><p class="page-subtitle mono">+919000000034 · Telugu · Last call 20 Dec 09:16 IST</p></div></div><div class="row"><span class="pill pill-warm">VIP</span><span class="pill pill-open">Warm · 62</span></div></div><p class="muted small">Times shown in IST</p></header>
+            <div class="grid-2">
+              <section class="card"><div class="card-head"><h2>Profile</h2><button class="btn btn-sm" type="button">Edit profile</button></div><div class="detail-grid"><div class="detail-row"><span class="detail-label">Phone</span><span class="detail-value mono">+919000000034</span></div><div class="detail-row"><span class="detail-label">Language</span><span class="detail-value">Telugu</span></div><div class="detail-row"><span class="detail-label">Call count</span><span class="detail-value">7</span></div><div class="detail-row"><span class="detail-label">Visit planned</span><span class="detail-value">No</span></div></div><p class="muted small">Tags: repeat caller, switches · Aliases: Suresh garu</p></section>
+              <section class="card"><div class="card-head"><h2>Enquiry score</h2><span class="pill pill-open">Warm</span></div><div class="row"><strong class="stat-card-value">62</strong><span class="muted">out of 100</span></div><p class="label">Why this score</p><div class="quote-row"><span>Price/product enquiry (series named)</span><strong>+25</strong></div><div class="quote-row"><span>Repeat caller in last 7 days</span><strong>+20</strong></div><div class="quote-row"><span>Talk time 60 s or more</span><strong>+17</strong></div><p class="muted small">Score is an enquiry signal, not a confirmed purchase.</p></section>
+            </div>
+            <section class="card"><div class="card-head"><h2>Timeline</h2><a href="#tickets">Ticket board →</a></div><ul class="timeline"><li class="timeline-item"><div class="row"><span class="pill">Call</span><a href="#call-detail">Call · price enquiry</a><span class="muted small">20 Dec 09:16 IST</span></div><p class="muted small">Asked about a modular switch price per piece.</p></li><li class="timeline-item"><div class="row"><span class="pill">Ticket</span><a href="#tickets">T-0044 · product follow-up</a><span class="muted small">19 Dec 15:10 IST</span></div><p class="muted small">Confirm stock of the requested switch color.</p></li><li class="timeline-item"><div class="row"><span class="pill">Note</span><span>Staff note added</span><span class="muted small">18 Dec 12:20 IST</span></div></li></ul></section>
+            <section class="card"><div class="card-head"><h2>Notes</h2><span class="muted small">Visible to staff with note access</span></div><p class="muted small">Caller prefers Telugu. Confirm current product availability before quoting.</p><div class="field"><label class="label" for="note-preview">Add note</label><textarea class="textarea" id="note-preview" placeholder="Add an operational note"></textarea></div><button class="btn btn-primary" type="button">Add note</button></section>
+            <section class="card danger-zone"><div class="card-head"><h2>Erase contact (DPDP)</h2><span class="pill pill-hot">Admin / manager</span></div><div class="notice notice-warn"><p class="notice-copy">Deletes this contact, their calls and notes; anonymises linked tickets and logs the erasure. Audio is streamed on demand and not stored by the dashboard; provider-side recordings follow the runbook checklist.</p></div><p class="muted small">Use a reference code only. Do not enter the caller’s name, number, email, or other personal data in the audit reason.</p><button class="btn btn-danger" type="button">Review erasure request</button></section>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-label" style="max-width:1440px;margin-right:auto;margin-left:auto;padding:0 32px;">
+      <h2>06 · Phase 6 coherence</h2><span>Editor, publish preview, agent release and settings patterns</span>
+    </section>
+    <section class="mock-window" id="phase6" aria-label="Phase 6 design preview">
+      <div class="mock-frame">
+        <aside class="mock-sidebar"><div class="brand-lockup"><span class="brand-mark">N</span><span>Inbound operations<span class="brand-caption">Call &amp; store desk</span></span></div><nav aria-label="Primary" class="nav-links"><a class="nav-link" href="#today">Today</a><a class="nav-link" href="#calls">Calls</a><a class="nav-link" href="#contacts">Contacts</a><a class="nav-link" href="#tickets">Tickets</a><p class="nav-group-label">Manage</p><a class="nav-link nav-link-active" aria-current="page" href="#phase6">Catalog</a><a class="nav-link" href="#phase6">Branches</a><a class="nav-link" href="#phase6">Staff &amp; hours</a><a class="nav-link" href="#phase6">Agent</a><a class="nav-link" href="#phase6">Publish</a><a class="nav-link" href="#phase6">Settings</a></nav></aside>
+        <div class="mock-main"><header class="app-topbar"><div class="topbar-context"><span class="topbar-title">Catalog</span><span class="topbar-divider"></span><span class="topbar-meta">Knowledge version v12 · published v11</span></div><div class="topbar-actions"><span class="role-badge">Manager</span></div></header>
+          <main class="page"><header class="page-head"><div class="page-head-row"><div><p class="eyebrow">Knowledge data</p><h1>Catalog</h1><p class="page-subtitle">Maintain confirmed products and prices used for the next knowledge publish.</p></div><a class="btn btn-primary" href="#publish-preview">Publish to agent</a></div></header>
+            <div class="notice notice-warn"><span>!</span><p class="notice-copy"><strong>Agent knowledge is out of date</strong><br>Current catalog version v12 · Last published v11. Changes are not live on the agent until published and released.</p></div>
+            <div class="phase6-grid">
+              <section class="card"><div class="card-head"><h2>Catalog items</h2><button class="btn btn-secondary btn-sm" type="button">Add item</button></div><div class="catalog-row eyebrow"><span>Product</span><span>Price</span><span>State</span><span>Updated (IST)</span></div><div class="catalog-row"><span><strong>Anchor · Roma</strong><br><span class="muted">Switches</span></span><span>₹85 / piece</span><span class="pill pill-resolved">Confirmed</span><span class="mono">20 Dec 10:03</span></div><div class="catalog-row"><span><strong>Finolex · FR</strong><br><span class="muted">Wires · 90/180 m coil</span></span><span>Price not entered</span><span class="pill pill-warm">Needs confirmation</span><span class="mono">19 Dec 16:48</span></div><button class="btn" type="button">Edit selected item</button></section>
+              <section class="card" id="publish-preview"><div class="card-head"><h2>Publish preview</h2><span class="pill pill-open">Server generated</span></div><p class="muted small">Preview shows exactly what is included and what is excluded.</p><div class="row"><span class="pill pill-resolved">Included · 12</span><span class="pill pill-warm">Excluded · 4</span></div><div class="quote-row"><span>Anchor · Roma · ₹85 per piece</span><span class="pill pill-resolved">Included</span></div><div class="quote-row"><span>Finolex · FR · no confirmed price unit</span><span class="pill pill-warm">Excluded</span></div><pre class="transcript-scroll" style="white-space:pre-wrap;font-family:var(--font-mono);font-size:11px">Confirmed product: Anchor Roma switch — ₹85 per piece (not approximate).
+Anything not listed: the team will confirm.</pre><label class="checkbox-row"><input type="checkbox"> I reviewed the preview and understand unconfirmed and unit-less rows are excluded.</label><button class="btn btn-primary" type="button">Publish this preview</button></section>
+              <section class="card"><div class="card-head"><h2>Deployment status</h2><span class="pill pill-open">Active</span></div><div class="detail-grid"><div class="detail-row"><span class="detail-label">Version in use</span><strong class="detail-value">v3</strong></div><div class="detail-row"><span class="detail-label">Last sync</span><strong class="detail-value">20 Dec 10:32 IST</strong></div><div class="detail-row"><span class="detail-label">Current calls</span><strong class="detail-value">1 · started in last 15 min or still open</strong></div><div class="detail-row"><span class="detail-label">Knowledge</span><strong class="detail-value">Catalog v12 · published v11</strong></div></div><div class="row"><button class="btn" type="button">Pause deployment</button><button class="btn btn-primary" type="button">Guarded release</button></div><div class="notice notice-info"><p class="notice-copy">Release requires a staging-tested version, a quiet hour, a fresh call count, and confirmation. Active PATCH is available only after operator verification.</p></div></section>
+              <section class="card"><div class="card-head"><h2>Settings · callback rules</h2><span class="pill pill-cold">Auto off</span></div><div class="field"><label class="label" for="callback-window">Callback window</label><div class="grid-2"><input class="input" id="callback-window" type="time" value="09:00"><input class="input" type="time" value="18:00" aria-label="Callback end time"></div><span class="field-hint">Automatic callbacks stay off until all policy fields are configured and the feature is enabled.</span></div><div class="field"><label class="label" for="hours-note">PII masking</label><select class="select" id="hours-note"><option>Enabled · transcripts masked before saving</option></select><span class="field-hint">Audio is not masked. Times shown in IST.</span></div><button class="btn btn-primary" type="button">Save callback rules</button></section>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview-label" style="max-width:1440px;margin-right:auto;margin-left:auto;padding:0 32px;">
+      <h2>07 · Login</h2><span>Focused, quiet, staff-only access</span>
+    </section>
+    <section class="mock-window" aria-label="Login screen preview">
+      <div class="login-window">
+        <div class="login-card">
+          <div class="login-brand"><span class="brand-mark">N</span><div><strong>Inbound operations</strong><p class="muted small">AI Inbound Call Dashboard</p></div></div>
+          <div class="page-head"><p class="eyebrow">Staff access only</p><h1>Sign in</h1><p class="page-subtitle">Use your staff account to review calls, contacts, and store follow-ups.</p></div>
+          <form class="stack" style="margin-top:22px"><div class="field"><label class="label" for="login-email-preview">Email</label><input class="input" type="email" id="login-email-preview" autocomplete="username" placeholder="name@business.in"></div><div class="field"><label class="label" for="login-password-preview">Password</label><input class="input" type="password" id="login-password-preview" autocomplete="current-password" placeholder="Your password"></div><button class="btn btn-primary" type="button">Sign in</button></form>
+          <p class="login-footnote" style="margin-top:20px">Staff access only · Times shown in IST</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="preview-disclaimer"><strong>Preview only.</strong> All names, prices, tickets, times, call summaries, and phone numbers are synthetic. Phone examples use the reserved sample pattern <span class="mono">+9190000000xx</span>. This standalone file makes no network requests and contains no live dashboard data.</footer>
+</body>
+</html>

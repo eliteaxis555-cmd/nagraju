@@ -8,7 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OUTPUT_VARIABLE_ENUMS } from '../supabase/functions/_shared/agent-variables.ts';
@@ -1302,4 +1302,233 @@ test('24. handlers stay pure, reuse shared helpers/enums and hold no secrets, lo
       !ticketsSource.includes('invalid_ticket_close'),
     'tickets-handler.ts must not duplicate SQL transition/estimate-close rules',
   );
+});
+
+// ---------------------------------------------------------------------------
+// Static source assertions for both thin Deno entries
+// ---------------------------------------------------------------------------
+
+const ENTRIES = [
+  {
+    label: 'call-review',
+    file: 'supabase/functions/call-review/index.ts',
+    handlerName: 'createCallReviewHandler',
+    handlerModule: 'call-review-handler.ts',
+    handlerFile: '../_shared/call-review-handler.ts',
+    requirements: ['UI-03', 'UI-14', 'CALLER-06'],
+    otherHandlerName: 'createTicketsUpdateHandler',
+    otherHandlerModule: 'tickets-handler.ts',
+    sharedModules: ['call-review-handler.ts', 'dashboard-auth-supabase.ts', 'dashboard-store-supabase.ts'],
+  },
+  {
+    label: 'tickets-update',
+    file: 'supabase/functions/tickets-update/index.ts',
+    handlerName: 'createTicketsUpdateHandler',
+    handlerModule: 'tickets-handler.ts',
+    handlerFile: '../_shared/tickets-handler.ts',
+    requirements: ['UI-05', 'UI-14', 'TICKET-05', 'TICKET-08'],
+    otherHandlerName: 'createCallReviewHandler',
+    otherHandlerModule: 'call-review-handler.ts',
+    sharedModules: ['dashboard-auth-supabase.ts', 'dashboard-store-supabase.ts', 'tickets-handler.ts'],
+  },
+];
+
+function envReads(source) {
+  return [...source.matchAll(/Deno\.env\.get\('([^']+)'\)/g)]
+    .map((match) => match[1])
+    .sort();
+}
+
+test('25. both entries exist and wire pinned supabase-js, dashboard adapters and the exact handler factory', () => {
+  for (const entry of ENTRIES) {
+    assert.ok(existsSync(path.join(root, entry.file)), `${entry.label} entry must exist`);
+    const source = read(entry.file);
+
+    assert.ok(
+      source.includes("import { createClient } from 'npm:@supabase/supabase-js@2.120.1';"),
+      `${entry.label} imports pinned createClient`,
+    );
+    const versions = [...source.matchAll(/npm:@supabase\/supabase-js@([^']+)/g)].map(
+      (match) => match[1],
+    );
+    assert.deepEqual(versions, ['2.120.1'], `${entry.label} imports only the pinned version`);
+    assert.ok(!/supabase-js@3/.test(source), `${entry.label} must not import supabase-js v3`);
+    assert.ok(
+      !/supabase-js@2\.120\.1-/.test(source),
+      `${entry.label} must not import a prerelease`,
+    );
+
+    assert.ok(
+      source.includes(`import { ${entry.handlerName} } from '${entry.handlerFile}';`),
+      `${entry.label} imports ${entry.handlerName} from the exact handler file`,
+    );
+    assert.ok(
+      source.includes("from '../_shared/dashboard-auth-supabase.ts'") &&
+        source.includes('createSupabaseDashboardAuth'),
+      `${entry.label} imports the Supabase dashboard auth adapter`,
+    );
+    assert.ok(
+      source.includes("from '../_shared/dashboard-store-supabase.ts'") &&
+        source.includes('createSupabaseDashboardStore'),
+      `${entry.label} imports the Supabase dashboard store adapter`,
+    );
+    assert.ok(source.includes('createSupabaseDashboardAuth(client)'));
+    assert.ok(source.includes('createSupabaseDashboardStore(client)'));
+    assert.ok(source.includes(`${entry.handlerName}({`));
+    assert.equal(
+      (source.match(new RegExp(`${entry.handlerName}\\(`, 'g')) ?? []).length,
+      1,
+      `${entry.label} calls exactly one handler factory`,
+    );
+    assert.ok(source.includes('Deno.serve('));
+    assert.ok(source.includes('handler(req)'));
+    assert.match(source, /createClient\(supabaseUrl, serviceRoleKey,\s*\{/);
+    assert.ok(source.includes('persistSession: false'));
+    assert.ok(source.includes('autoRefreshToken: false'));
+
+    const sharedModules = [...source.matchAll(/from '\.\.\/_shared\/([^']+)'/g)]
+      .map((match) => match[1])
+      .sort();
+    assert.deepEqual(sharedModules, entry.sharedModules, `${entry.label} imports only its shared modules`);
+    assert.ok(
+      !source.includes(entry.otherHandlerName) && !source.includes(entry.otherHandlerModule),
+      `${entry.label} must not import or mention the other entry's handler`,
+    );
+  }
+});
+
+test('26. entries read only SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY via Deno.env.get', () => {
+  for (const entry of ENTRIES) {
+    const source = read(entry.file);
+    assert.deepEqual(envReads(source), ['SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'], entry.label);
+    assert.equal(
+      (source.match(/Deno\.env\.get\(/g) ?? []).length,
+      2,
+      `${entry.label} makes exactly two env reads`,
+    );
+    for (const allowed of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY']) {
+      assert.ok(
+        source.includes(`Deno.env.get('${allowed}')`),
+        `${entry.label} reads ${allowed} via Deno.env.get`,
+      );
+    }
+    for (const forbidden of [
+      'SARVAM_API_KEY',
+      'TOOL_SECRET',
+      'CRON_SECRET',
+      'SARVAM_WEBHOOK_SIGNING_SECRET',
+      'TICKET_TOOL_MODE',
+      'START_HOOK_MODE',
+      'SUPABASE_ANON_KEY',
+      'api_key',
+    ]) {
+      assert.ok(
+        !source.includes(forbidden),
+        `${entry.label} must not reference ${forbidden}`,
+      );
+    }
+  }
+});
+
+test('27. entry comments document route, requirements, --no-verify-jwt and handler-side Bearer active-profile auth', () => {
+  for (const entry of ENTRIES) {
+    const source = read(entry.file);
+    assert.ok(source.includes(`/functions/v1/${entry.label}`), `${entry.label} documents its route`);
+    for (const requirement of entry.requirements) {
+      assert.ok(source.includes(requirement), `${entry.label} documents ${requirement}`);
+    }
+    assert.ok(source.includes('--no-verify-jwt'), `${entry.label} documents --no-verify-jwt`);
+    assert.ok(source.includes('Bearer'), `${entry.label} documents Bearer auth`);
+    assert.ok(source.includes('active profile'), `${entry.label} documents active profile check`);
+    assert.ok(source.includes('getUser'), `${entry.label} documents Supabase Auth getUser`);
+
+    for (const inline of [
+      'JSON.parse',
+      'readJsonBody',
+      'authenticateDashboardRequest',
+      'x-tool-secret',
+      'x-cron-secret',
+      'Sarvam-Signature',
+    ]) {
+      assert.ok(
+        !source.includes(inline),
+        `${entry.label} must not inline request logic or other routes (${inline})`,
+      );
+    }
+  }
+});
+
+test('28. entries stay thin and hold no console, fetch, direct auth/table/RPC access, secret literals or interpolation', () => {
+  for (const entry of ENTRIES) {
+    const source = read(entry.file);
+    for (const token of [
+      'console.',
+      'process.env',
+      'fetch(',
+      'verifyJwt',
+      'supabase.auth.getUser',
+      '.from(',
+      '.rpc(',
+      '.env.local',
+      'require(',
+      'import(',
+      'node:',
+    ]) {
+      assert.ok(!source.includes(token), `${entry.label} must not contain ${token}`);
+    }
+    assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source), `${entry.label} must not hold sk_ literals`);
+    assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source), `${entry.label} must not hold whsec_ literals`);
+    assert.ok(
+      !/Bearer\s+[A-Za-z0-9._-]{10,}/.test(source),
+      `${entry.label} must not hold bearer token literals`,
+    );
+    assert.ok(!source.includes('${'), `${entry.label} must not use string interpolation`);
+    for (const forbiddenLogic of ['.insert(', '.update(', '.delete(', '.upsert(', 'JSON.parse(']) {
+      assert.ok(!source.includes(forbiddenLogic), `${entry.label} must not contain ${forbiddenLogic}`);
+    }
+  }
+});
+
+test('29. misconfigured guard is a constant response with no env identifiers or interpolation', () => {
+  for (const entry of ENTRIES) {
+    const source = read(entry.file);
+    assert.ok(source.includes("error: 'server_misconfigured'"));
+    assert.ok(
+      source.includes("JSON.stringify({ ok: false, error: 'server_misconfigured' })"),
+      `${entry.label} guard returns the constant misconfigured body`,
+    );
+    assert.ok(
+      !/JSON\.stringify\(\{[^}]*\b(supabaseUrl|serviceRoleKey)\b/.test(source),
+      `${entry.label} must not put env values in a response body`,
+    );
+
+    const lines = source.split(/\r?\n/);
+    const guardLine = lines.find((line) => line.includes("error: 'server_misconfigured'"));
+    assert.ok(guardLine, `${entry.label} guard line exists`);
+    const responseLine = lines.find((line) => line.includes('new Response('));
+    assert.ok(responseLine, `${entry.label} response construction line exists`);
+    for (const envValueName of ['supabaseUrl', 'serviceRoleKey']) {
+      assert.ok(
+        !guardLine.includes(envValueName),
+        `${entry.label} guard line must not reference ${envValueName}`,
+      );
+      assert.ok(
+        !responseLine.includes(envValueName),
+        `${entry.label} response line must not reference ${envValueName}`,
+      );
+    }
+    assert.equal(
+      (source.match(/new Response\(/g) ?? []).length,
+      1,
+      `${entry.label} has exactly one Response construction helper`,
+    );
+    assert.ok(
+      source.includes('Deno.serve(() => misconfiguredResponse());'),
+      `${entry.label} serves the constant guard when misconfigured`,
+    );
+    assert.ok(
+      source.includes('Deno.serve((req) => handler(req));'),
+      `${entry.label} delegates normal requests to the handler`,
+    );
+  }
 });

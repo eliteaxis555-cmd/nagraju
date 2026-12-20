@@ -26,6 +26,12 @@ import {
   deploymentStatusPath,
   parseDeploymentSummary,
 } from '../supabase/functions/_shared/deployment-sarvam.ts';
+import {
+  createDeploymentPauseHandler,
+  createDeploymentReleaseHandler,
+  createDeploymentResumeHandler,
+  createDeploymentSyncHandler,
+} from '../supabase/functions/_shared/deployment-handlers.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -426,4 +432,1748 @@ test('1i. deployment-sarvam.ts is pure erasable TypeScript over the shared sarva
   assert.ok(source.includes('export function createSarvamDeploymentPort'));
   assert.ok(!source.includes('createDeployment'), 'no create-deployment helper');
   assert.ok(!source.includes('POST'), 'no POST provider route');
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: deployment handlers (sync, pause, resume, guarded release/rollback)
+// ---------------------------------------------------------------------------
+
+const ACTOR_ID = '00000000-0000-4000-8000-000000000608';
+const MANAGER_ID = '00000000-0000-4000-8000-000000000609';
+const HANDLER_TOKEN = 'tok-synthetic-phase6-deployment-1';
+const HANDLER_KEY = 'synthetic-sarvam-key-value-0002';
+const HANDLER_NOW_MS = Date.UTC(2026, 11, 20, 10, 0, 0);
+const PII_PHONE = '+919000000608';
+const RAW_PROVIDER_MARKER = 'raw-provider-body-marker';
+
+const CONFIGURED_SETTINGS = Object.freeze({
+  sarvam_org_id: 'org one',
+  sarvam_workspace_id: 'ws/two',
+  deployment_id: 'dep/1',
+  deployment_status: 'active',
+  deployment_app_version: 3,
+  deployment_synced_at: '2026-12-20T09:00:00.000Z',
+  active_version_patch_verified: false,
+  catalog_version: 5,
+  published_catalog_version: 4,
+  start_hook_mode: 'off',
+  ticket_tool_mode: 'on',
+});
+
+const EXPECTED_TARGET = { org: 'org one', workspace: 'ws/two', deploymentId: 'dep/1' };
+const STEP_KEYS = [
+  'step',
+  'status',
+  'deployment_id',
+  'strategy',
+  'from_app_version',
+  'to_app_version',
+  'observed_app_version',
+  'from_status',
+  'to_status',
+  'observed_status',
+  'current_call_count',
+  'error_code',
+  'note',
+];
+
+function settingsWith(overrides = {}) {
+  return { ...CONFIGURED_SETTINGS, ...overrides };
+}
+
+function makeAuth(options = {}) {
+  const calls = [];
+  const profile =
+    options.profile !== undefined
+      ? options.profile
+      : { id: ACTOR_ID, role: 'admin', active: true, full_name: 'Synthetic Admin' };
+  return {
+    calls,
+    async verifyAccessToken(token) {
+      calls.push({ op: 'verifyAccessToken', token });
+      if (options.verifyThrows) {
+        throw new Error('verify boom ' + HANDLER_TOKEN + ' ' + HANDLER_KEY);
+      }
+      if (options.verifyNull) return null;
+      if (options.verifyResult !== undefined) return options.verifyResult;
+      const id = profile && typeof profile.id === 'string' ? profile.id : ACTOR_ID;
+      return { id };
+    },
+    async loadProfile(userId) {
+      calls.push({ op: 'loadProfile', userId });
+      if (options.profileThrows) {
+        throw new Error('profile boom ' + HANDLER_TOKEN + ' ' + HANDLER_KEY);
+      }
+      if (profile === null) return null;
+      if (options.profileRaw !== undefined) return options.profileRaw;
+      return profile;
+    },
+  };
+}
+
+function makeStore(options = {}) {
+  const calls = [];
+  const store = {
+    async getReleaseSettings() {
+      calls.push({ method: 'getReleaseSettings', args: [] });
+      if (typeof options.getReleaseSettings === 'function') {
+        return options.getReleaseSettings();
+      }
+      if (options.getReleaseSettings !== undefined) return options.getReleaseSettings;
+      const settings = options.settings !== undefined ? options.settings : settingsWith();
+      return { ok: true, settings };
+    },
+    async getCurrentCallCount(nowMs) {
+      calls.push({ method: 'getCurrentCallCount', args: [nowMs] });
+      if (typeof options.getCurrentCallCount === 'function') {
+        return options.getCurrentCallCount(nowMs);
+      }
+      if (options.getCurrentCallCount !== undefined) return options.getCurrentCallCount;
+      return { ok: true, count: options.count !== undefined ? options.count : 2 };
+    },
+    async getAgentVersion(appVersion) {
+      calls.push({ method: 'getAgentVersion', args: [appVersion] });
+      if (typeof options.getAgentVersion === 'function') {
+        return options.getAgentVersion(appVersion);
+      }
+      if (options.getAgentVersion !== undefined) return options.getAgentVersion;
+      if (options.version !== undefined) return { ok: true, version: options.version };
+      return {
+        ok: true,
+        version: {
+          id: 1,
+          agent_id: 'agent-fixture',
+          app_version: appVersion,
+          catalog_version: 5,
+          hook_mode: 'off',
+          note: null,
+          changed_by: ACTOR_ID,
+          created_at: '2026-12-20T08:00:00.000Z',
+        },
+      };
+    },
+    async hasStagingTest(appVersion) {
+      calls.push({ method: 'hasStagingTest', args: [appVersion] });
+      if (typeof options.hasStagingTest === 'function') {
+        return options.hasStagingTest(appVersion);
+      }
+      if (options.hasStagingTest !== undefined) return options.hasStagingTest;
+      return { ok: true, tested: options.tested !== undefined ? options.tested : true };
+    },
+    async applyDeploymentStep(actor, step) {
+      calls.push({ method: 'applyDeploymentStep', args: [actor, step] });
+      if (typeof options.applyDeploymentStep === 'function') {
+        return options.applyDeploymentStep(actor, step);
+      }
+      if (options.applyDeploymentStep !== undefined) return options.applyDeploymentStep;
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          step: step.step,
+          status: step.status,
+          deployment: {
+            status: 'active',
+            app_version: 4,
+            synced_at: '2026-12-20T10:00:00.000Z',
+          },
+        },
+      };
+    },
+  };
+  return { store, calls };
+}
+
+function makeSarvam(options = {}) {
+  const calls = [];
+  let currentVersion = options.initialVersion !== undefined ? options.initialVersion : 3;
+  let currentStatus = 'active';
+
+  function summary() {
+    return {
+      deployment_id: 'dep/1',
+      status: currentStatus,
+      app_version: currentVersion,
+      name: 'staging',
+      user_contact: PII_PHONE,
+      transcript: 'synthetic transcript should not leak',
+      api_key: HANDLER_KEY,
+      extra: RAW_PROVIDER_MARKER,
+    };
+  }
+
+  function resolveOverride(key, args, fallback) {
+    const override = options[key];
+    if (typeof override !== 'function' && override === undefined) return fallback();
+    const value = typeof override === 'function' ? override(...args) : override;
+    if (value instanceof Error) throw value;
+    return value;
+  }
+
+  return {
+    calls,
+    sarvam: {
+      async getDeployment(target) {
+        calls.push({ method: 'getDeployment', target });
+        return resolveOverride('getDeployment', [target], () => ({ ok: true, summary: summary() }));
+      },
+      async updateVersion(target, appVersion) {
+        calls.push({ method: 'updateVersion', target, appVersion });
+        return resolveOverride('updateVersion', [target, appVersion], () => {
+          currentVersion = appVersion;
+          return { ok: true, summary: summary() };
+        });
+      },
+      async setStatus(target, action) {
+        calls.push({ method: 'setStatus', target, action });
+        return resolveOverride('setStatus', [target, action], () => {
+          currentStatus = action === 'pause' ? 'paused' : 'active';
+          return { ok: true, summary: summary() };
+        });
+      },
+    },
+  };
+}
+
+function makeDeps(options = {}) {
+  const auth = makeAuth(options.authOptions);
+  const storeBundle = makeStore(options.storeOptions);
+  const sarvamBundle = makeSarvam(options.sarvamOptions);
+  const now = options.now !== undefined ? options.now : () => HANDLER_NOW_MS;
+  return {
+    deps: { auth, store: storeBundle.store, sarvam: sarvamBundle.sarvam, now },
+    auth,
+    storeCalls: storeBundle.calls,
+    sarvamCalls: sarvamBundle.calls,
+  };
+}
+
+function makeHandlerRequest({ body, method = 'POST', headers, rawBody } = {}) {
+  const finalHeaders =
+    headers !== undefined
+      ? headers
+      : {
+          authorization: 'Bearer ' + HANDLER_TOKEN,
+          'content-type': 'application/json',
+        };
+  const init = { method, headers: finalHeaders };
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (rawBody !== undefined) {
+      init.body = rawBody;
+    } else if (body !== undefined) {
+      init.body = typeof body === 'string' ? body : JSON.stringify(body);
+    }
+  }
+  return new Request('https://example.test/functions/v1/deployment-test', init);
+}
+
+async function readHandlerJson(response) {
+  const text = await response.text();
+  return { text, body: JSON.parse(text) };
+}
+
+const HANDLER_DEFS = [
+  {
+    name: 'deployment-sync',
+    create: createDeploymentSyncHandler,
+    validBody: () => ({}),
+  },
+  {
+    name: 'deployment-pause',
+    create: createDeploymentPauseHandler,
+    validBody: () => ({}),
+  },
+  {
+    name: 'deployment-resume',
+    create: createDeploymentResumeHandler,
+    validBody: () => ({}),
+  },
+  {
+    name: 'deployment-release',
+    create: createDeploymentReleaseHandler,
+    validBody: () => ({ action: 'release', target_app_version:4, confirm: true }),
+  },
+];
+
+function appliedSteps(storeCalls) {
+  return storeCalls
+    .filter((call) => call.method === 'applyDeploymentStep')
+    .map((call) => ({ actor: call.args[0], step: call.args[1] }));
+}
+
+function storeMethodNames(storeCalls) {
+  return storeCalls.map((call) => call.method);
+}
+
+function assertStepShape(step) {
+  assert.deepEqual(Object.keys(step).sort(), [...STEP_KEYS].sort());
+}
+
+function assertNoLeak(text, label) {
+  for (const marker of [HANDLER_KEY, HANDLER_TOKEN, PII_PHONE, RAW_PROVIDER_MARKER]) {
+    assert.ok(!text.includes(marker), label + ' must not leak ' + marker);
+  }
+}
+
+test('2a. deployment-handlers.ts stays pure, imports auth/editor helpers and exports four factories', () => {
+  const rel = 'supabase/functions/_shared/deployment-handlers.ts';
+  assert.ok(existsSync(path.join(root, rel)));
+  const source = read(rel);
+  for (const forbidden of [
+    'node:',
+    'process.env',
+    'Deno.',
+    'Deno.serve',
+    'fetch(',
+    'globalThis.fetch',
+    'console.',
+    'enum ',
+    'namespace ',
+    '.from(',
+    '.rpc(',
+    'new Response(',
+    'new Request(',
+    'admin-store-supabase',
+    'dashboard-auth-supabase',
+    'body.actor',
+    'body.role',
+    'actor_id',
+    '${',
+  ]) {
+    assert.ok(!source.includes(forbidden), `deployment-handlers.ts must not contain ${forbidden}`);
+  }
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source), 'no sk_ literal');
+  assert.ok(!/Bearer\s+[A-Za-z0-9._-]{10,}/.test(source), 'no bearer literal');
+
+  assert.ok(source.includes("from './dashboard-auth.ts'"));
+  for (const helper of [
+    'authenticateDashboardRequest',
+    'jsonResponse',
+    'methodNotAllowed',
+    'preflightResponse',
+    'readJsonBody',
+  ]) {
+    assert.ok(source.includes(helper), `imports/uses ${helper}`);
+  }
+  assert.ok(source.includes("from './editor-rules.ts'"));
+  assert.ok(source.includes('validateReleaseInput'));
+  assert.ok(source.includes('mapAdminStoreFailure'));
+
+  assert.ok(source.includes('export interface DeploymentStore'));
+  assert.ok(source.includes('export interface SarvamDeploymentPort'));
+  assert.ok(source.includes('export function createDeploymentSyncHandler'));
+  assert.ok(source.includes('export function createDeploymentPauseHandler'));
+  assert.ok(source.includes('export function createDeploymentResumeHandler'));
+  assert.ok(source.includes('export function createDeploymentReleaseHandler'));
+  assert.ok(
+    source.includes("preflightResponse(['POST'])") &&
+      source.indexOf("preflightResponse(['POST'])") < source.indexOf("methodNotAllowed(['POST'])"),
+    'OPTIONS preflight is checked before the non-POST 405 check',
+  );
+  assert.ok(source.includes("roles: RELEASE_ROLES"));
+  assert.ok(source.includes("const RELEASE_ROLES: DashboardRole[] = ['admin', 'manager'];"));
+  assert.ok(source.includes("active_version_patch_verified !== true"));
+  assert.ok(!source.includes('createDeploymentRequest'), 'no create deployment call');
+});
+
+test('2b. all four handlers answer OPTIONS 204 CORS preflight before any auth/store/Sarvam call and non-POST 405', async () => {
+  for (const def of HANDLER_DEFS) {
+    const run = makeDeps();
+    const handler = def.create(run.deps);
+
+    const preflight = await handler(makeHandlerRequest({ method: 'OPTIONS', headers: {} }));
+    assert.equal(preflight.status, 204, def.name);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*', def.name);
+    assert.equal(preflight.headers.get('access-control-allow-methods'), 'POST, OPTIONS', def.name);
+    assert.equal(
+      preflight.headers.get('access-control-allow-headers'),
+      'authorization, apikey, content-type',
+      def.name,
+    );
+    assert.equal(run.auth.calls.length, 0, def.name);
+    assert.equal(run.storeCalls.length, 0, def.name);
+    assert.equal(run.sarvamCalls.length, 0, def.name);
+
+    for (const method of ['GET', 'PUT', 'DELETE']) {
+      const methodRun = makeDeps();
+      const methodHandler = def.create(methodRun.deps);
+      const response = await methodHandler(
+        makeHandlerRequest({
+          method,
+          body: method === 'GET' || method === 'DELETE' ? undefined : def.validBody(),
+        }),
+      );
+      const { body } = await readHandlerJson(response);
+      assert.equal(response.status, 405, `${def.name} ${method}`);
+      assert.equal(response.headers.get('allow'), 'POST', `${def.name} ${method}`);
+      assert.equal(response.headers.get('access-control-allow-origin'), '*', `${def.name} ${method}`);
+      assert.deepEqual(body, { ok: false, error: 'method_not_allowed' }, `${def.name} ${method}`);
+      assert.equal(methodRun.auth.calls.length, 0, `${def.name} ${method}`);
+      assert.equal(methodRun.storeCalls.length, 0, `${def.name} ${method}`);
+      assert.equal(methodRun.sarvamCalls.length, 0, `${def.name} ${method}`);
+    }
+  }
+});
+
+test('2c. all four handlers enforce 401/403 roles before body/store/Sarvam; agent/viewer denied; manager allowed', async () => {
+  const authCases = [
+    {
+      label: 'missing authorization header',
+      authOptions: {},
+      headers: { 'content-type': 'application/json' },
+      rawBody: '{not-json',
+      status: 401,
+      error: 'unauthorized',
+      authCalls: 0,
+    },
+    {
+      label: 'non-bearer authorization header',
+      authOptions: {},
+      headers: { authorization: 'Basic synthetic', 'content-type': 'application/json' },
+      rawBody: '{not-json',
+      status: 401,
+      error: 'unauthorized',
+      authCalls: 0,
+    },
+    {
+      label: 'verify null',
+      authOptions: { verifyNull: true },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 401,
+      error: 'unauthorized',
+      authCalls: 1,
+    },
+    {
+      label: 'verify throws',
+      authOptions: { verifyThrows: true },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 401,
+      error: 'unauthorized',
+      authCalls: 1,
+    },
+    {
+      label: 'profile null',
+      authOptions: { profile: null },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 403,
+      error: 'forbidden',
+      authCalls: 2,
+    },
+    {
+      label: 'profile throws',
+      authOptions: { profileThrows: true },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 403,
+      error: 'forbidden',
+      authCalls: 2,
+    },
+    {
+      label: 'inactive profile',
+      authOptions: {
+        profile: { id: ACTOR_ID, role: 'admin', active: false, full_name: 'Synthetic Admin' },
+      },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 403,
+      error: 'forbidden',
+      authCalls: 2,
+    },
+    {
+      label: 'invalid role',
+      authOptions: {
+        profile: { id: ACTOR_ID, role: 'owner', active: true, full_name: 'Synthetic Owner' },
+      },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 403,
+      error: 'forbidden',
+      authCalls: 2,
+    },
+    {
+      label: 'agent role',
+      authOptions: {
+        profile: { id: ACTOR_ID, role: 'agent', active: true, full_name: 'Synthetic Agent' },
+      },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 403,
+      error: 'forbidden',
+      authCalls: 2,
+    },
+    {
+      label: 'viewer role',
+      authOptions: {
+        profile: { id: ACTOR_ID, role: 'viewer', active: true, full_name: 'Synthetic Viewer' },
+      },
+      headers: undefined,
+      rawBody: '{not-json',
+      status: 403,
+      error: 'forbidden',
+      authCalls: 2,
+    },
+  ];
+
+  for (const def of HANDLER_DEFS) {
+    for (const authCase of authCases) {
+      const run = makeDeps({ authOptions: authCase.authOptions });
+      const handler = def.create(run.deps);
+      const response = await handler(
+        makeHandlerRequest({
+          headers: authCase.headers,
+          rawBody: authCase.rawBody,
+        }),
+      );
+      const { text, body } = await readHandlerJson(response);
+      const label = `${def.name} ${authCase.label}`;
+      assert.equal(response.status, authCase.status, label);
+      assert.deepEqual(body, { ok: false, error: authCase.error }, label);
+      assert.equal(response.headers.get('access-control-allow-origin'), '*', label);
+      assert.equal(run.auth.calls.length, authCase.authCalls, label);
+      assert.equal(run.storeCalls.length, 0, label);
+      assert.equal(run.sarvamCalls.length, 0, label);
+      assertNoLeak(text, label);
+    }
+
+    const managerRun = makeDeps({
+      authOptions: {
+        profile: { id: MANAGER_ID, role: 'manager', active: true, full_name: 'Synthetic Manager' },
+      },
+    });
+    const managerHandler = def.create(managerRun.deps);
+    const managerResponse = await managerHandler(
+      makeHandlerRequest({ body: def.validBody() }),
+    );
+    assert.equal(managerResponse.status, 200, `${def.name} manager allowed`);
+    if (def.name === 'deployment-sync') {
+      const steps = appliedSteps(managerRun.storeCalls);
+      assert.equal(steps.length, 1);
+      assert.equal(steps[0].actor, MANAGER_ID, 'actor is verified profile id');
+    }
+  }
+});
+
+test('2d. strict 64 KiB/plain-object body rules for sync/pause/resume and release validation', async () => {
+  for (const def of HANDLER_DEFS.slice(0, 3)) {
+    for (const body of [{ extra: true }, { actor_id: ACTOR_ID }, { role: 'admin' }]) {
+      const run = makeDeps();
+      const handler = def.create(run.deps);
+      const response = await handler(makeHandlerRequest({ body }));
+      const { body: parsed } = await readHandlerJson(response);
+      assert.equal(response.status, 400, `${def.name} non-empty body`);
+      assert.deepEqual(parsed, { ok: false, error: 'invalid_payload' });
+      assert.equal(run.storeCalls.length, 0, def.name);
+      assert.equal(run.sarvamCalls.length, 0, def.name);
+    }
+
+    const invalidJson = await def.create(makeDeps().deps)(
+      makeHandlerRequest({ rawBody: '{bad', headers: { authorization: 'Bearer ' + HANDLER_TOKEN, 'content-type': 'application/json' } }),
+    );
+    const invalidJsonBody = await readHandlerJson(invalidJson);
+    assert.equal(invalidJson.status, 400);
+    assert.deepEqual(invalidJsonBody.body, { ok: false, error: 'invalid_json' });
+
+    const arrayRun = makeDeps();
+    const arrayResponse = await def.create(arrayRun.deps)(
+      makeHandlerRequest({ rawBody: '[]' }),
+    );
+    assert.equal(arrayResponse.status, 400);
+    const arrayBody = await readHandlerJson(arrayResponse);
+    assert.deepEqual(arrayBody.body, { ok: false, error: 'invalid_json' });
+    assert.equal(arrayRun.storeCalls.length, 0);
+
+    const bigRun = makeDeps();
+    const bigResponse = await def.create(bigRun.deps)(
+      makeHandlerRequest({ rawBody: JSON.stringify({ pad: 'a'.repeat(70000) }) }),
+    );
+    const bigBody = await readHandlerJson(bigResponse);
+    assert.equal(bigResponse.status, 413, `${def.name} over 64 KiB`);
+    assert.deepEqual(bigBody.body, { ok: false, error: 'payload_too_large' });
+    assert.equal(bigRun.storeCalls.length, 0);
+    assert.equal(bigRun.sarvamCalls.length, 0);
+  }
+
+  const release = createDeploymentReleaseHandler;
+  const invalidReleaseBodies = [
+    {},
+    { action: 'deploy', target_app_version: 4, confirm: true },
+    { action: 'release', target_app_version: 0, confirm: true },
+    { action: 'release', target_app_version: '4', confirm: true },
+    { action: 'release', target_app_version: 4, strategy: 'fast', confirm: true },
+    { action: 'release', target_app_version: 4, confirm: 'true' },
+    { action: 'release', target_app_version: 4, confirm: true, extra: 1 },
+    { action: 'release', target_app_version: 4, confirm: true, actor_id: ACTOR_ID },
+  ];
+  for (const body of invalidReleaseBodies) {
+    const run = makeDeps();
+    const handler = release(run.deps);
+    const response = await handler(makeHandlerRequest({ body }));
+    const { body: parsed } = await readHandlerJson(response);
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.deepEqual(parsed, { ok: false, error: 'invalid_payload' }, JSON.stringify(body));
+    assert.equal(run.storeCalls.length, 0);
+    assert.equal(run.sarvamCalls.length, 0);
+  }
+  for (const action of ['release', 'rollback']) {
+    const run = makeDeps();
+    const handler = release(run.deps);
+    const response = await handler(
+      makeHandlerRequest({
+        body: { action, target_app_version: 4, strategy: 'pause_resume', confirm: false },
+      }),
+    );
+    const { body } = await readHandlerJson(response);
+    assert.equal(response.status, 400, action);
+    assert.deepEqual(body, { ok: false, error: 'confirmation_required' }, action);
+    assert.equal(run.storeCalls.length, 0, action);
+    assert.equal(run.sarvamCalls.length, 0, action);
+  }
+});
+
+test('2e. sync unconfigured returns honest not_configured 200 with current call count and zero Sarvam calls', async () => {
+  const unconfigured = [
+    settingsWith({ sarvam_org_id: '' }),
+    settingsWith({ sarvam_workspace_id: '   ' }),
+    settingsWith({ deployment_id: null }),
+    settingsWith({ deployment_id: undefined }),
+  ];
+  for (const settings of unconfigured) {
+    const run = makeDeps({ storeOptions: { settings } });
+    const handler = createDeploymentSyncHandler(run.deps);
+    const response = await handler(makeHandlerRequest({ body: {} }));
+    const { body } = await readHandlerJson(response);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('access-control-allow-origin'), '*');
+    assert.deepEqual(body, {
+      ok: true,
+      configured: false,
+      status: 'not_configured',
+      deployment: {
+        id: null,
+        status: settings.deployment_status ?? null,
+        app_version: settings.deployment_app_version ?? null,
+        name: null,
+      },
+      current_call_count: 2,
+      current_call_count_window_minutes: 15,
+      catalog_version: settings.catalog_version ?? null,
+      published_catalog_version: settings.published_catalog_version ?? null,
+      active_version_patch_verified: false,
+      deployment_synced_at: settings.deployment_synced_at ?? null,
+    });
+    assert.equal(run.sarvamCalls.length, 0, 'zero Sarvam calls when unconfigured');
+    assert.deepEqual(storeMethodNames(run.storeCalls), ['getReleaseSettings', 'getCurrentCallCount']);
+    assert.deepEqual(run.storeCalls[1].args, [HANDLER_NOW_MS]);
+  }
+});
+
+test('2f. sync configured calls provider, logs exact succeeded step and returns observed status/version/count', async () => {
+  const run = makeDeps();
+  const handler = createDeploymentSyncHandler(run.deps);
+  const response = await handler(makeHandlerRequest({ body: {} }));
+  const { text, body } = await readHandlerJson(response);
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    ok: true,
+    configured: true,
+    deployment: { id: 'dep/1', status: 'active', app_version: 3, name: 'staging' },
+    current_call_count: 2,
+    current_call_count_window_minutes: 15,
+    catalog_version: 5,
+    published_catalog_version: 4,
+    active_version_patch_verified: false,
+    deployment_synced_at: '2026-12-20T10:00:00.000Z',
+  });
+  assertNoLeak(text, 'sync success response');
+  assert.deepEqual(storeMethodNames(run.storeCalls), [
+    'getReleaseSettings',
+    'getCurrentCallCount',
+    'applyDeploymentStep',
+  ]);
+  assert.deepEqual(run.storeCalls[1].args, [HANDLER_NOW_MS]);
+  assert.deepEqual(run.sarvamCalls, [{ method: 'getDeployment', target: EXPECTED_TARGET }]);
+  const steps = appliedSteps(run.storeCalls);
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].actor, ACTOR_ID);
+  assertStepShape(steps[0].step);
+  assert.deepEqual(steps[0].step, {
+    step: 'sync',
+    status: 'succeeded',
+    deployment_id: 'dep/1',
+    strategy: null,
+    from_app_version: 3,
+    to_app_version: null,
+    observed_app_version: 3,
+    from_status: 'active',
+    to_status: null,
+    observed_status: 'active',
+    current_call_count: 2,
+    error_code: null,
+    note: null,
+  });
+  assertNoLeak(JSON.stringify(steps), 'sync logged step');
+});
+
+test('2g. sync provider failure or invalid port result maps to 502 provider_error, logs failed step and never leaks', async () => {
+  const sarvamVariants = [
+    { label: 'ok false', getDeployment: () => ({ ok: false, error: 'provider_error' }) },
+    { label: 'throw', getDeployment: () => new Error('provider boom ' + HANDLER_KEY) },
+    { label: 'invalid summary', getDeployment: () => ({ ok: true, summary: 'bad-summary' }) },
+    { label: 'invalid result', getDeployment: () => [] },
+  ];
+  for (const variant of sarvamVariants) {
+    const run = makeDeps({ sarvamOptions: { getDeployment: variant.getDeployment } });
+    const handler = createDeploymentSyncHandler(run.deps);
+    const response = await handler(makeHandlerRequest({ body: {} }));
+    const { text, body } = await readHandlerJson(response);
+    assert.equal(response.status, 502, variant.label);
+    assert.deepEqual(body, { ok: false, error: 'provider_error' }, variant.label);
+    assertNoLeak(text, variant.label + ' response');
+    assert.equal(run.sarvamCalls.length, 1, variant.label);
+    const steps = appliedSteps(run.storeCalls);
+    assert.equal(steps.length, 1, variant.label);
+    assert.equal(steps[0].actor, ACTOR_ID);
+    assertStepShape(steps[0].step);
+    assert.deepEqual(steps[0].step, {
+      step: 'sync',
+      status: 'failed',
+      deployment_id: 'dep/1',
+      strategy: null,
+      from_app_version: 3,
+      to_app_version: null,
+      observed_app_version: null,
+      from_status: 'active',
+      to_status: null,
+      observed_status: null,
+      current_call_count: 2,
+      error_code: 'provider_error',
+      note: null,
+    });
+    assertNoLeak(JSON.stringify(steps), variant.label + ' logged step');
+  }
+});
+
+test('2h. sync store failures and invalid store shapes map safely with no success claim or leak', async () => {
+  const cases = [
+    {
+      label: 'settings forbidden_actor',
+      storeOptions: { getReleaseSettings: { ok: false, error: 'forbidden_actor' } },
+      status: 403,
+      error: 'forbidden',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'settings store_error',
+      storeOptions: { getReleaseSettings: { ok: false, error: 'store_error' } },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'settings throw',
+      storeOptions: {
+        getReleaseSettings: () => {
+          throw new Error('store boom ' + HANDLER_TOKEN + ' ' + HANDLER_KEY);
+        },
+      },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'settings missing shape',
+      storeOptions: { getReleaseSettings: { ok: true } },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'settings invalid result',
+      storeOptions: { getReleaseSettings: 'bad' },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'count store_error',
+      storeOptions: { getCurrentCallCount: { ok: false, error: 'store_error' } },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'count negative',
+      storeOptions: { getCurrentCallCount: { ok: true, count: -1 } },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'count non-number',
+      storeOptions: { getCurrentCallCount: { ok: true, count: '2' } },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'count throw',
+      storeOptions: {
+        getCurrentCallCount: () => {
+          throw new Error('count boom ' + HANDLER_TOKEN);
+        },
+      },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'step invalid_payload',
+      storeOptions: { applyDeploymentStep: { ok: false, error: 'invalid_payload' } },
+      status: 400,
+      error: 'invalid_payload',
+      sarvamCalls: 1,
+    },
+    {
+      label: 'step data ok false',
+      storeOptions: { applyDeploymentStep: { ok: true, data: { ok: false } } },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 1,
+    },
+    {
+      label: 'step data invalid',
+      storeOptions: { applyDeploymentStep: { ok: true, data: [] } },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 1,
+    },
+    {
+      label: 'step result non-object',
+      storeOptions: { applyDeploymentStep: 'bad' },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 1,
+    },
+    {
+      label: 'step throw',
+      storeOptions: {
+        applyDeploymentStep: () => {
+          throw new Error('step boom ' + HANDLER_KEY);
+        },
+      },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 1,
+    },
+  ];
+  for (const testCase of cases) {
+    const run = makeDeps({ storeOptions: testCase.storeOptions });
+    const handler = createDeploymentSyncHandler(run.deps);
+    const response = await handler(makeHandlerRequest({ body: {} }));
+    const { text, body } = await readHandlerJson(response);
+    assert.equal(response.status, testCase.status, testCase.label);
+    assert.deepEqual(body, { ok: false, error: testCase.error }, testCase.label);
+    assertNoLeak(text, testCase.label + ' response');
+    assert.equal(run.sarvamCalls.length, testCase.sarvamCalls, testCase.label);
+  }
+});
+
+test('2i. pause and resume success log exact succeeded steps and return action/deployment/count', async () => {
+  const pauseRun = makeDeps();
+  const pauseResponse = await createDeploymentPauseHandler(pauseRun.deps)(
+    makeHandlerRequest({ body: {} }),
+  );
+  const pauseParsed = await readHandlerJson(pauseResponse);
+  assert.equal(pauseResponse.status, 200);
+  assert.deepEqual(pauseParsed.body, {
+    ok: true,
+    action: 'pause',
+    deployment: { id: 'dep/1', status: 'paused', app_version: 3, name: 'staging' },
+    current_call_count: 2,
+  });
+  assertNoLeak(pauseParsed.text, 'pause response');
+  assert.deepEqual(storeMethodNames(pauseRun.storeCalls), [
+    'getReleaseSettings',
+    'getCurrentCallCount',
+    'applyDeploymentStep',
+  ]);
+  assert.deepEqual(pauseRun.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+  ]);
+  const pauseSteps = appliedSteps(pauseRun.storeCalls);
+  assert.equal(pauseSteps.length, 1);
+  assert.equal(pauseSteps[0].actor, ACTOR_ID);
+  assertStepShape(pauseSteps[0].step);
+  assert.deepEqual(pauseSteps[0].step, {
+    step: 'pause',
+    status: 'succeeded',
+    deployment_id: 'dep/1',
+    strategy: null,
+    from_app_version: 3,
+    to_app_version: null,
+    observed_app_version: 3,
+    from_status: 'active',
+    to_status: 'paused',
+    observed_status: 'paused',
+    current_call_count: 2,
+    error_code: null,
+    note: null,
+  });
+  assertNoLeak(JSON.stringify(pauseSteps), 'pause logged step');
+
+  const resumeRun = makeDeps({ storeOptions: { settings: settingsWith({ deployment_status: 'paused' }) } });
+  const resumeResponse = await createDeploymentResumeHandler(resumeRun.deps)(
+    makeHandlerRequest({ body: {} }),
+  );
+  const resumeParsed = await readHandlerJson(resumeResponse);
+  assert.equal(resumeResponse.status, 200);
+  assert.deepEqual(resumeParsed.body, {
+    ok: true,
+    action: 'resume',
+    deployment: { id: 'dep/1', status: 'active', app_version: 3, name: 'staging' },
+    current_call_count: 2,
+  });
+  assert.deepEqual(resumeRun.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const resumeSteps = appliedSteps(resumeRun.storeCalls);
+  assert.equal(resumeSteps.length, 1);
+  assertStepShape(resumeSteps[0].step);
+  assert.deepEqual(resumeSteps[0].step, {
+    step: 'resume',
+    status: 'succeeded',
+    deployment_id: 'dep/1',
+    strategy: null,
+    from_app_version: 3,
+    to_app_version: null,
+    observed_app_version: 3,
+    from_status: 'paused',
+    to_status: 'active',
+    observed_status: 'active',
+    current_call_count: 2,
+    error_code: null,
+    note: null,
+  });
+  assertNoLeak(JSON.stringify(resumeSteps), 'resume logged step');
+});
+
+test('2j. pause/resume provider failures log failed steps with pause_failed/resume_failed and return 502', async () => {
+  const cases = [
+    {
+      label: 'pause throw',
+      create: createDeploymentPauseHandler,
+      action: 'pause',
+      errorCode: 'pause_failed',
+      sarvamOptions: {
+        setStatus: () => {
+          throw new Error('provider boom ' + HANDLER_KEY);
+        },
+      },
+    },
+    {
+      label: 'resume ok false',
+      create: createDeploymentResumeHandler,
+      action: 'resume',
+      errorCode: 'resume_failed',
+      sarvamOptions: { setStatus: { ok: false, error: 'provider_error' } },
+    },
+  ];
+  for (const testCase of cases) {
+    const run = makeDeps({ sarvamOptions: testCase.sarvamOptions });
+    const handler = testCase.create(run.deps);
+    const response = await handler(makeHandlerRequest({ body: {} }));
+    const { text, body } = await readHandlerJson(response);
+    assert.equal(response.status, 502, testCase.label);
+    assert.deepEqual(body, { ok: false, error: 'provider_error' }, testCase.label);
+    assertNoLeak(text, testCase.label);
+    assert.equal(run.sarvamCalls.length, 1, testCase.label);
+    const steps = appliedSteps(run.storeCalls);
+    assert.equal(steps.length, 1, testCase.label);
+    assert.equal(steps[0].actor, ACTOR_ID, testCase.label);
+    assertStepShape(steps[0].step);
+    assert.deepEqual(steps[0].step, {
+      step: testCase.action,
+      status: 'failed',
+      deployment_id: 'dep/1',
+      strategy: null,
+      from_app_version: 3,
+      to_app_version: null,
+      observed_app_version: null,
+      from_status: 'active',
+      to_status: null,
+      observed_status: null,
+      current_call_count: 2,
+      error_code: testCase.errorCode,
+      note: null,
+    });
+    assertNoLeak(JSON.stringify(steps), testCase.label + ' logged step');
+  }
+});
+
+test('2k. pause/resume unconfigured returns 409 deployment_not_configured with zero provider calls', async () => {
+  for (const [name, create] of [
+    ['deployment-pause', createDeploymentPauseHandler],
+    ['deployment-resume', createDeploymentResumeHandler],
+  ]) {
+    const run = makeDeps({
+      storeOptions: { settings: settingsWith({ sarvam_workspace_id: '' }) },
+    });
+    const handler = create(run.deps);
+    const response = await handler(makeHandlerRequest({ body: {} }));
+    const { body } = await readHandlerJson(response);
+    assert.equal(response.status, 409, name);
+    assert.deepEqual(body, { ok: false, error: 'deployment_not_configured' }, name);
+    assert.equal(run.sarvamCalls.length, 0, name);
+    assert.deepEqual(storeMethodNames(run.storeCalls), ['getReleaseSettings'], name);
+  }
+});
+
+test('2l. pause/resume store failures map safely and log failures never pretend success', async () => {
+  const cases = [
+    {
+      label: 'settings forbidden',
+      storeOptions: { getReleaseSettings: { ok: false, error: 'forbidden_actor' } },
+      status: 403,
+      error: 'forbidden',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'settings throw',
+      storeOptions: {
+        getReleaseSettings: () => {
+          throw new Error('settings boom ' + HANDLER_TOKEN);
+        },
+      },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'count error',
+      storeOptions: { getCurrentCallCount: { ok: false, error: 'store_error' } },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 0,
+    },
+    {
+      label: 'step failure',
+      storeOptions: { applyDeploymentStep: { ok: false, error: 'invalid_payload' } },
+      status: 400,
+      error: 'invalid_payload',
+      sarvamCalls: 1,
+    },
+    {
+      label: 'step invalid shape',
+      storeOptions: { applyDeploymentStep: { ok: true, data: { ok: false } } },
+      status: 500,
+      error: 'invalid_response',
+      sarvamCalls: 1,
+    },
+    {
+      label: 'step throw',
+      storeOptions: {
+        applyDeploymentStep: () => {
+          throw new Error('step boom ' + HANDLER_KEY);
+        },
+      },
+      status: 500,
+      error: 'internal_error',
+      sarvamCalls: 1,
+    },
+  ];
+  for (const testCase of cases) {
+    const run = makeDeps({ storeOptions: testCase.storeOptions });
+    const handler = createDeploymentPauseHandler(run.deps);
+    const response = await handler(makeHandlerRequest({ body: {} }));
+    const { text, body } = await readHandlerJson(response);
+    assert.equal(response.status, testCase.status, testCase.label);
+    assert.deepEqual(body, { ok: false, error: testCase.error }, testCase.label);
+    assertNoLeak(text, testCase.label);
+    assert.equal(run.sarvamCalls.length, testCase.sarvamCalls, testCase.label);
+  }
+});
+
+test('2m. release guards: unconfigured, active_patch unverified, target not recorded, staging test required, rollback current', async () => {
+  const baseBody = { action: 'release', target_app_version: 4, strategy: 'pause_resume', confirm: true };
+
+  for (const action of ['release', 'rollback']) {
+    const run = makeDeps({ storeOptions: { settings: settingsWith({ sarvam_org_id: '' }) } });
+    const response = await createDeploymentReleaseHandler(run.deps)(
+      makeHandlerRequest({ body: { ...baseBody, action } }),
+    );
+    const { body } = await readHandlerJson(response);
+    assert.equal(response.status, 409, `unconfigured ${action}`);
+    assert.deepEqual(body, { ok: false, error: 'deployment_not_configured' }, `unconfigured ${action}`);
+    assert.equal(run.sarvamCalls.length, 0);
+    assert.deepEqual(storeMethodNames(run.storeCalls), ['getReleaseSettings']);
+  }
+
+  const activePatchSettingsVariants = [
+    settingsWith({ active_version_patch_verified: false }),
+    settingsWith({ active_version_patch_verified: undefined }),
+    settingsWith({ active_version_patch_verified: 'true' }),
+  ];
+  for (const settings of activePatchSettingsVariants) {
+    for (const action of ['release', 'rollback']) {
+      const run = makeDeps({ storeOptions: { settings } });
+      const response = await createDeploymentReleaseHandler(run.deps)(
+        makeHandlerRequest({
+          body: { action, target_app_version: 4, strategy: 'active_patch', confirm: true },
+        }),
+      );
+      const { body } = await readHandlerJson(response);
+      assert.equal(response.status, 409, `active_patch ${action}`);
+      assert.deepEqual(body, { ok: false, error: 'active_patch_not_verified' }, `active_patch ${action}`);
+      assert.equal(run.sarvamCalls.length, 0);
+      assert.deepEqual(storeMethodNames(run.storeCalls), ['getReleaseSettings']);
+    }
+  }
+
+  const versionMissingRun = makeDeps({ storeOptions: { version: null } });
+  const versionMissingResponse = await createDeploymentReleaseHandler(versionMissingRun.deps)(
+    makeHandlerRequest({ body: { ...baseBody, strategy: undefined } }),
+  );
+  const versionMissingBody = await readHandlerJson(versionMissingResponse);
+  assert.equal(versionMissingResponse.status, 409);
+  assert.deepEqual(versionMissingBody.body, { ok: false, error: 'target_version_not_recorded' });
+  assert.deepEqual(storeMethodNames(versionMissingRun.storeCalls), [
+    'getReleaseSettings',
+    'getAgentVersion',
+  ]);
+  assert.deepEqual(versionMissingRun.storeCalls[1].args, [4]);
+  assert.equal(versionMissingRun.sarvamCalls.length, 0);
+
+  const stagingRun = makeDeps({ storeOptions: { tested: false } });
+  const stagingResponse = await createDeploymentReleaseHandler(stagingRun.deps)(
+    makeHandlerRequest({ body: baseBody }),
+  );
+  const stagingBody = await readHandlerJson(stagingResponse);
+  assert.equal(stagingResponse.status, 409);
+  assert.deepEqual(stagingBody.body, { ok: false, error: 'staging_test_required' });
+  assert.deepEqual(storeMethodNames(stagingRun.storeCalls), [
+    'getReleaseSettings',
+    'getAgentVersion',
+    'hasStagingTest',
+  ]);
+  assert.deepEqual(stagingRun.storeCalls[2].args, [4]);
+  assert.equal(stagingRun.sarvamCalls.length, 0);
+
+  const rollbackCurrentRun = makeDeps({
+    storeOptions: { settings: settingsWith({ deployment_app_version: 3 }) },
+  });
+  const rollbackCurrentResponse = await createDeploymentReleaseHandler(rollbackCurrentRun.deps)(
+    makeHandlerRequest({ body: { ...baseBody, action: 'rollback', target_app_version: 3 } }),
+  );
+  const rollbackCurrentBody = await readHandlerJson(rollbackCurrentResponse);
+  assert.equal(rollbackCurrentResponse.status, 409);
+  assert.deepEqual(rollbackCurrentBody.body, { ok: false, error: 'already_on_version' });
+  assert.deepEqual(storeMethodNames(rollbackCurrentRun.storeCalls), ['getReleaseSettings']);
+  assert.equal(rollbackCurrentRun.sarvamCalls.length, 0);
+});
+
+test('2n. release guard store failures and invalid helper shapes map safely', async () => {
+  const releaseBody = { action: 'release', target_app_version: 4, strategy: 'pause_resume', confirm: true };
+  const cases = [
+    {
+      label: 'settings error',
+      storeOptions: { getReleaseSettings: { ok: false, error: 'store_error' } },
+      body: releaseBody,
+      status: 500,
+      error: 'internal_error',
+      storeMethods: ['getReleaseSettings'],
+    },
+    {
+      label: 'version store_error',
+      storeOptions: { getAgentVersion: { ok: false, error: 'store_error' } },
+      body: releaseBody,
+      status: 500,
+      error: 'internal_error',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion'],
+    },
+    {
+      label: 'version forbidden_actor',
+      storeOptions: { getAgentVersion: { ok: false, error: 'forbidden_actor' } },
+      body: releaseBody,
+      status: 403,
+      error: 'forbidden',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion'],
+    },
+    {
+      label: 'version invalid shape',
+      storeOptions: { getAgentVersion: { ok: true, version: 'bad' } },
+      body: releaseBody,
+      status: 500,
+      error: 'invalid_response',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion'],
+    },
+    {
+      label: 'version throw',
+      storeOptions: {
+        getAgentVersion: () => {
+          throw new Error('version boom ' + HANDLER_TOKEN);
+        },
+      },
+      body: releaseBody,
+      status: 500,
+      error: 'internal_error',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion'],
+    },
+    {
+      label: 'staging store_error',
+      storeOptions: { hasStagingTest: { ok: false, error: 'store_error' } },
+      body: releaseBody,
+      status: 500,
+      error: 'internal_error',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion', 'hasStagingTest'],
+    },
+    {
+      label: 'staging forbidden_actor',
+      storeOptions: { hasStagingTest: { ok: false, error: 'forbidden_actor' } },
+      body: releaseBody,
+      status: 403,
+      error: 'forbidden',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion', 'hasStagingTest'],
+    },
+    {
+      label: 'staging non-boolean',
+      storeOptions: { hasStagingTest: { ok: true, tested: 'true' } },
+      body: releaseBody,
+      status: 500,
+      error: 'invalid_response',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion', 'hasStagingTest'],
+    },
+    {
+      label: 'staging throw',
+      storeOptions: {
+        hasStagingTest: () => {
+          throw new Error('staging boom ' + HANDLER_KEY);
+        },
+      },
+      body: releaseBody,
+      status: 500,
+      error: 'internal_error',
+      storeMethods: ['getReleaseSettings', 'getAgentVersion', 'hasStagingTest'],
+    },
+    {
+      label: 'count failure',
+      storeOptions: { getCurrentCallCount: { ok: false, error: 'store_error' } },
+      body: releaseBody,
+      status: 500,
+      error: 'internal_error',
+      storeMethods: [
+        'getReleaseSettings',
+        'getAgentVersion',
+        'hasStagingTest',
+        'getCurrentCallCount',
+      ],
+    },
+    {
+      label: 'count invalid shape',
+      storeOptions: { getCurrentCallCount: { ok: true, count: 1.5 } },
+      body: releaseBody,
+      status: 500,
+      error: 'invalid_response',
+      storeMethods: [
+        'getReleaseSettings',
+        'getAgentVersion',
+        'hasStagingTest',
+        'getCurrentCallCount',
+      ],
+    },
+  ];
+  for (const testCase of cases) {
+    const run = makeDeps({ storeOptions: testCase.storeOptions });
+    const response = await createDeploymentReleaseHandler(run.deps)(
+      makeHandlerRequest({ body: testCase.body }),
+    );
+    const { text, body } = await readHandlerJson(response);
+    assert.equal(response.status, testCase.status, testCase.label);
+    assert.deepEqual(body, { ok: false, error: testCase.error }, testCase.label);
+    assert.equal(response.headers.get('access-control-allow-origin'), '*', testCase.label);
+    assertNoLeak(text, testCase.label);
+    assert.deepEqual(storeMethodNames(run.storeCalls), testCase.storeMethods, testCase.label);
+    assert.equal(run.sarvamCalls.length, 0, testCase.label);
+  }
+});
+
+test('2o. guarded release pause_resume success runs pause -> update -> resume and logs four exact steps', async () => {
+  const run = makeDeps();
+  const response = await createDeploymentReleaseHandler(run.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const { text, body } = await readHandlerJson(response);
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    ok: true,
+    action: 'release',
+    strategy: 'pause_resume',
+    from_app_version: 3,
+    to_app_version: 4,
+    current_call_count: 2,
+    deployment: { id: 'dep/1', status: 'active', app_version: 4, name: 'staging' },
+  });
+  assertNoLeak(text, 'release success response');
+
+  assert.deepEqual(storeMethodNames(run.storeCalls), [
+    'getReleaseSettings',
+    'getAgentVersion',
+    'hasStagingTest',
+    'getCurrentCallCount',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+  ]);
+  assert.deepEqual(run.storeCalls[1].args, [4]);
+  assert.deepEqual(run.storeCalls[2].args, [4]);
+  assert.deepEqual(run.storeCalls[3].args, [HANDLER_NOW_MS]);
+  assert.deepEqual(run.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+
+  const steps = appliedSteps(run.storeCalls);
+  assert.equal(steps.length, 4);
+  for (const entry of steps) {
+    assert.equal(entry.actor, ACTOR_ID);
+    assertStepShape(entry.step);
+  }
+  assert.deepEqual(
+    steps.map((entry) => entry.step),
+    [
+      {
+        step: 'pause',
+        status: 'succeeded',
+        deployment_id: 'dep/1',
+        strategy: 'pause_resume',
+        from_app_version: 3,
+        to_app_version: null,
+        observed_app_version: 3,
+        from_status: 'active',
+        to_status: 'paused',
+        observed_status: 'paused',
+        current_call_count: 2,
+        error_code: null,
+        note: null,
+      },
+      {
+        step: 'update_version',
+        status: 'succeeded',
+        deployment_id: 'dep/1',
+        strategy: 'pause_resume',
+        from_app_version: 3,
+        to_app_version: 4,
+        observed_app_version: 4,
+        from_status: 'paused',
+        to_status: null,
+        observed_status: 'paused',
+        current_call_count: 2,
+        error_code: null,
+        note: null,
+      },
+      {
+        step: 'resume',
+        status: 'succeeded',
+        deployment_id: 'dep/1',
+        strategy: 'pause_resume',
+        from_app_version: 3,
+        to_app_version: null,
+        observed_app_version: 4,
+        from_status: 'paused',
+        to_status: 'active',
+        observed_status: 'active',
+        current_call_count: 2,
+        error_code: null,
+        note: null,
+      },
+      {
+        step: 'release',
+        status: 'succeeded',
+        deployment_id: 'dep/1',
+        strategy: 'pause_resume',
+        from_app_version: 3,
+        to_app_version: 4,
+        observed_app_version: 4,
+        from_status: 'active',
+        to_status: 'active',
+        observed_status: 'active',
+        current_call_count: 2,
+        error_code: null,
+        note: null,
+      },
+    ],
+  );
+  assertNoLeak(JSON.stringify(steps), 'release logged steps');
+});
+
+test('2p. guarded rollback pause_resume success uses same order and final rollback step without release-only checks', async () => {
+  const run = makeDeps({
+    storeOptions: { settings: settingsWith({ deployment_app_version: 3 }) },
+  });
+  const response = await createDeploymentReleaseHandler(run.deps)(
+    makeHandlerRequest({
+      body: {
+        action: 'rollback',
+        target_app_version: 2,
+        strategy: 'pause_resume',
+        confirm: true,
+      },
+    }),
+  );
+  const { body } = await readHandlerJson(response);
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    ok: true,
+    action: 'rollback',
+    strategy: 'pause_resume',
+    from_app_version: 3,
+    to_app_version: 2,
+    current_call_count: 2,
+    deployment: { id: 'dep/1', status: 'active', app_version: 2, name: 'staging' },
+  });
+  assert.ok(!storeMethodNames(run.storeCalls).includes('getAgentVersion'));
+  assert.ok(!storeMethodNames(run.storeCalls).includes('hasStagingTest'));
+  assert.deepEqual(run.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 2 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const steps = appliedSteps(run.storeCalls);
+  assert.equal(steps.length, 4);
+  assert.deepEqual(
+    steps.map((entry) => entry.step.step),
+    ['pause', 'update_version', 'resume', 'rollback'],
+  );
+  for (const entry of steps) {
+    assert.equal(entry.step.strategy, 'pause_resume');
+    assert.equal(entry.step.current_call_count, 2);
+    assertStepShape(entry.step);
+  }
+  assert.equal(steps[3].step.status, 'succeeded');
+  // The rollback action step records the target version and observed version.
+  assert.equal(steps[3].step.to_app_version, 2);
+  assert.equal(steps[3].step.observed_app_version, 2);
+});
+
+test('2q. guarded rollback with unknown current app version is not rejected as already_on_version', async () => {
+  const run = makeDeps({
+    storeOptions: { settings: settingsWith({ deployment_app_version: null }) },
+  });
+  const response = await createDeploymentReleaseHandler(run.deps)(
+    makeHandlerRequest({
+      body: { action: 'rollback', target_app_version: 3, confirm: true },
+    }),
+  );
+  const { body } = await readHandlerJson(response);
+  assert.equal(response.status, 200);
+  assert.equal(body.from_app_version, null);
+  assert.equal(body.to_app_version, 3);
+  assert.equal(body.strategy, 'pause_resume');
+});
+
+test('2r. active_patch runs only when operator-verified and updates version without pause/resume', async () => {
+  const run = makeDeps({
+    storeOptions: {
+      settings: settingsWith({ active_version_patch_verified: true }),
+    },
+  });
+  const response = await createDeploymentReleaseHandler(run.deps)(
+    makeHandlerRequest({
+      body: {
+        action: 'release',
+        target_app_version: 4,
+        strategy: 'active_patch',
+        confirm: true,
+      },
+    }),
+  );
+  const { text, body } = await readHandlerJson(response);
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    ok: true,
+    action: 'release',
+    strategy: 'active_patch',
+    from_app_version: 3,
+    to_app_version: 4,
+    current_call_count: 2,
+    deployment: { id: 'dep/1', status: 'active', app_version: 4, name: 'staging' },
+  });
+  assertNoLeak(text, 'active_patch response');
+  assert.deepEqual(run.sarvamCalls, [
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+  ]);
+  const steps = appliedSteps(run.storeCalls);
+  assert.equal(steps.length, 2);
+  assert.deepEqual(
+    steps.map((entry) => entry.step.step),
+    ['update_version', 'release'],
+  );
+  for (const entry of steps) {
+    assert.equal(entry.actor, ACTOR_ID);
+    assert.equal(entry.step.strategy, 'active_patch');
+    assert.equal(entry.step.status, 'succeeded');
+    assert.equal(entry.step.from_app_version, 3);
+    assert.equal(entry.step.to_app_version, 4);
+    assert.equal(entry.step.observed_app_version, 4);
+    assert.equal(entry.step.current_call_count, 2);
+    assert.equal(entry.step.error_code, null);
+    assertStepShape(entry.step);
+  }
+});
+
+test('2s. active_patch failure logs update and action failures and returns 502 with no pause calls', async () => {
+  const run = makeDeps({
+    storeOptions: { settings: settingsWith({ active_version_patch_verified: true }) },
+    sarvamOptions: { updateVersion: { ok: false, error: 'provider_error' } },
+  });
+  const response = await createDeploymentReleaseHandler(run.deps)(
+    makeHandlerRequest({
+      body: {
+        action: 'release',
+        target_app_version: 4,
+        strategy: 'active_patch',
+        confirm: true,
+      },
+    }),
+  );
+  const { text, body } = await readHandlerJson(response);
+  assert.equal(response.status, 502);
+  assert.deepEqual(body, { ok: false, error: 'provider_error' });
+  assertNoLeak(text, 'active_patch failure');
+  assert.deepEqual(run.sarvamCalls, [
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+  ]);
+  const steps = appliedSteps(run.storeCalls);
+  assert.equal(steps.length, 2);
+  assert.deepEqual(
+    steps.map((entry) => entry.step.step),
+    ['update_version', 'release'],
+  );
+  for (const entry of steps) {
+    assert.equal(entry.step.status, 'failed');
+    assert.equal(entry.step.strategy, 'active_patch');
+    assert.equal(entry.step.error_code, 'update_failed');
+    assert.equal(entry.step.observed_app_version, null);
+    assertStepShape(entry.step);
+  }
+});
+
+test('2t. pause_resume pause failure logs pause + action failed, never updates version, returns 502', async () => {
+  const run = makeDeps({
+    sarvamOptions: {
+      setStatus: () => {
+        throw new Error('provider boom ' + HANDLER_KEY);
+      },
+    },
+  });
+  const response = await createDeploymentReleaseHandler(run.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const { text, body } = await readHandlerJson(response);
+  assert.equal(response.status, 502);
+  assert.deepEqual(body, { ok: false, error: 'provider_error' });
+  assertNoLeak(text, 'pause failure release');
+  assert.deepEqual(run.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+  ]);
+  const steps = appliedSteps(run.storeCalls);
+  assert.equal(steps.length, 2);
+  assertStepShape(steps[0].step);
+  assertStepShape(steps[1].step);
+  assert.equal(steps[0].step.step, 'pause');
+  assert.equal(steps[0].step.status, 'failed');
+  assert.equal(steps[0].step.error_code, 'pause_failed');
+  assert.equal(steps[0].step.strategy, 'pause_resume');
+  assert.equal(steps[1].step.step, 'release');
+  assert.equal(steps[1].step.status, 'failed');
+  assert.equal(steps[1].step.error_code, 'pause_failed');
+  assert.equal(steps[1].step.to_app_version, 4);
+});
+
+test('2u. pause_resume update failure attempts recovery resume and logs resume outcome + failed action', async () => {
+  // Recovery resume succeeds: action error_code update_failed.
+  const recoverRun = makeDeps({
+    sarvamOptions: { updateVersion: { ok: false, error: 'provider_error' } },
+  });
+  const recoverResponse = await createDeploymentReleaseHandler(recoverRun.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const recoverParsed = await readHandlerJson(recoverResponse);
+  assert.equal(recoverResponse.status, 502);
+  assert.deepEqual(recoverParsed.body, { ok: false, error: 'provider_error' });
+  assertNoLeak(recoverParsed.text, 'update failure recover run');
+  assert.deepEqual(recoverRun.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const recoverSteps = appliedSteps(recoverRun.storeCalls);
+  assert.deepEqual(
+    recoverSteps.map((entry) => [
+      entry.step.step,
+      entry.step.status,
+      entry.step.error_code,
+    ]),
+    [
+      ['pause', 'succeeded', null],
+      ['update_version', 'failed', 'update_failed'],
+      ['resume', 'succeeded', null],
+      ['release', 'failed', 'update_failed'],
+    ],
+  );
+  for (const entry of recoverSteps) assertStepShape(entry.step);
+  assert.equal(recoverSteps[2].step.to_app_version, null);
+  assert.equal(recoverSteps[2].step.to_status, 'active');
+  assert.equal(recoverSteps[2].step.from_status, 'paused');
+
+  // Recovery resume also fails: action error_code update_and_resume_failed.
+  const bothFailRun = makeDeps({
+    sarvamOptions: {
+      updateVersion: { ok: false, error: 'provider_error' },
+      setStatus: (target, action) => {
+        if (action === 'pause') {
+          return {
+            ok: true,
+            summary: { deployment_id: 'dep/1', status: 'paused', app_version: 3, name: 'staging' },
+          };
+        }
+        return { ok: false, error: 'provider_error' };
+      },
+    },
+  });
+  const bothFailResponse = await createDeploymentReleaseHandler(bothFailRun.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const bothFailParsed = await readHandlerJson(bothFailResponse);
+  assert.equal(bothFailResponse.status, 502);
+  assert.deepEqual(bothFailParsed.body, { ok: false, error: 'provider_error' });
+  assert.deepEqual(bothFailRun.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const bothFailSteps = appliedSteps(bothFailRun.storeCalls);
+  assert.deepEqual(
+    bothFailSteps.map((entry) => [
+      entry.step.step,
+      entry.step.status,
+      entry.step.error_code,
+    ]),
+    [
+      ['pause', 'succeeded', null],
+      ['update_version', 'failed', 'update_failed'],
+      ['resume', 'failed', 'resume_failed'],
+      ['release', 'failed', 'update_and_resume_failed'],
+    ],
+  );
+  for (const entry of bothFailSteps) assertStepShape(entry.step);
+});
+
+test('2v. pause_resume resume failure after update success logs resume + action failed and returns 502', async () => {
+  const run = makeDeps({
+    sarvamOptions: {
+      setStatus: (target, action) => {
+        if (action === 'pause') {
+          return {
+            ok: true,
+            summary: { deployment_id: 'dep/1', status: 'paused', app_version: 3, name: 'staging' },
+          };
+        }
+        return { ok: false, error: 'provider_error' };
+      },
+    },
+  });
+  const response = await createDeploymentReleaseHandler(run.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const { text, body } = await readHandlerJson(response);
+  assert.equal(response.status, 502);
+  assert.deepEqual(body, { ok: false, error: 'provider_error' });
+  assertNoLeak(text, 'resume failure release');
+  assert.deepEqual(run.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const steps = appliedSteps(run.storeCalls);
+  assert.deepEqual(
+    steps.map((entry) => [entry.step.step, entry.step.status, entry.step.error_code]),
+    [
+      ['pause', 'succeeded', null],
+      ['update_version', 'succeeded', null],
+      ['resume', 'failed', 'resume_failed'],
+      ['release', 'failed', 'resume_failed'],
+    ],
+  );
+  for (const entry of steps) assertStepShape(entry.step);
+  assert.equal(steps[1].step.to_app_version, 4);
+  assert.equal(steps[1].step.observed_app_version, 4);
+});
+
+test('2w. release store step-logging failures map safely and stop before further provider steps', async () => {
+  const cases = [
+    {
+      label: 'step invalid_payload',
+      apply: { ok: false, error: 'invalid_payload' },
+      status: 400,
+      error: 'invalid_payload',
+    },
+    {
+      label: 'step ok false data',
+      apply: { ok: true, data: { ok: false } },
+      status: 500,
+      error: 'invalid_response',
+    },
+    {
+      label: 'step invalid data',
+      apply: { ok: true, data: [] },
+      status: 500,
+      error: 'invalid_response',
+    },
+    {
+      label: 'step result bad',
+      apply: 'bad',
+      status: 500,
+      error: 'invalid_response',
+    },
+    {
+      label: 'step throw',
+      apply: () => {
+        throw new Error('step boom ' + HANDLER_TOKEN + ' ' + HANDLER_KEY);
+      },
+      status: 500,
+      error: 'internal_error',
+    },
+  ];
+  for (const testCase of cases) {
+    const run = makeDeps({ storeOptions: { applyDeploymentStep: testCase.apply } });
+    const response = await createDeploymentReleaseHandler(run.deps)(
+      makeHandlerRequest({
+        body: { action: 'release', target_app_version: 4, confirm: true },
+      }),
+    );
+    const { text, body } = await readHandlerJson(response);
+    assert.equal(response.status, testCase.status, testCase.label);
+    assert.deepEqual(body, { ok: false, error: testCase.error }, testCase.label);
+    assertNoLeak(text, testCase.label);
+    assert.deepEqual(
+      run.sarvamCalls,
+      [{ method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' }],
+      testCase.label + ' stops after failed pause log without update/resume',
+    );
+  }
 });

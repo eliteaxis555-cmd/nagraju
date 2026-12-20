@@ -19,6 +19,27 @@ import {
 } from '../../lib/contacts.mjs';
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
 
+const EMPTY_EDIT_FORM = Object.freeze({
+  name: '',
+  email: '',
+  language: '',
+  aliases: '',
+  tags: '',
+  is_vip: false,
+});
+
+function editFormFromValues(source) {
+  const values = source && typeof source === 'object' ? source : {};
+  return {
+    name: typeof values.name === 'string' ? values.name : '',
+    email: typeof values.email === 'string' ? values.email : '',
+    language: typeof values.language === 'string' ? values.language : '',
+    aliases: Array.isArray(values.aliases) ? values.aliases.join('\n') : '',
+    tags: Array.isArray(values.tags) ? values.tags.join(', ') : '',
+    is_vip: values.is_vip === true,
+  };
+}
+
 function mapActionError(result) {
   const code =
     result && result.data && typeof result.data.error === 'string' ? result.data.error : '';
@@ -58,14 +79,7 @@ function ContactsView() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
-  const [editForm, setEditForm] = useState({
-    name: '',
-    email: '',
-    language: '',
-    aliases: '',
-    tags: '',
-    is_vip: false,
-  });
+  const [editForm, setEditForm] = useState({ ...EMPTY_EDIT_FORM });
   const [blockReason, setBlockReason] = useState('');
   const [scoreReason, setScoreReason] = useState('');
   const [eraseReason, setEraseReason] = useState('');
@@ -194,6 +208,26 @@ function ContactsView() {
   }, [client, status, contactId, profile?.id, profile?.role]);
 
   useEffect(() => {
+    detailLoadedIdRef.current = '';
+    setContact(null);
+    setCalls([]);
+    setTickets([]);
+    setNotes([]);
+    setFollowups([]);
+    setLockAudit([]);
+    setNoteBody('');
+    setNotice('');
+    setActionError('');
+    setEditForm({ ...EMPTY_EDIT_FORM });
+    setBlockReason('');
+    setScoreReason('');
+    setEraseReason('');
+    setEraseConfirm(false);
+    setError('');
+    setNotFound(false);
+  }, [contactId]);
+
+  useEffect(() => {
     if (status !== 'active' || !client) return;
     if (contactId) {
       load();
@@ -210,15 +244,8 @@ function ContactsView() {
 
   useEffect(() => {
     if (!contact) return;
-    setEditForm({
-      name: contact.name || '',
-      email: contact.email || '',
-      language: contact.language || '',
-      aliases: Array.isArray(contact.aliases) ? contact.aliases.join('\n') : '',
-      tags: Array.isArray(contact.tags) ? contact.tags.join(', ') : '',
-      is_vip: contact.is_vip === true,
-    });
-  }, [contact?.id, contact?.aliases, contact?.tags]);
+    setEditForm(editFormFromValues(contact));
+  }, [contact?.id]);
 
   useLiveRefresh(client, ['calls', 'tickets', 'followups'], () => {
     if (contactId) {
@@ -284,11 +311,14 @@ function ContactsView() {
       setActionError(validated.error);
       return;
     }
-    await invokeContactAction(
+    const ok = await invokeContactAction(
       'contacts-update',
       { contact_id: contact.id, patch: validated.patch },
       'Contact updated.',
     );
+    if (ok) {
+      setEditForm(editFormFromValues(validated.patch));
+    }
   };
 
   const submitBlock = async () => {

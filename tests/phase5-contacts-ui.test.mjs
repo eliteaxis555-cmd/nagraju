@@ -956,6 +956,50 @@ test('Contacts page separates initial loading from background refresh without un
   assert.ok(source.includes('detailLoadedIdRef.current = contactId;'));
 });
 
+test('Contacts page resets all contact-scoped form, DPDP confirmation and notice state on contactId changes', () => {
+  const source = read('src/app/contacts/page.jsx');
+  const resetMatch = source.match(
+    /useEffect\(\(\) => \{\s*detailLoadedIdRef\.current = '';[\s\S]*?\}, \[contactId\]\);/,
+  );
+  assert.ok(resetMatch, 'contactId reset effect must exist');
+  const resetBlock = resetMatch[0];
+  for (const resetCall of [
+    'setContact(null);',
+    'setCalls([]);',
+    'setTickets([]);',
+    'setNotes([]);',
+    'setFollowups([]);',
+    'setLockAudit([]);',
+    'setNoteBody(\'\');',
+    'setNotice(\'\');',
+    'setActionError(\'\');',
+    'setEditForm({ ...EMPTY_EDIT_FORM });',
+    'setBlockReason(\'\');',
+    'setScoreReason(\'\');',
+    'setEraseReason(\'\');',
+    'setEraseConfirm(false);',
+  ]) {
+    assert.ok(resetBlock.includes(resetCall), `contactId reset effect must call ${resetCall}`);
+  }
+  assert.ok(resetBlock.includes('setEraseConfirm(false);'));
+  assert.ok(!resetBlock.includes('setEraseConfirm(true)'));
+  assert.ok(source.includes('EMPTY_EDIT_FORM'));
+});
+
+test('Contacts edit form only re-syncs on contact id change or successful save, not on background array refresh', () => {
+  const source = read('src/app/contacts/page.jsx');
+  assert.ok(source.includes('function editFormFromValues(source)'));
+  assert.match(source, /useEffect\(\(\) => \{\s*if \(!contact\) return;\s*setEditForm\(editFormFromValues\(contact\)\);\s*\}, \[contact\?\.id\]\);/);
+  assert.ok(!/\[contact\?\.id,\s*contact\?\.aliases/.test(source));
+  assert.ok(!/\[contact\?\.id,\s*contact\?\.tags\]/.test(source));
+  assert.ok(!source.includes('[contact?.aliases'));
+  assert.ok(!source.includes('[contact?.tags]'));
+  assert.match(
+    source,
+    /const ok = await invokeContactAction\(\s*'contacts-update',[\s\S]*?if \(ok\) \{\s*setEditForm\(editFormFromValues\(validated\.patch\)\);/,
+  );
+});
+
 test('Contacts page reads masked views only, renders view phone without client masking and stays write-free', () => {
   const source = read('src/app/contacts/page.jsx');
   assert.ok(source.includes('useDashboardSession'));

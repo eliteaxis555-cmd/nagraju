@@ -32,11 +32,27 @@ import { createTicketsUpdateHandler } from '../_shared/tickets-handler.ts';
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
 const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-function misconfiguredResponse(): Response {
-  return new Response(JSON.stringify({ ok: false, error: 'server_misconfigured' }), {
-    status: 500,
-    headers: { 'content-type': 'application/json' },
-  });
+function misconfiguredResponse(req: Request): Response {
+  const preflight = Boolean(req && req.method === 'OPTIONS');
+  return new Response(
+    preflight ? null : JSON.stringify({ ok: false, error: 'server_misconfigured' }),
+    preflight
+      ? {
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'POST, OPTIONS',
+            'access-control-allow-headers': 'authorization, apikey, content-type',
+          },
+        }
+      : {
+          status: 500,
+          headers: {
+            'content-type': 'application/json',
+            'access-control-allow-origin': '*',
+          },
+        },
+  );
 }
 
 if (
@@ -45,7 +61,7 @@ if (
   typeof serviceRoleKey !== 'string' ||
   serviceRoleKey.trim().length === 0
 ) {
-  Deno.serve(() => misconfiguredResponse());
+  Deno.serve((req) => misconfiguredResponse(req));
 } else {
   const client = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },

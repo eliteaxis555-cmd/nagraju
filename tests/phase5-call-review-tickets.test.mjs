@@ -1554,12 +1554,21 @@ test('29. misconfigured guard is a constant response with no env identifiers or 
       `${entry.label} has exactly one Response construction helper`,
     );
     assert.ok(
-      source.includes('Deno.serve(() => misconfiguredResponse());'),
+      source.includes('Deno.serve((req) => misconfiguredResponse(req));'),
       `${entry.label} serves the constant guard when misconfigured`,
     );
     assert.ok(
       source.includes('Deno.serve((req) => handler(req));'),
       `${entry.label} delegates normal requests to the handler`,
     );
+    assert.ok(source.includes("req.method === 'OPTIONS'"), `${entry.label} guard handles OPTIONS`);
+    assert.ok(source.includes("'access-control-allow-origin': '*'"), `${entry.label} guard sets allow-origin`);
+    assert.ok(source.includes("'access-control-allow-methods': 'POST, OPTIONS'"), `${entry.label} guard sets allow-methods`);
+    assert.ok(
+      source.includes("'access-control-allow-headers': 'authorization, apikey, content-type'"),
+      `${entry.label} guard sets allow-headers`,
+    );
+    assert.ok(source.includes('status: 204'), `${entry.label} guard returns 204 for OPTIONS`);
+    assert.ok(source.includes('status: 500'), `${entry.label} guard returns 500 when misconfigured`);
   }
 });

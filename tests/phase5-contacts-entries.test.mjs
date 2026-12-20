@@ -222,13 +222,22 @@ test('6. misconfigured guard is constant, non-interpolated and wired to adapters
       `${entry.name} has one Response construction (the misconfigured guard)`,
     );
     assert.ok(
-      source.includes('Deno.serve(() => misconfiguredResponse())'),
+      source.includes('Deno.serve((req) => misconfiguredResponse(req))'),
       `${entry.name} serves the constant guard when misconfigured`,
     );
     assert.ok(
       source.includes('Deno.serve((req) => handler(req))'),
       `${entry.name} delegates requests to the handler`,
     );
+    assert.ok(source.includes("req.method === 'OPTIONS'"), `${entry.name} guard handles OPTIONS`);
+    assert.ok(source.includes("'access-control-allow-origin': '*'"), `${entry.name} guard sets allow-origin`);
+    assert.ok(source.includes("'access-control-allow-methods': 'POST, OPTIONS'"), `${entry.name} guard sets allow-methods`);
+    assert.ok(
+      source.includes("'access-control-allow-headers': 'authorization, apikey, content-type'"),
+      `${entry.name} guard sets allow-headers`,
+    );
+    assert.ok(source.includes('status: 204'), `${entry.name} guard returns 204 for OPTIONS`);
+    assert.ok(source.includes('status: 500'), `${entry.name} guard returns 500 for misconfigured requests`);
     assert.ok(
       source.includes("const supabaseUrl = Deno.env.get('SUPABASE_URL');"),
       `${entry.name} reads SUPABASE_URL`,

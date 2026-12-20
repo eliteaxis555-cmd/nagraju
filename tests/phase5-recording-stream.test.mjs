@@ -1226,9 +1226,7 @@ test('34. recording-stream entry has a constant misconfigured guard, client flag
     'guard returns the constant misconfigured error',
   );
   assert.ok(
-    entrySource.includes(
-      "new Response(JSON.stringify({ ok: false, error: 'server_misconfigured' }), {",
-    ),
+    entrySource.includes("JSON.stringify({ ok: false, error: 'server_misconfigured' })"),
     'guard builds the constant misconfigured body',
   );
   assert.equal(
@@ -1236,6 +1234,15 @@ test('34. recording-stream entry has a constant misconfigured guard, client flag
     1,
     'entry has exactly one Response construction helper',
   );
+  assert.ok(entrySource.includes("req.method === 'OPTIONS'"), 'guard handles OPTIONS');
+  assert.ok(entrySource.includes("'access-control-allow-origin': '*'"), 'guard sets allow-origin');
+  assert.ok(entrySource.includes("'access-control-allow-methods': 'GET, OPTIONS'"), 'guard sets GET allow-methods');
+  assert.ok(
+    entrySource.includes("'access-control-allow-headers': 'authorization, apikey, content-type'"),
+    'guard sets allow-headers',
+  );
+  assert.ok(entrySource.includes('status: 204'), 'guard returns 204 for OPTIONS');
+  assert.ok(entrySource.includes('status: 500'), 'guard returns 500 when misconfigured');
 
   const guardBodyLine = entrySource
     .split(/\r?\n/)
@@ -1270,7 +1277,7 @@ test('34. recording-stream entry has a constant misconfigured guard, client flag
   assert.ok(callBlock.includes('auth: createSupabaseDashboardAuth(client)'));
   assert.ok(callBlock.includes('store: createSupabaseRecordingStore(client)'));
   assert.ok(callBlock.includes('sarvamApiKey'));
-  assert.ok(entrySource.includes('Deno.serve(() => misconfiguredResponse())'));
+  assert.ok(entrySource.includes('Deno.serve((req) => misconfiguredResponse(req))'));
   assert.ok(entrySource.includes('Deno.serve((req) => handler(req))'));
 });
 

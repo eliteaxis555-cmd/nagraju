@@ -21,6 +21,7 @@ const stripSqlComments = (sql) => sql.replace(/--.*$/gm, '');
 const migration014Path = 'supabase/migrations/014_editors_knowledge_release.sql';
 const verificationPath = 'supabase/tests/phase6_verification.sql';
 const migration014 = read(migration014Path);
+const verificationSql = read(verificationPath);
 const migrationHeader = migration014
   .slice(0, migration014.indexOf('alter table public.settings'))
   .replace(/--\s?/g, ' ')
@@ -160,8 +161,13 @@ const hasPinnedFunction = (name) => {
 test('1. migration 014 is a new re-runnable file after frozen 001-013 and leaves them untouched', () => {
   assert.ok(existsSync(path.join(root, migration014Path)), '014_editors_knowledge_release.sql must exist');
   assert.ok(migration014.length > 0, '014_editors_knowledge_release.sql must be non-empty');
+  assert.ok(existsSync(path.join(root, verificationPath)), 'phase6_verification.sql must exist under supabase/tests/');
 
   const files = readdirSync(path.join(root, 'supabase/migrations'));
+  assert.ok(
+    !files.includes('phase6_verification.sql'),
+    'phase6_verification.sql must live under supabase/tests/, not supabase/migrations/',
+  );
   for (const name of frozenNames) {
     assert.ok(files.includes(name), `frozen migration ${name} must still exist`);
     const sql = read(`supabase/migrations/${name}`);
@@ -1006,5 +1012,303 @@ test('7. migration 014 remaining RPCs enforce signatures, allowlists, bounds, gu
     assert.ok(depAudit.includes("'note_present', v_note is not null"));
     assert.ok(!/'note',\s*v_note/.test(depAudit), 'deployment audit must not store note text');
     assert.ok(!/p_step ->> 'note'/.test(depAudit), 'deployment audit must not store raw note');
+  }
+});
+
+test('8. verification SQL is rollback-only, synthetic-only and DO-block wrapped', () => {
+  assert.match(verificationSql, /NOT A MIGRATION/i);
+  assert.match(verificationSql, /014_editors_knowledge_release\.sql/i);
+  assert.match(verificationSql, /rollback/i);
+
+  const cleaned = stripSqlComments(verificationSql);
+  const nonEmpty = cleaned.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  assert.equal(nonEmpty[0], 'begin;', 'first SQL statement must be begin;');
+  assert.equal(nonEmpty[nonEmpty.length - 1], 'rollback;', 'last SQL statement must be rollback;');
+  assert.equal((cleaned.match(/^\s*begin\s*;/gim) ?? []).length, 1, 'exactly one begin;');
+  assert.equal((cleaned.match(/^\s*rollback\s*;/gim) ?? []).length, 1, 'exactly one rollback;');
+
+  // Synthetic phones only: every +<country><number> literal starts +9190000000.
+  assert.ok(verificationSql.includes('+9190000000'), 'must use synthetic +9190000000xx phones');
+  const phones = verificationSql.match(/\+[1-9][0-9]{7,14}/g) ?? [];
+  assert.ok(phones.length > 0);
+  for (const phone of phones) {
+    assert.ok(
+      phone.startsWith('+9190000000'),
+      `verification SQL phone literal must be synthetic +9190000000xx, got ${phone}`,
+    );
+  }
+
+  // Synthetic UUID fixtures only (00000000-0000-4000-8000-0000000006xx).
+  const uuids = verificationSql.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi) ?? [];
+  assert.ok(uuids.length > 0, 'verification SQL must use fixed synthetic UUIDs');
+  for (const uuid of uuids) {
+    assert.ok(
+      uuid.toLowerCase().startsWith('00000000-0000-4000-8000-0000000006'),
+      `verification SQL UUID literal must be a synthetic 6xx fixture, got ${uuid}`,
+    );
+  }
+
+  // Synthetic emails only (@example.invalid).
+  const emails = verificationSql.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g) ?? [];
+  assert.ok(emails.length > 0, 'verification SQL must use synthetic emails');
+  for (const email of emails) {
+    assert.ok(
+      email.endsWith('@example.invalid'),
+      `verification SQL email literal must be synthetic @example.invalid, got ${email}`,
+    );
+  }
+  assert.ok(verificationSql.includes('Synthetic'), 'verification SQL fixture labels must be synthetic');
+
+  assert.ok(!/cron\.schedule/i.test(cleaned), 'verification SQL must not schedule cron jobs');
+  assert.ok(!verificationSql.includes('.env.local'), 'verification SQL must not reference env files');
+  assert.ok(
+    !verificationSql.includes('SUPABASE_SERVICE_ROLE_KEY'),
+    'verification SQL must not reference service-role env names',
+  );
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(verificationSql), 'verification SQL must not contain sk_ literals');
+  assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(verificationSql), 'verification SQL must not contain whsec_ literals');
+  assert.ok(
+    !/Bearer\s+[A-Za-z0-9._-]{10,}/.test(verificationSql),
+    'verification SQL must not contain bearer token literals',
+  );
+
+  const passCount = (verificationSql.match(/raise notice 'PASS:/g) || []).length;
+  assert.ok(passCount >= 150, `expected many PASS notices, got ${passCount}`);
+  assert.ok(
+    (cleaned.match(/\bdo \$\$/gi) || []).length >= 17,
+    'expected seventeen DO blocks covering every verification section',
+  );
+  assert.ok(
+    (verificationSql.match(/--\s*Expected output:/gi) || []).length >= 17,
+    'expected an Expected output comment per section',
+  );
+});
+
+test('9. verification SQL has zero bare DDL/DML lines outside DO blocks', () => {
+  const noComments = stripSqlComments(verificationSql);
+  const lines = noComments.split(/\r?\n/);
+  const offenders = [];
+  let inDo = false;
+  const dmlRe = /^(insert|update|delete|create|alter|drop|grant|revoke|truncate|select)\b/i;
+  const topRe = /^(begin|rollback)\s*;$/i;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed === '') continue;
+
+    if (!inDo) {
+      if (/^do\s+\$\$/i.test(trimmed)) {
+        inDo = true;
+        continue;
+      }
+      if (topRe.test(trimmed)) continue;
+      if (dmlRe.test(trimmed)) {
+        offenders.push({ line: i + 1, text: trimmed });
+      } else if (!/^do\s+\$/i.test(trimmed)) {
+        offenders.push({ line: i + 1, text: trimmed });
+      }
+    } else if (/^\$\$\s*;$/i.test(trimmed) || /^end\s*\$\$\s*;$/i.test(trimmed)) {
+      inDo = false;
+    }
+  }
+
+  assert.equal(inDo, false, 'every DO block must be closed');
+  assert.deepEqual(offenders, [], `unexpected top-level SQL lines: ${JSON.stringify(offenders)}`);
+});
+
+test('10. verification SQL proves every Phase 6 function, trigger, RLS/grant, error, audit, idempotency, updated_at, role and no-cron invariant', () => {
+  for (const fnName of allFunctionNames) {
+    assert.ok(verificationSql.includes(fnName), `verification SQL must exercise ${fnName}`);
+  }
+  for (const rpc of [...coreRpcFunctions, ...remainingRpcFunctions]) {
+    assert.ok(verificationSql.includes(`public.${rpc.name}(`), `verification SQL must call ${rpc.name}`);
+  }
+  for (const trigger of [
+    'catalog_items_audit_change',
+    'branches_audit_change',
+    'business_hours_audit_change',
+    'holidays_audit_change',
+  ]) {
+    assert.ok(verificationSql.includes(trigger), `verification SQL must verify trigger ${trigger}`);
+  }
+
+  for (const code of [
+    'forbidden_actor',
+    'invalid_payload',
+    'invalid_import',
+    'item_not_found',
+    'branch_not_found',
+    'staff_not_found',
+    'stale_catalog_version',
+    'publication_not_found',
+    'self_change_forbidden',
+    'last_admin_required',
+    'user_not_found',
+  ]) {
+    assert.ok(verificationSql.includes(code), `verification SQL must assert error code ${code}`);
+  }
+
+  for (const action of [
+    'knowledge_publish',
+    'agent_version_recorded',
+    'knowledge_staging_tested',
+    'staff_update',
+    'settings_update',
+    'agent_modes_update',
+    'user_create',
+    'user_update',
+    'deployment_sync',
+    'deployment_pause',
+    'deployment_resume',
+    'deployment_update_version',
+    'deployment_release',
+    'branch_insert',
+    'branch_update',
+    'business_hours_insert',
+    'business_hours_update',
+    'business_hours_delete',
+    'holiday_insert',
+    'holiday_update',
+    'holiday_delete',
+  ]) {
+    assert.ok(verificationSql.includes(action), `verification SQL must assert audit action/event ${action}`);
+  }
+
+  // Old preseeded updated_at values (never two now()-stamped values compared).
+  assert.ok(verificationSql.includes("now() - interval '1 hour'"), 'must preseed an OLD updated_at value');
+  assert.ok(verificationSql.includes('preseeded old updated_at'), 'must assert updated_at against the preseeded old value');
+  assert.ok(
+    !/(updated_at|staging_tested_at)[^\n;]*>\s*now\(\)/i.test(verificationSql),
+    'verification SQL must not compare two now()-stamped values in the single transaction',
+  );
+  assert.ok(
+    verificationSql.includes("(v_res->>'staging_tested_at')::timestamptz = v_staging_ts"),
+    'staging identical repeat must assert preserved staging_tested_at',
+  );
+
+  for (const needle of [
+    'Phase 6 functions are SECURITY DEFINER with pinned search_path',
+    'execute granted only to service_role',
+    'execute denied to anon and authenticated',
+    'knowledge_publications has RLS enabled',
+    'knowledge_publications has exactly one RLS policy',
+    'knowledge_publications_select_managers is select-only for active admin/manager',
+    'knowledge_publications grants are select-only to authenticated and anon denied',
+    'knowledge_publications sequence revoked from authenticated/anon and granted to service_role',
+    'settings deployment/verification columns exist with expected types and nullability',
+    'settings.active_version_patch_verified default is false',
+    'settings active_version_patch_verified false and deployment fields null',
+    'audit trigger exists AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW',
+    'writes remain service-role-only and anon has no access',
+    'no cron.job table or Phase 6 schedule rows exist',
+    'no Phase 6 cron.job rows created',
+    'Phase 6 synthetic auth.users/profiles/catalog/branch fixtures created with old preseeded updated_at values',
+    'save_catalog_item insert trims/dedupes fields and sets updated_by=actor and updated_at > old cutoff',
+    'save_catalog_item update sets updated_by=manager and updated_at greater than preseeded old updated_at',
+    'save_catalog_item update bumps catalog_version once and attributes catalog_changes.changed_by=actor',
+    'save_catalog_item no-op repeat returns changed false, keeps updated_at unchanged and does not bump catalog_version',
+    'save_catalog_item no-op repeat writes no catalog_changes row',
+    'save_catalog_item returns allowlisted item JSON including id, updated_at and updated_by',
+    'save_catalog_item unknown update id raises item_not_found',
+    'save_catalog_item rejected writes leave catalog_version unchanged',
+    'catalog_items_audit_change trigger writes catalog_changes with changed_by=actor and item_id=catalog id',
+    'import_catalog_items upsert updates existing row with updated_by=actor and updated_at greater than preseeded old updated_at',
+    'import_catalog_items inserts new row with defaults and updated_by=actor',
+    'import_catalog_items bumps catalog_version once per inserted/updated row (2 rows)',
+    'import_catalog_items identical repeat returns unchanged=2 with no DML, no updated_at change and no catalog_version bump',
+    'import_catalog_items rejects invalid rows atomically (invalid_import, no writes, no catalog_version bump)',
+    'import_catalog_items trigger rows attribute catalog_changes.changed_by=actor',
+    'save_branch update trims/normalises fields, stores hours as JSONB string and sets updated_at > preseeded old updated_at',
+    'save_branch update persists updated_at greater than preseeded old updated_at and bumps catalog_version once',
+    'save_branch update trigger audits branch_update with entity branches, entity_id id::text and user_id=actor',
+    'save_branch no-op repeat returns changed false with no trigger audit and no catalog_version bump',
+    'save_branch create inserts unique code slug branch, audits branch_insert with entity branches and bumps catalog_version',
+    'save_branch rejects code changes on update with invalid_payload',
+    'save_branch unknown update id raises branch_not_found',
+    'save_business_hours empty array clears all rows and empty->empty returns changed false',
+    'save_business_hours inserts changed days and bumps catalog_version once per row',
+    'save_business_hours insert trigger audits business_hours_insert entity business_hours entity_id day_of_week::text',
+    'save_business_hours same-value repeat returns changed false with no DML, audit or catalog_version bump',
+    'save_business_hours diff upserts changed, inserts new and deletes absent days with catalog_version bumps',
+    'save_business_hours rejects duplicate days with invalid_payload',
+    'save_business_hours rejected writes leave catalog_version unchanged',
+    'save_holidays empty array clears all rows and empty->empty returns changed false',
+    'save_holidays inserts rows and bumps catalog_version once per row',
+    'save_holidays insert trigger audits holiday_insert entity holidays entity_id YYYY-MM-DD',
+    'save_holidays same-value repeat returns changed false with no DML, audit or catalog_version bump',
+    'save_holidays diff upserts changed, inserts new and deletes absent days with catalog_version bumps',
+    'save_holidays rejects unreal calendar date 2026-02-30 with invalid_payload',
+    'save_holidays rejected writes leave catalog_version unchanged',
+    'save_staff_member insert stores sorted unique days/rank/active and does not bump catalog_version',
+    'save_staff_member insert audits staff_update field names/days_count/rank/active only without name or phone',
+    'save_staff_member no-op repeat returns changed false with no audit row',
+    'save_staff_member partial active update by manager audits before/after state without name/phone and does not bump catalog_version',
+    'save_staff_member unknown update id raises staff_not_found',
+    'update_settings rejects enabling callback_auto_enabled without complete callback fields',
+    'update_settings rejects empty patch, disallowed keys and out-of-bound/bad scoring patches with invalid_payload',
+    'update_settings rejected patches write no settings change and no audit row',
+    'update_settings trims/dedupes languages, returns changed_fields names only and audits settings_update with changed field names only (no values)',
+    'update_settings same-value repeat returns changed false with no audit row',
+    'settings_update audit never stores alert_email value',
+    'update_settings scoring merge updates provided weight, preserves other weights and bands and validates ordering',
+    'update_settings scoring same-value repeat returns changed false with no audit row',
+    'update_settings scoring bands merge enforces ordering and preserves weights',
+    'update_settings accepts complete callback_auto_enabled patch and persists gating fields',
+    'update_settings complete callback patch repeat returns changed false',
+    'update_settings disabling callback_auto_enabled returns changed_fields [callback_auto_enabled]',
+    'update_settings accepts remaining allowlisted fields with trimming/bounds and audit keeps field names only (no phone/email values)',
+    'update_agent_modes updates settings, audits agent_modes_update modes only and returns modes',
+    'update_agent_modes invalid values write no audit row',
+    'update_agent_modes same-value repeat returns changed false with no audit row',
+    'publish_knowledge_block rejects a stale catalog_version with stale_catalog_version',
+    'publish_knowledge_block requires included/excluded/warnings arrays',
+    'publish_knowledge_block inserts publication with text/preview/arrays/created_by and sets published_catalog_version',
+    'knowledge_publish audit uses entity knowledge_publications, entity_id publication id text and counts only (no text/preview/note)',
+    'publish_knowledge_block identical repeat returns changed false, ensures published_catalog_version, writes no duplicate row or audit',
+    'record_knowledge_applied returns changed true with publication_id, agent_id and app_version',
+    'record_knowledge_applied upserts agents + agent_versions and updates publication applied fields',
+    'agent_version_recorded audit uses entity knowledge_publications, entity_id publication id text and ids/versions/method only',
+    'record_knowledge_applied identical repeat returns changed false with no audit row and preserves applied_at',
+    'record_knowledge_applied unknown publication raises publication_not_found',
+    'publish_knowledge_block creates a second publication for different knowledge text',
+    'mark_knowledge_staging_tested requires an applied agent version (invalid_payload)',
+    'record_knowledge_applied records second publication applied version 8 with paste method',
+    'mark_knowledge_staging_tested records staging_tested_at/by/note and returns changed true shape {ok,changed,publication_id,staging_tested_at}',
+    'knowledge_staging_tested audit uses entity knowledge_publications, entity_id publication id text and publication/app/catalog ids only',
+    'mark_knowledge_staging_tested identical-note repeat returns changed false, preserves staging_tested_at and writes no new audit row',
+    'mark_knowledge_staging_tested note change records again with changed true and a new audit row',
+    'mark_knowledge_staging_tested unknown publication raises publication_not_found',
+    'save_user_profile rejects manager, agent and viewer actors with forbidden_actor (admin only)',
+    'save_user_profile inserts missing profile for existing auth user, audits user_create with changed field names/role/active only and never full_name/email',
+    'save_user_profile update changes profile and audits user_update without full_name/email values',
+    'save_user_profile identical repeat returns changed false with no audit row',
+    'save_user_profile rejects own role change with self_change_forbidden',
+    'save_user_profile rejects own deactivation with self_change_forbidden',
+    'save_user_profile allows own full_name update while self role/active change stays refused',
+    'save_user_profile rejects demoting the last active admin with last_admin_required',
+    'save_user_profile rejects deactivating the last active admin with last_admin_required',
+    'save_user_profile unknown auth user maps FK failure to user_not_found',
+    'save_user_profile unknown auth user wrote no profile row',
+    'user_create/user_update audit rows contain no full_name or email values',
+    'apply_deployment_step rejects invalid step/status/keys/versions/statuses/count/error_code/note with invalid_payload and writes nothing',
+    'apply_deployment_step rejected patches write no settings change and no deployment audit row',
+    'apply_deployment_step succeeded sync inserts deployment_sync audit (no PII/note text), updates settings deployment status/version/synced_at and returns deployment shape',
+    'apply_deployment_step succeeded pause falls back to paused status and keeps existing app_version',
+    'apply_deployment_step succeeded resume uses observed_status/observed_app_version and updates settings',
+    'apply_deployment_step failed update_version writes deployment_update_version audit with error_code/strategy and leaves settings deployment state unchanged',
+    'apply_deployment_step succeeded release uses strategy/to_app_version, sets active status/version and audit',
+    'actor rejected with forbidden_actor on every admin/manager RPC (%) including save_user_profile',
+    "when v_actor = v_agent then 'agent' else 'viewer' end",
+    'save_user_profile rejects manager actor with forbidden_actor (admin only)',
+    'save_user_profile rejects manager actor with forbidden_actor (admin only)',
+    'inactive admin actor rejected with forbidden_actor',
+    'audit convention branches entity_id=id::text verified',
+    'audit convention business_hours entity_id=day_of_week::text verified',
+    'audit convention holidays entity_id=YYYY-MM-DD verified',
+    'audit convention knowledge_publications entity_id=publication id text verified',
+    'settings.active_version_patch_verified remained false through every Phase 6 RPC (procedural operator gate only)',
+    'all Phase 6 verification writes stayed inside the single transaction; the final ROLLBACK leaves no synthetic rows behind',
+  ]) {
+    assert.ok(verificationSql.includes(needle), `verification SQL must prove: ${needle}`);
   }
 });

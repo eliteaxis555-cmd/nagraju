@@ -2551,4 +2551,326 @@ test('35. users-store only performs auth admin list/create/delete and allowliste
   assert.deepEqual(calls[4], { op: 'deleteUser', id: CREATED_USER_ID });
 });
 
+// ---------------------------------------------------------------------------
+// Task 3: thin Deno entries for settings-update, agent-modes and users-admin
+// ---------------------------------------------------------------------------
+
+const ENTRY_TESTS = [
+  {
+    name: 'settings-update',
+    file: 'supabase/functions/settings-update/index.ts',
+    handlerName: 'createSettingsUpdateHandler',
+    handlerModule: '../_shared/settings-handlers.ts',
+    requirements: ['UI-13'],
+    wiring: ['auth: createSupabaseDashboardAuth(client)', 'store: createSupabaseAdminStore(client)'],
+  },
+  {
+    name: 'agent-modes',
+    file: 'supabase/functions/agent-modes/index.ts',
+    handlerName: 'createAgentModesHandler',
+    handlerModule: '../_shared/settings-handlers.ts',
+    requirements: ['UI-10'],
+    wiring: ['auth: createSupabaseDashboardAuth(client)', 'store: createSupabaseAdminStore(client)'],
+  },
+  {
+    name: 'users-admin',
+    file: 'supabase/functions/users-admin/index.ts',
+    handlerName: 'createUsersAdminHandler',
+    handlerModule: '../_shared/users-handlers.ts',
+    requirements: ['UI-13'],
+    wiring: [
+      'auth: createSupabaseDashboardAuth(client)',
+      'store: createSupabaseAdminStore(client)',
+      'usersStore: createSupabaseUsersStore(client)',
+    ],
+  },
+];
+
+const ALL_ENTRY_HANDLER_NAMES = ENTRY_TESTS.map((entry) => entry.handlerName);
+
+const FORBIDDEN_ENTRY_ENV_NAMES = [
+  'SARVAM_API_KEY',
+  'TOOL_SECRET',
+  'CRON_SECRET',
+  'SARVAM_WEBHOOK_SIGNING_SECRET',
+  'TICKET_TOOL_MODE',
+  'START_HOOK_MODE',
+  'SUPABASE_ANON_KEY',
+];
+
+const FORBIDDEN_ENTRY_PATTERNS = [
+  'console.',
+  'process.env',
+  'fetch(',
+  'verifyJwt',
+  'supabase.auth.getUser',
+  'client.auth',
+  '.from(',
+  '.rpc(',
+  '.env.local',
+  'require(',
+  'import(',
+  'JSON.parse',
+  'request.json',
+  'readJsonBody',
+  'node:',
+];
+
+function entryEnvReads(source) {
+  return [...source.matchAll(/Deno\.env\.get\('([^']+)'\)/g)]
+    .map((match) => match[1])
+    .sort();
+}
+
+test('36. all three Phase 6 entries exist and import only the pinned supabase-js version', () => {
+  for (const entry of ENTRY_TESTS) {
+    assert.ok(existsSync(path.join(root, entry.file)), `${entry.name} entry must exist`);
+    const source = read(entry.file);
+    assert.ok(
+      source.includes("import { createClient } from 'npm:@supabase/supabase-js@2.120.1';"),
+      `${entry.name} imports pinned createClient`,
+    );
+    const versions = [...source.matchAll(/npm:@supabase\/supabase-js@([^']+)/g)].map(
+      (match) => match[1],
+    );
+    assert.deepEqual(versions, ['2.120.1'], `${entry.name} imports only the pinned version`);
+    assert.ok(!/supabase-js@3/.test(source), `${entry.name} must not use supabase-js v3`);
+    assert.ok(
+      !/npm:@supabase\/supabase-js@[^'\s]*next/.test(source),
+      `${entry.name} must not use a pre-release next supabase-js`,
+    );
+  }
+});
+
+test('37. each entry imports its own handler and shared adapter factories only', () => {
+  for (const entry of ENTRY_TESTS) {
+    const source = read(entry.file);
+    assert.ok(
+      source.includes(
+        `import { ${entry.handlerName} } from '${entry.handlerModule}';`,
+      ),
+      `${entry.name} imports ${entry.handlerName}`,
+    );
+    assert.ok(
+      source.includes(
+        "import { createSupabaseDashboardAuth } from '../_shared/dashboard-auth-supabase.ts';",
+      ),
+      `${entry.name} imports createSupabaseDashboardAuth`,
+    );
+    assert.ok(
+      source.includes(
+        "import { createSupabaseAdminStore } from '../_shared/admin-store-supabase.ts';",
+      ),
+      `${entry.name} imports createSupabaseAdminStore`,
+    );
+    if (entry.name === 'users-admin') {
+      assert.ok(
+        source.includes(
+          "import { createSupabaseUsersStore } from '../_shared/users-store-supabase.ts';",
+        ),
+        'users-admin imports createSupabaseUsersStore',
+      );
+    } else {
+      assert.ok(
+        !source.includes('createSupabaseUsersStore') &&
+          !source.includes('users-store-supabase') &&
+          !source.includes('users-handlers'),
+        `${entry.name} must not import users-admin modules`,
+      );
+    }
+    assert.ok(source.includes(`const handler = ${entry.handlerName}({`), `${entry.name} factory call`);
+    for (const wiring of entry.wiring) {
+      assert.ok(source.includes(wiring), `${entry.name} wires ${wiring}`);
+    }
+    if (entry.name !== 'users-admin') {
+      assert.ok(
+        source.includes('store: createSupabaseAdminStore(client)'),
+        `${entry.name} wires admin store`,
+      );
+    }
+    for (const other of ALL_ENTRY_HANDLER_NAMES) {
+      if (other === entry.handlerName) continue;
+      assert.ok(!source.includes(other), `${entry.name} must not reference ${other}`);
+    }
+  }
+});
+
+test('38. entries read only SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY via Deno.env.get', () => {
+  for (const entry of ENTRY_TESTS) {
+    const source = read(entry.file);
+    assert.deepEqual(
+      entryEnvReads(source),
+      ['SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'],
+      `${entry.name} reads only the two allowed env names`,
+    );
+    assert.equal(
+      (source.match(/Deno\.env\b/g) ?? []).length,
+      2,
+      `${entry.name} has exactly two Deno.env accesses`,
+    );
+    assert.ok(
+      source.includes("const supabaseUrl = Deno.env.get('SUPABASE_URL');"),
+      `${entry.name} reads SUPABASE_URL`,
+    );
+    assert.ok(
+      source.includes("const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');"),
+      `${entry.name} reads SUPABASE_SERVICE_ROLE_KEY`,
+    );
+    for (const forbiddenEnv of FORBIDDEN_ENTRY_ENV_NAMES) {
+      assert.ok(
+        !source.includes(forbiddenEnv),
+        `${entry.name} must not mention ${forbiddenEnv}`,
+      );
+    }
+  }
+});
+
+test('39. entries stay thin and secret-free: no logs, fetch, direct table/auth calls, env files or interpolation', () => {
+  for (const entry of ENTRY_TESTS) {
+    const source = read(entry.file);
+    for (const forbidden of FORBIDDEN_ENTRY_PATTERNS) {
+      assert.ok(
+        !source.includes(forbidden),
+        `${entry.name} must not contain ${forbidden}`,
+      );
+    }
+    assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source), `${entry.name} no sk_ literal`);
+    assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source), `${entry.name} no whsec_ literal`);
+    assert.ok(
+      !/Bearer\s+[A-Za-z0-9._-]{10,}/.test(source),
+      `${entry.name} no bearer token literal`,
+    );
+    assert.ok(!source.includes('${'), `${entry.name} must not use string interpolation`);
+    assert.equal(
+      (source.match(/new Response\(/g) ?? []).length,
+      1,
+      `${entry.name} has one Response construction (the misconfigured guard)`,
+    );
+    assert.ok(!source.includes('auth.getUser'), `${entry.name} must not call getUser directly`);
+    assert.ok(
+      !source.includes('auth.admin'),
+      `${entry.name} must not call Auth admin directly`,
+    );
+    assert.ok(!source.includes('Deno.env.get(`'), `${entry.name} uses no dynamic env keys`);
+  }
+});
+
+test('40. entries document requirements, route, --no-verify-jwt Bearer auth, active profile check and invoke contract', () => {
+  for (const entry of ENTRY_TESTS) {
+    const source = read(entry.file);
+    assert.ok(source.includes('--no-verify-jwt'), `${entry.name} documents --no-verify-jwt`);
+    assert.ok(source.includes('Authorization'), `${entry.name} documents Authorization header`);
+    assert.ok(source.includes('Bearer'), `${entry.name} documents Bearer token`);
+    assert.ok(source.includes('active profile'), `${entry.name} documents active profile check`);
+    assert.ok(source.includes('getUser'), `${entry.name} documents Supabase Auth getUser`);
+    assert.ok(
+      source.includes(`Route: POST /functions/v1/${entry.name}`),
+      `${entry.name} documents its route`,
+    );
+    assert.ok(
+      source.includes('invokeDashboardFunction'),
+      `${entry.name} documents the browser invoke helper`,
+    );
+    assert.ok(source.includes('publishable apikey'), `${entry.name} documents apikey header`);
+    assert.ok(source.includes('RPC'), `${entry.name} documents role check before RPC/data call`);
+    for (const requirement of entry.requirements) {
+      assert.ok(source.includes(requirement), `${entry.name} links requirement ${requirement}`);
+    }
+    assert.ok(
+      source.includes('verified profile id'),
+      `${entry.name} documents verified actor binding`,
+    );
+    if (entry.name === 'users-admin') {
+      assert.ok(source.includes('Auth admin'), 'users-admin documents server-side Auth admin API');
+      assert.ok(source.includes('server-side'), 'users-admin documents server-side auth admin calls');
+      assert.ok(source.includes('service-role'), 'users-admin documents service-role client use');
+      assert.ok(source.includes('admin accounts'), 'users-admin documents admin-only role');
+    } else {
+      assert.ok(source.includes('admin and manager'), `${entry.name} documents admin/manager role`);
+    }
+  }
+});
+
+test('41. misconfigured guard is constant, non-interpolated CORS-aware and wired to adapters and Deno.serve', () => {
+  for (const entry of ENTRY_TESTS) {
+    const source = read(entry.file);
+    assert.ok(
+      source.includes("JSON.stringify({ ok: false, error: 'server_misconfigured' })"),
+      `${entry.name} guard returns the constant misconfigured body`,
+    );
+    assert.ok(source.includes('status: 500'), `${entry.name} guard uses status 500`);
+    assert.ok(
+      source.includes('Deno.serve((req) => misconfiguredResponse(req))'),
+      `${entry.name} serves the constant guard when misconfigured`,
+    );
+    assert.ok(
+      source.includes('Deno.serve((req) => handler(req))'),
+      `${entry.name} delegates requests to the handler`,
+    );
+    assert.ok(source.includes("req.method === 'OPTIONS'"), `${entry.name} guard handles OPTIONS`);
+    assert.ok(
+      source.includes("'access-control-allow-origin': '*'"),
+      `${entry.name} guard sets allow-origin`,
+    );
+    assert.ok(
+      source.includes("'access-control-allow-methods': 'POST, OPTIONS'"),
+      `${entry.name} guard sets allow-methods`,
+    );
+    assert.ok(
+      source.includes("'access-control-allow-headers': 'authorization, apikey, content-type'"),
+      `${entry.name} guard sets allow-headers`,
+    );
+    assert.ok(source.includes('status: 204'), `${entry.name} guard returns 204 for OPTIONS`);
+
+    const guardLine = source
+      .split(/\r?\n/)
+      .find((line) => line.includes("error: 'server_misconfigured'"));
+    assert.ok(guardLine, `${entry.name} guard line exists`);
+    for (const envName of ['supabaseUrl', 'serviceRoleKey']) {
+      assert.ok(
+        !guardLine.includes(envName),
+        `${entry.name} guard line must not reference ${envName}`,
+      );
+    }
+    const responseLine = source
+      .split(/\r?\n/)
+      .find((line) => line.includes('new Response('));
+    assert.ok(responseLine, `${entry.name} response line exists`);
+    for (const envName of ['supabaseUrl', 'serviceRoleKey']) {
+      assert.ok(
+        !responseLine.includes(envName),
+        `${entry.name} response line must not reference ${envName}`,
+      );
+    }
+
+    assert.ok(
+      source.includes('createClient(supabaseUrl, serviceRoleKey, {'),
+      `${entry.name} creates the service client from env names only`,
+    );
+    assert.ok(source.includes('persistSession: false'), `${entry.name} disables session persistence`);
+    assert.ok(
+      source.includes('autoRefreshToken: false'),
+      `${entry.name} disables auto refresh`,
+    );
+    assert.ok(
+      source.includes('auth: createSupabaseDashboardAuth(client)'),
+      `${entry.name} wires the Supabase auth adapter`,
+    );
+    assert.ok(
+      source.includes('store: createSupabaseAdminStore(client)'),
+      `${entry.name} wires the Supabase admin store adapter`,
+    );
+    if (entry.name === 'users-admin') {
+      assert.ok(
+        source.includes('usersStore: createSupabaseUsersStore(client)'),
+        'users-admin wires the users store adapter',
+      );
+    }
+    assert.ok(
+      source.includes(`const handler = ${entry.handlerName}({`),
+      `${entry.name} creates its matching handler with injected adapters`,
+    );
+  }
+});
+
 // __PHASE6_SETTINGS_TEST_CONTINUE__

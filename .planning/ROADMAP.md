@@ -112,11 +112,11 @@ Plans:
   3. Staff can open a contact timeline of calls, tickets, notes and follow-ups, maintain VIP/block/tags/aliases/notes, see the enquiry score with its why-breakdown, and correct an outcome or lock a score with a reason that is recorded
   4. Staff can move tickets open -> in_progress -> waiting_customer -> resolved -> closed, close estimate tickets with won/lost/no_response plus a note, and see a deactivated assignee's tickets return to the unassigned queue with a manager alert
   5. Staff can erase a contact on request (contact, calls, notes and audio removed, tickets anonymised, erasure logged), and new calls, tickets, follow-ups and wallet entries appear live via Realtime with times displayed in IST and stored in UTC
-**Plans**: 2/9 plans executed
+**Plans**: 4/9 plans executed
 - [x] 05-01-PLAN.md
 - [x] 05-02-PLAN.md
-- [ ] 05-03-PLAN.md
-- [ ] 05-04-PLAN.md
+- [x] 05-03-PLAN.md
+- [x] 05-04-PLAN.md
 - [ ] 05-05-PLAN.md
 - [ ] 05-06-PLAN.md
 - [ ] 05-07-PLAN.md
@@ -189,7 +189,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 2. Staging Voice Agent & Test-Call Verification | 3/4 | In Progress | - |
 | 3. Atomic Post-Call Pipeline & Call Recording | 4/4 | Complete (verifier passed 5/5 criteria, 21/21 reqs; review 12/12 fixed; hosted 29/29 on test project; prod Mumbai + real calls pending manual) | 2026-12-19 |
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 4/4 | Complete (verifier passed code/hosted-endpoint level; review 7/7 fixed; 13 BLOCKED manual items tracked: Sarvam console credential + version commits/audits, Vobiz real calls) | 2026-12-20 |
-| 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 2/9 | In Progress (9 plans + UI-SPEC committed, plan-check blockers fixed; wave 1 ready) | - |
+| 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 4/9 | In Progress (9 plans + UI-SPEC committed, plan-check blockers fixed; wave 1 ready) | - |
 | 6. Editors, Knowledge Publish & Guarded Release | 0/TBD | Not started | - |
 | 7. Follow-ups, Callbacks & Transfers | 0/TBD | Not started | - |
 | 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 0/TBD | Not started | - |

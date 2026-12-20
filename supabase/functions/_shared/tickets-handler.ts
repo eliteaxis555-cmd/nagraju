@@ -35,6 +35,7 @@ import {
   jsonResponse,
   mapStoreFailure,
   methodNotAllowed,
+  preflightResponse,
   readJsonBody,
 } from './dashboard-auth.ts';
 
@@ -93,6 +94,9 @@ export function createTicketsUpdateHandler(deps: {
   store: TicketsStore;
 }): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
+    if (request && request.method === 'OPTIONS') {
+      return preflightResponse(['POST']);
+    }
     if (!request || request.method !== 'POST') {
       return methodNotAllowed(['POST']);
     }

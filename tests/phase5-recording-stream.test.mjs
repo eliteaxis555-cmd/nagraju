@@ -892,6 +892,28 @@ test('22. handler rejects non-GET methods with 405 Allow: GET before auth, store
   }
 });
 
+test('22b. OPTIONS preflight returns 204 CORS headers before auth/store/upstream and streamed responses expose allow-origin', async () => {
+  const preflightHandler = makeHandler();
+  const preflight = await preflightHandler.handler(
+    makeRecordingRequest({ method: 'OPTIONS', token: null }),
+  );
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+  assert.equal(preflight.headers.get('access-control-allow-methods'), 'GET, OPTIONS');
+  assert.equal(
+    preflight.headers.get('access-control-allow-headers'),
+    'authorization, apikey, content-type',
+  );
+  assert.equal(preflightHandler.auth.calls.length, 0);
+  assert.equal(preflightHandler.store.calls.length, 0);
+  assert.equal(preflightHandler.upstream.calls.length, 0);
+
+  const okHandler = makeHandler();
+  const streamed = await okHandler.handler(makeRecordingRequest());
+  assert.equal(streamed.status, 200);
+  assert.equal(streamed.headers.get('access-control-allow-origin'), '*');
+});
+
 test('23. handler rejects missing or non-UUID call_id with 400 invalid_request before store or upstream calls', async () => {
   const cases = [
     { callId: null },

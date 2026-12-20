@@ -461,6 +461,36 @@ test('7. call-review non-POST methods return 405 with Allow POST and zero auth/s
   }
 });
 
+test('7b. OPTIONS preflight returns 204 CORS headers with zero auth/store calls and JSON responses set allow-origin', async () => {
+  const review = setupReview();
+  const reviewPreflight = await review.handler(
+    makeRequest({ method: 'OPTIONS', authorization: null, pathname: '/functions/v1/call-review' }),
+  );
+  assert.equal(reviewPreflight.status, 204);
+  assert.equal(reviewPreflight.headers.get('access-control-allow-origin'), '*');
+  assert.equal(reviewPreflight.headers.get('access-control-allow-methods'), 'POST, OPTIONS');
+  assert.equal(
+    reviewPreflight.headers.get('access-control-allow-headers'),
+    'authorization, apikey, content-type',
+  );
+  assert.equal(review.storeCalls.length, 0);
+  assert.equal(review.auth.calls.length, 0);
+  const reviewUnauth = await review.handler(
+    makeRequest({ method: 'POST', authorization: null, pathname: '/functions/v1/call-review' }),
+  );
+  assert.equal(reviewUnauth.status, 401);
+  assert.equal(reviewUnauth.headers.get('access-control-allow-origin'), '*');
+
+  const tickets = setupTickets();
+  const ticketsPreflight = await tickets.handler(
+    makeRequest({ method: 'OPTIONS', authorization: null, pathname: '/functions/v1/tickets-update' }),
+  );
+  assert.equal(ticketsPreflight.status, 204);
+  assert.equal(ticketsPreflight.headers.get('access-control-allow-origin'), '*');
+  assert.equal(ticketsPreflight.headers.get('access-control-allow-methods'), 'POST, OPTIONS');
+  assert.equal(tickets.storeCalls.length, 0);
+});
+
 test('8. call-review auth failures return 401/403 before store; viewer denied; agent and manager allowed', async () => {
   const unauthCases = [
     { authorization: null },

@@ -29,6 +29,7 @@ import {
   jsonResponse,
   mapStoreFailure,
   methodNotAllowed,
+  preflightResponse,
   readJsonBody,
 } from './dashboard-auth.ts';
 import { OUTPUT_VARIABLE_ENUMS } from './agent-variables.ts';
@@ -94,6 +95,9 @@ export function createCallReviewHandler(deps: {
   store: CallReviewStore;
 }): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
+    if (request && request.method === 'OPTIONS') {
+      return preflightResponse(['POST']);
+    }
     if (!request || request.method !== 'POST') {
       return methodNotAllowed(['POST']);
     }

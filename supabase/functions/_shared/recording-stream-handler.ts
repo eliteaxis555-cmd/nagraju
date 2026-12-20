@@ -35,8 +35,10 @@
 import type { DashboardAuthAdapter } from './dashboard-auth.ts';
 import {
   authenticateDashboardRequest,
+  DASHBOARD_CORS_ALLOW_ORIGIN,
   jsonResponse,
   methodNotAllowed,
+  preflightResponse,
 } from './dashboard-auth.ts';
 import type { SarvamFetchLike, SarvamStreamResult } from './sarvam.ts';
 import { buildInteractionPath, SarvamError, sarvamStreamRequest } from './sarvam.ts';
@@ -72,6 +74,10 @@ export function createRecordingStreamHandler(deps: {
   timeoutMs?: number;
 }): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
+    if (request && request.method === 'OPTIONS') {
+      return preflightResponse(['GET']);
+    }
+
     if (typeof deps.sarvamApiKey !== 'string' || deps.sarvamApiKey.trim().length === 0) {
       return jsonResponse(500, { ok: false, error: 'server_misconfigured' });
     }
@@ -161,6 +167,7 @@ export function createRecordingStreamHandler(deps: {
         'content-type': contentType,
         'cache-control': 'no-store',
         'x-content-type-options': 'nosniff',
+        'access-control-allow-origin': DASHBOARD_CORS_ALLOW_ORIGIN,
       },
     });
   };

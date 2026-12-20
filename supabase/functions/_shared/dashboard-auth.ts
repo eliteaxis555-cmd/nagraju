@@ -117,6 +117,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+export const DASHBOARD_CORS_ALLOW_ORIGIN = '*';
+export const DASHBOARD_CORS_ALLOW_HEADERS = 'authorization, apikey, content-type';
+
 export function jsonResponse(
   status: number,
   body: unknown,
@@ -124,6 +127,7 @@ export function jsonResponse(
 ): Response {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
+    'access-control-allow-origin': DASHBOARD_CORS_ALLOW_ORIGIN,
   };
   if (extraHeaders !== null && typeof extraHeaders === 'object') {
     for (const [key, value] of Object.entries(extraHeaders)) {
@@ -140,6 +144,23 @@ export function methodNotAllowed(allowed: string[]): Response {
     ? allowed.filter((method) => typeof method === 'string' && method.trim().length > 0).join(', ')
     : '';
   return jsonResponse(405, { ok: false, error: 'method_not_allowed' }, { Allow: allow });
+}
+
+export function preflightResponse(allowed: string[]): Response {
+  const methods = Array.isArray(allowed)
+    ? allowed.filter((method) => typeof method === 'string' && method.trim().length > 0)
+    : [];
+  const allowedMethods = [...methods, 'OPTIONS'].join(', ');
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'access-control-allow-origin': DASHBOARD_CORS_ALLOW_ORIGIN,
+      'access-control-allow-methods': allowedMethods,
+      'access-control-allow-headers': DASHBOARD_CORS_ALLOW_HEADERS,
+      'access-control-max-age': '86400',
+      Allow: methods.join(', '),
+    },
+  });
 }
 
 export type DashboardAuthResult =

@@ -27,6 +27,7 @@ import {
   jsonResponse,
   mapStoreFailure,
   methodNotAllowed,
+  preflightResponse,
   readJsonBody,
 } from './dashboard-auth.ts';
 
@@ -320,6 +321,9 @@ async function runPipeline<T>(
   validate: (body: Record<string, unknown>) => ValidationResult<T>,
   execute: Executor<T>,
 ): Promise<Response> {
+  if (request && request.method === 'OPTIONS') {
+    return preflightResponse(['POST']);
+  }
   if (!request || request.method !== 'POST') {
     return methodNotAllowed(['POST']);
   }

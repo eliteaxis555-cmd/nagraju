@@ -305,6 +305,28 @@ test('4. non-POST requests return 405 with Allow POST before any auth or store c
   }
 });
 
+test('4b. OPTIONS preflight returns 204 CORS headers before auth/store and JSON responses set allow-origin', async () => {
+  for (const entry of HANDLERS) {
+    const auth = makeAuth();
+    const { store, calls } = makeStore();
+    const handler = entry.create({ auth, store });
+    const preflight = await handler(makeRequest({ method: 'OPTIONS', headers: {} }));
+    assert.equal(preflight.status, 204, entry.name);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*', entry.name);
+    assert.equal(preflight.headers.get('access-control-allow-methods'), 'POST, OPTIONS', entry.name);
+    assert.equal(
+      preflight.headers.get('access-control-allow-headers'),
+      'authorization, apikey, content-type',
+      entry.name,
+    );
+    assert.equal(auth.calls.length, 0, entry.name);
+    assert.equal(calls.length, 0, entry.name);
+    const unauthorized = await handler(makeRequest({ method: 'POST', headers: {} }));
+    assert.equal(unauthorized.status, 401, entry.name);
+    assert.equal(unauthorized.headers.get('access-control-allow-origin'), '*', entry.name);
+  }
+});
+
 test('5. auth failures return 401/403 before body validation and zero store calls even for malformed bodies', async () => {
   const cases = [
     {

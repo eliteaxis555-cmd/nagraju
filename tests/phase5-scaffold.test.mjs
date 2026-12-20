@@ -1044,23 +1044,138 @@ test('login page has labelled email/password form, no self-signup, inactive hand
   assert.ok(!source.includes('signInWithPassword('), 'no direct signInWithPassword call');
 });
 
-test('minimal Today page performs one RLS ticket count read and renders connected state', () => {
+test('Today page reads masked views and RLS tables with lightweight columns only', () => {
   const source = read('src/app/page.jsx');
   assert.ok(source.includes("'use client'"));
   assert.ok(source.includes('useDashboardSession'));
-  assert.ok(source.includes("client.from('tickets')"));
-  assert.ok(source.includes(".select('id'"));
-  assert.ok(source.includes("count: 'exact'"));
-  assert.ok(source.includes("head: true"));
-  assert.ok(source.includes('Dashboard connected'));
-  assert.ok(source.includes('readable ticket row'));
-  assert.ok(source.includes('role="status"'));
+  assert.match(source, /import\s*\{\s*buildTodayViewModel\s*\}\s*from\s*['"]\.\.\/lib\/today\.mjs['"]/);
+  assert.match(source, /import\s*\{\s*formatIst\s*\}\s*from\s*['"]\.\.\/lib\/ist\.mjs['"]/);
+  assert.match(source, /import\s*\{\s*useLiveRefresh\s*\}\s*from\s*['"]\.\.\/lib\/use-live-refresh\.mjs['"]/);
+
+  assert.ok(source.includes(".from('tickets')"));
+  assert.ok(source.includes(".from('v_calls_masked')"));
+  assert.ok(source.includes(".from('v_followups_masked')"));
+  assert.ok(source.includes("client.from('v_wallet')"));
+  assert.ok(source.includes("client.from('settings')"));
+  assert.ok(!source.includes(".from('calls')"), 'calls must be read through v_calls_masked');
+  assert.ok(!source.includes(".from('followups')"), 'followups must be read through v_followups_masked');
+  assert.ok(!source.includes(".from('contacts')"), 'Today must not read contacts');
+  assert.ok(!source.includes('transcript'), 'Today must not select transcript');
+  assert.ok(!source.includes('variables'), 'Today must not select variables');
+  assert.ok(!source.includes('phone'), 'Today must not handle phone numbers or mask in React');
+
+  const callsSelectMatch = source.match(/\.from\('v_calls_masked'\)\s*\.select\('([^']+)'\)/);
+  assert.ok(callsSelectMatch, 'Today must select lightweight columns from v_calls_masked');
+  for (const column of ['started_at', 'sentiment', 'review_flags', 'outcome', 'transferred', 'transfer_answered', 'unanswered_question', 'visit_planned', 'visit_branch', 'visit_time_text', 'summary']) {
+    assert.ok(callsSelectMatch[1].includes(column), `v_calls_masked select must include ${column}`);
+  }
+  assert.ok(!callsSelectMatch[1].includes('transcript'));
+  assert.ok(!callsSelectMatch[1].includes('variables'));
+  assert.ok(!callsSelectMatch[1].includes('phone'));
+
+  const followupsSelectMatch = source.match(/\.from\('v_followups_masked'\)\s*\.select\('([^']+)'\)/);
+  assert.ok(followupsSelectMatch, 'Today must select lightweight columns from v_followups_masked');
+  for (const column of ['kind', 'status', 'mode', 'requested_text', 'due_at', 'created_at']) {
+    assert.ok(followupsSelectMatch[1].includes(column), `v_followups_masked select must include ${column}`);
+  }
+
+  assert.ok(source.includes('.in(\'status\', [\'open\', \'in_progress\', \'waiting_customer\'])'));
+  assert.ok(source.includes('.gte(\'started_at\', cutoffIso)'));
+  assert.ok(source.includes('.from(\'settings\').select(\'sla_hours, low_balance_amount\').eq(\'id\', 1).maybeSingle()'));
+});
+
+test('Today page builds view model once and renders sections in returned order without re-sorting', () => {
+  const source = read('src/app/page.jsx');
+  assert.ok(source.includes('buildTodayViewModel('));
+  assert.match(source, /buildTodayViewModel\([\s\S]*?\{\s*now:\s*new Date\(\)\s*\}/);
+  assert.match(source, /view\.sections\.map\(/);
+  assert.ok(!source.includes('.sort('), 'Today must not re-sort the view model inline');
+  assert.ok(!source.includes('.reverse('), 'Today must not reorder the view model inline');
+  assert.ok(source.includes('{view.sections.map((section) => ('));
+
+  assert.ok(source.includes('SECTION_DESCRIPTIONS'));
+  assert.ok(source.includes('Nothing here right now.'));
+  assert.ok(source.includes('Times shown in IST'));
+  assert.ok(source.includes('Wallet balance'));
+  assert.ok(source.includes('formatIst('));
+  assert.ok(!source.includes('toLocaleString('), 'timestamps must use IST helpers');
+  assert.ok(source.includes("new Intl.NumberFormat('en-IN')"));
+  assert.ok(source.includes('/call?id='));
+  assert.ok(source.includes('/contacts?id='));
+  assert.ok(source.includes('href="/tickets"'));
+  assert.ok(source.includes('TRANSFER_REASON_LABELS'));
+  assert.ok(source.includes('marked_not_answered'));
+  assert.ok(source.includes('rerang_within_30m'));
+  assert.ok(source.includes('Abandoned call'));
+  assert.ok(source.includes('Missed call'));
+  assert.ok(source.includes('No time set'));
+  assert.ok(source.includes('Auto'));
+  assert.ok(source.includes('Manual'));
+});
+
+test('Today page renders loading, error/Retry, empty and low-balance/SLA conditional states accessibly', () => {
+  const source = read('src/app/page.jsx');
+
+  assert.match(source, /role="status"[^>]*>[\s\S]{0,120}Loading Today/);
+  assert.ok(source.includes('aria-live="polite"'));
   assert.ok(source.includes('role="alert"'));
+  assert.ok(source.includes('Retry'));
+  assert.ok(source.includes('onClick={() => load()}'));
+
+  assert.ok(source.includes('useLiveRefresh(client, [\'calls\', \'tickets\', \'followups\', \'wallet_entries\'], load)'));
+  assert.ok(source.includes('useLiveRefresh('));
+  assert.ok(!source.includes('.channel('), 'page must use useLiveRefresh rather than opening channels directly');
+  assert.ok(!source.includes('postgres_changes'), 'page must not subscribe directly');
+  assert.ok(!source.includes('payload'), 'page must not read Realtime payloads');
+
+  assert.ok(source.includes('aria-labelledby={`today-${section.key}`}'));
+  assert.ok(source.includes('id={`today-${section.key}`}'));
+  assert.ok(source.includes('className="section-title"'));
+  assert.ok(source.includes('className="count-badge"'));
+  assert.ok(source.includes('className="today-list"'));
+  assert.ok(source.includes('className="today-item"'));
+  assert.ok(source.includes('className="clip-2"'));
+  assert.ok(source.includes('<h1>Today</h1>'));
+  assert.ok(source.includes('<h2 '));
+  assert.ok(source.includes('type="button"'));
+
+  // Low-balance warning only when threshold configured and balance <= threshold.
+  assert.match(source, /Number\.isFinite\(view\.balance\)/);
+  assert.match(source, /view\.balance <= view\.lowBalanceThreshold/);
+  assert.ok(source.includes('notice-warn'));
+  assert.ok(source.includes('Low balance:'));
+  assert.ok(source.includes('is at or below the alert threshold'));
+
+  // Due badges only when SLA configured and due_at non-null; overdue uses item.overdue.
+  assert.match(source, /view\.slaConfigured && item\.due_at/);
+  assert.match(source, /view\.slaConfigured && item\.due_at && item\.overdue/);
+  assert.ok(source.includes('>Overdue<'));
+  assert.ok(source.includes('Due {formatIst(item.due_at)}'));
+
+  // Error state is generic, never raw error text.
+  assert.ok(source.includes('Could not load Today. Please try again.'));
+  assert.ok(!source.includes('error.message'));
+});
+
+test('Today page and globals.css keep write-free, secret-free, static-export-safe hygiene', () => {
+  const source = read('src/app/page.jsx');
   assert.ok(!source.includes('console.'));
   assert.ok(!source.includes('localStorage'));
+  assert.ok(!source.includes('sessionStorage'));
   assert.ok(!source.includes('dangerouslySetInnerHTML'));
   assert.ok(!source.includes('process.env'));
+  assert.ok(!source.includes('@supabase/supabase-js'));
+  assert.ok(!source.includes('dangerouslySetInnerHTML'));
   for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
     assert.ok(!source.includes(writeCall), `page must not call ${writeCall}`);
   }
+  assert.ok(source.includes('role="status"') || source.includes('aria-live="polite"'));
+
+  const css = read('src/app/globals.css');
+  for (const token of ['--primary', '@media', ':focus-visible', '.pill', '.notice-warn', '.table-wrap', '.today-list', '.today-item', '.clip-2']) {
+    assert.ok(css.includes(token), `globals.css must contain ${token}`);
+  }
+  assert.ok(!/https?:\/\//.test(css));
+  assert.ok(!/@import/.test(css));
+  assert.ok(!/url\(/.test(css));
 });

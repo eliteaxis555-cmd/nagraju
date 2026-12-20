@@ -360,9 +360,28 @@ test('5. migration 013 implements the publication DO block, deactivation trigger
     /te\.ticket_id = any \(v_ticket_ids\)\s+or te\.call_id = any \(v_call_ids\)/i.test(cleaned),
     'erase must clear ticket_events body/call_id for linked tickets and calls',
   );
+  const triggerStart = cleaned.search(
+    /create or replace function public\.return_deactivated_assignee_tickets\(\)/i,
+  );
+  const triggerEnd = cleaned.search(/drop trigger if exists profiles_return_deactivated_tickets/i);
   assert.ok(
-    /v_device|v_contact|set assigned_to = null/i.test(cleaned),
-    'deactivation trigger must clear assigned_to',
+    triggerStart >= 0 && triggerEnd > triggerStart,
+    'deactivation trigger function body must exist before the drop trigger statement',
+  );
+  const triggerBody = cleaned.slice(triggerStart, triggerEnd);
+  assert.match(
+    triggerBody,
+    /for v_ticket in\s+select t\.id, t\.number\s+from public\.tickets t\s+where t\.assigned_to = new\.id\s+and t\.status <> 'closed'/i,
+    'deactivation trigger must select non-closed tickets assigned to the deactivated profile',
+  );
+  assert.match(
+    triggerBody,
+    /update public\.tickets t\s+set assigned_to = null,\s*updated_at = now\(\)\s+where t\.id = v_ticket\.id;/i,
+    'deactivation trigger must clear assigned_to for each returned ticket',
+  );
+  assert.ok(
+    !/v_device|v_contact/i.test(triggerBody),
+    'deactivation trigger assertion must be scoped to its own function body',
   );
 });
 

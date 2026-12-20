@@ -595,7 +595,7 @@ test('15. recording store returns call_not_found for blank ids and missing call 
 
 test('16. recording store maps query errors, agent errors and throws to sanitised codes', async () => {
   const callsErrClient = makeRecordingClient([
-    { data: null, error: { code: 'P0001', message: 'calls boom 9876543210' } },
+    { data: null, error: { code: 'P0001', message: 'calls boom +919000000054' } },
   ]);
   const callsErr = await createSupabaseRecordingStore(callsErrClient).getCallForAudio(CALL_ID);
   assert.deepEqual(callsErr, { ok: false, error: 'store_error' });
@@ -626,7 +626,7 @@ test('16. recording store maps query errors, agent errors and throws to sanitise
   assert.equal(agentErr.call.app_id, null);
   assert.equal(agentErr.settings.sarvam_org_id, 'org-1');
 
-  const thrownClient = makeRecordingClient([new Error('transport down 9876543210')]);
+  const thrownClient = makeRecordingClient([new Error('transport down +919000000054')]);
   const thrown = await createSupabaseRecordingStore(thrownClient).getCallForAudio(CALL_ID);
   assert.deepEqual(thrown, { ok: false, error: 'store_error' });
   assert.ok(!JSON.stringify(thrown).includes('transport down'));
@@ -956,7 +956,7 @@ test('25. handler maps store call_not_found to 404 call_not_found and other stor
 
   for (const storeResult of [
     { ok: false, error: 'store_error' },
-    new Error('store boom 9876543210'),
+    new Error('store boom +919000000054'),
     null,
     'bad',
     {},
@@ -967,7 +967,7 @@ test('25. handler maps store call_not_found to 404 call_not_found and other stor
     const text = await res.text();
     assert.deepEqual(JSON.parse(text), { ok: false, error: 'internal_error' });
     assert.ok(!text.includes('store boom'));
-    assert.ok(!text.includes('9876543210'));
+    assert.ok(!text.includes('+919000000054'));
     assert.equal(failing.upstream.calls.length, 0);
   }
 });

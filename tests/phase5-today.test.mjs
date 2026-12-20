@@ -635,7 +635,7 @@ test('Realtime callbacks forward only {table, eventType, id} and strip row paylo
     eventType: 'INSERT',
     new: {
       id: 'row-1',
-      phone_e164: '+919876543210',
+      phone_e164: '+919000000054',
       transcript: [{ en_text: 'private transcript' }],
       summary: 'PII summary',
     },
@@ -647,7 +647,7 @@ test('Realtime callbacks forward only {table, eventType, id} and strip row paylo
   assert.deepEqual(batches[0], [{ table: 'tickets', eventType: 'INSERT', id: 'row-1' }]);
   assert.deepEqual(Object.keys(batches[0][0]).sort(), ['eventType', 'id', 'table']);
   const serialised = JSON.stringify(batches);
-  for (const leak of ['phone', 'transcript', 'private', 'PII', '+919876543210', 'summary']) {
+  for (const leak of ['phone', 'transcript', 'private', 'PII', '+919000000054', 'summary']) {
     assert.equal(serialised.includes(leak), false, `signal must not contain ${leak}`);
   }
 
@@ -656,7 +656,7 @@ test('Realtime callbacks forward only {table, eventType, id} and strip row paylo
   callsBinding.callback({
     eventType: 'DELETE',
     new: {},
-    old: { id: 'row-2', phone_e164: '+919876543210' },
+    old: { id: 'row-2', phone_e164: '+919000000054' },
   });
   callsBinding.callback({ new: {} });
   timers.runAll();

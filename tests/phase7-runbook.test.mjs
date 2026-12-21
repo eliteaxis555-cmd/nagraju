@@ -270,6 +270,9 @@ test('2. runbook Steps 0-2 cover prerequisites, 016 before verification, six JWT
     'never request header values',
     'gate_open',
     'dialed',
+    'reason: "auto_disabled"',
+    'no `provider_configured` field',
+    'provider_configured` false',
   ]) {
     assert.ok(runbook.includes(phrase), `runbook must include: ${phrase}`);
   }

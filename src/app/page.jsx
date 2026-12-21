@@ -7,6 +7,7 @@ import { buildTodayViewModel } from '../lib/today.mjs';
 import { formatIst } from '../lib/ist.mjs';
 import { fetchAllRows } from '../lib/paging.mjs';
 import { useLiveRefresh } from '../lib/use-live-refresh.mjs';
+import FollowupActions from '../components/FollowupActions.jsx';
 
 const rupeeFormatter = new Intl.NumberFormat('en-IN');
 const formatCurrency = (value) => `₹${rupeeFormatter.format(value)}`;
@@ -76,7 +77,7 @@ function CallItem({ item, sectionKey }) {
   );
 }
 
-function FollowupItem({ item }) {
+function FollowupItem({ item, client, profile, onChanged }) {
   const isMissedCall = item.source === 'missed_call' || item.kind === 'missed_call';
   return (
     <div className="stack">
@@ -91,6 +92,12 @@ function FollowupItem({ item }) {
         )}
       </div>
       {item.requested_text ? <p className="clip-2">{item.requested_text}</p> : null}
+      <FollowupActions
+        client={client}
+        profile={profile}
+        followup={item}
+        onChanged={onChanged}
+      />
     </div>
   );
 }
@@ -104,15 +111,17 @@ function BalanceItem({ item }) {
   );
 }
 
-function TodayItem({ sectionKey, item, view }) {
+function TodayItem({ sectionKey, item, view, client, profile, onChanged }) {
   if (!item) return null;
   if (item.kind === 'ticket') return <TicketItem item={item} view={view} />;
-  if (item.kind === 'followup') return <FollowupItem item={item} />;
+  if (item.kind === 'followup') {
+    return <FollowupItem item={item} client={client} profile={profile} onChanged={onChanged} />;
+  }
   if (item.kind === 'balance') return <BalanceItem item={item} />;
   return <CallItem item={item} sectionKey={sectionKey} />;
 }
 
-function TodaySection({ section, view }) {
+function TodaySection({ section, view, client, profile, onChanged }) {
   return (
     <section
       className="card"
@@ -131,7 +140,14 @@ function TodaySection({ section, view }) {
         <ul className="today-list">
           {section.items.map((item, index) => (
             <li key={`${section.key}-${item.id ?? item.kind ?? index}`} className="today-item">
-              <TodayItem sectionKey={section.key} item={item} view={view} />
+              <TodayItem
+                sectionKey={section.key}
+                item={item}
+                view={view}
+                client={client}
+                profile={profile}
+                onChanged={onChanged}
+              />
             </li>
           ))}
         </ul>
@@ -308,7 +324,14 @@ export default function TodayPage() {
           </section>
           <div className="today-layout">
             {view.sections.map((section) => (
-              <TodaySection key={section.key} section={section} view={view} />
+              <TodaySection
+                key={section.key}
+                section={section}
+                view={view}
+                client={client}
+                profile={profile}
+                onChanged={load}
+              />
             ))}
           </div>
         </div>

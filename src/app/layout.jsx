@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { href: '/calls', label: 'Calls' },
   { href: '/contacts', label: 'Contacts' },
   { href: '/tickets', label: 'Tickets' },
+  { href: '/followups', label: 'Follow-ups' },
   { href: '/catalog', label: 'Catalog' },
   { href: '/branches', label: 'Branches' },
   { href: '/staff-hours', label: 'Staff & hours' },
@@ -63,6 +64,14 @@ const ICON_PATHS = {
       <path d="M9 10h6" />
       <path d="M9 14h6" />
       <path d="M9 18h4" />
+    </>
+  ),
+  'follow-ups': (
+    <>
+      <path d="M4 5h16" />
+      <path d="M4 12h16" />
+      <path d="M4 19h10" />
+      <circle cx="19" cy="19" r="2" />
     </>
   ),
   catalog: (

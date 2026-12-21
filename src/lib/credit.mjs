@@ -1,7 +1,7 @@
 // Pure Phase 8 credit helpers (UI-11, WALLET-01, WALLET-03, WALLET-04).
 // Dependency-free: no React, Next, Node, environment reads, console, storage
 // or network imports. Every function tolerates malformed input and never
-// mutates its arguments. No provider cost or margin fields exist here.
+// mutates its arguments. Only client-rate ledger data is handled here.
 
 import { formatRupees } from './format.mjs';
 

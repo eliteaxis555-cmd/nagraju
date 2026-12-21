@@ -184,7 +184,17 @@ Plans:
   3. Staff can record wallet top-ups with reference and GST on the billing screen, which shows balance, days of credit left, per-call charges and top-up history; alerts fire below the low-balance threshold, at about a day of credit and at zero (balance may go negative to the grace limit while alerts repeat), inbound is never hard-stopped, unconnected outbound calls are never charged, and no provider cost or margin is stored in the client database
   4. The reports screen answers calls by hour/day, intents, brands/series asked about, price enquiries and what was actually quoted (mismatches flag the call for review), estimate requests inside/outside Vizag, visits by branch, unanswered questions, outcomes, average handling time, sentiment, repeat callers, peak concurrency against 70% of the purchased limit, and cost per call
   5. Daily maintenance purges raw payloads older than 7 days and old job logs and alerts at 80% of database/storage; flagged-only audio archiving stays under its cap evicting oldest unstarred first; the weekly export keeps 4 off-project copies; the daily digest sends only when enabled at the client-set time; and ticket/capacity/wallet guard jobs alert only within their configured gates
-**Plans**: TBD
+**Plans**: 10 plans (planned, not executed; plan-check PASS after 7 blocker/7 warning revision)
+- [ ] 08-01-PLAN.md
+- [ ] 08-02-PLAN.md
+- [ ] 08-03-PLAN.md
+- [ ] 08-04-PLAN.md
+- [ ] 08-05-PLAN.md
+- [ ] 08-06-PLAN.md
+- [ ] 08-07-PLAN.md
+- [ ] 08-08-PLAN.md
+- [ ] 08-09-PLAN.md
+- [ ] 08-10-PLAN.md
 **UI hint**: yes
 
 ### Phase 9: Hardening, Launch Acceptance & Go-Live
@@ -213,5 +223,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 9/9 | Complete (verifier passed 5/5 criteria, 11/11 reqs, 0 code gaps; review 13/13 resolved; 258 Phase 5 tests + 603 full suite; hosted 013 re-applied/verified + 8 functions deployed v4 ACTIVE; 3 BLOCKED manual rows remain: W5-15 real audio, W5-19 provider-side DPDP, W5-23 partial Realtime probes; W5-10 hosted Vercel env key fixed and verified 2026-12-21) | 2026-12-20 |
 | 6. Editors, Knowledge Publish & Guarded Release | 14/14 | Complete (verifier status passed: 5/5 criteria & 11/11 reqs code/local, 0 code gaps; review 16 findings 10 fixed/6 accepted documented, 0 open critical/high/medium; 312 Phase 6 tests + 915 full suite; 014 + 015 security hardening applied/verified HTTP 201; 13 functions ACTIVE; local build 14 pages + bundle sweep clean; 8 honest BLOCKED manual/hosted/provider rows: W6-05 hosted Phase 6 redeploy pending local push, W6-16/17 Sarvam apply/staging, W6-22/23/25/26/32 live provider release/rollback/version checks) | 2026-12-21 |
 | 7. Follow-ups, Callbacks & Transfers | 7/7 | In Progress (7 plans + UI-SPEC committed after plan-check fixes/recheck PASS; migration 016 planned after 015 security hardening; ready for Wave 1 execution) | - |
-| 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 0/TBD | Not started | - |
+| 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 0/10 | Planned (10 plans + UI-SPEC plan-check PASS; migrations 017-023 proposed; execution waits for Phase 7 closure) | - |
 | 9. Hardening, Launch Acceptance & Go-Live | 0/TBD | Not started | - |

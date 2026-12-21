@@ -1922,3 +1922,331 @@ test('28. handler and store inputs are not mutated and no response echoes secret
   });
   assert.deepEqual(client.rpcCalls.length, 2);
 });
+
+// ---------------------------------------------------------------------------
+// Static source assertions: thin Deno entries
+// ---------------------------------------------------------------------------
+
+const ENTRIES = [
+  {
+    file: 'supabase/functions/followups-create/index.ts',
+    name: 'followups-create',
+    handlerName: 'createFollowupsCreateHandler',
+    requirements: ['FOLLOW-05', 'FOLLOW-08'],
+    envNames: ['SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'],
+    envAccessCount: 2,
+  },
+  {
+    file: 'supabase/functions/followups-update/index.ts',
+    name: 'followups-update',
+    handlerName: 'createFollowupsUpdateHandler',
+    requirements: ['FOLLOW-04', 'FOLLOW-05', 'FOLLOW-06'],
+    envNames: ['SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'],
+    envAccessCount: 2,
+  },
+  {
+    file: 'supabase/functions/followups-call/index.ts',
+    name: 'followups-call',
+    handlerName: 'createFollowupsCallHandler',
+    requirements: ['FOLLOW-05', 'FOLLOW-07', 'FOLLOW-08'],
+    envNames: ['SARVAM_API_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_URL'],
+    envAccessCount: 3,
+  },
+];
+
+const ALL_ENTRY_HANDLER_NAMES = ENTRIES.map((entry) => entry.handlerName);
+
+const ENTRY_FORBIDDEN_PATTERNS = [
+  'console.',
+  'process.env',
+  'fetch(',
+  'verifyJwt',
+  'supabase.auth.getUser',
+  '.from(',
+  '.rpc(',
+  '.insert(',
+  '.update(',
+  '.delete(',
+  '.upsert(',
+  '.env.local',
+  'require(',
+  'import(',
+  'JSON.parse',
+  'request.json',
+  'readJsonBody',
+  'createSarvamOutboundPort',
+  'Date.now',
+  'new Response(',
+];
+
+function entryEnvReads(source) {
+  return [...source.matchAll(/Deno\.env\.get\('([^']+)'\)/g)]
+    .map((match) => match[1])
+    .sort();
+}
+
+test('29. all three followups entries are thin, pinned, OPTIONS-aware and wired to the tested handlers', () => {
+  for (const entry of ENTRIES) {
+    assert.ok(existsSync(path.join(root, entry.file)), `${entry.name} entry must exist`);
+    const source = read(entry.file);
+
+    // Pinned supabase-js import only.
+    assert.ok(
+      source.includes("import { createClient } from 'npm:@supabase/supabase-js@2.120.1';"),
+      `${entry.name} imports pinned createClient`,
+    );
+    const versions = [...source.matchAll(/npm:@supabase\/supabase-js@([^']+)/g)].map(
+      (match) => match[1],
+    );
+    assert.deepEqual(versions, ['2.120.1'], `${entry.name} imports only the pinned version`);
+    assert.ok(!/supabase-js@3/.test(source), `${entry.name} must not use supabase-js v3`);
+    assert.ok(
+      !/npm:@supabase\/supabase-js@[^'\s]*next/.test(source),
+      `${entry.name} must not use a pre-release next supabase-js`,
+    );
+
+    // Handler + adapter imports.
+    assert.ok(
+      source.includes(
+        `import { ${entry.handlerName} } from '../_shared/followups-handlers.ts';`,
+      ),
+      `${entry.name} imports ${entry.handlerName}`,
+    );
+    assert.ok(
+      source.includes(
+        "import { createSupabaseDashboardAuth } from '../_shared/dashboard-auth-supabase.ts';",
+      ),
+      `${entry.name} imports createSupabaseDashboardAuth`,
+    );
+    assert.ok(
+      source.includes(
+        "import { createSupabaseFollowupsStore } from '../_shared/followups-store-supabase.ts';",
+      ),
+      `${entry.name} imports createSupabaseFollowupsStore`,
+    );
+
+    for (const other of ALL_ENTRY_HANDLER_NAMES) {
+      if (other === entry.handlerName) continue;
+      assert.ok(!source.includes(other), `${entry.name} must not reference ${other}`);
+    }
+
+    // Env allowlist.
+    assert.deepEqual(
+      entryEnvReads(source),
+      entry.envNames,
+      `${entry.name} reads only the allowlisted env names`,
+    );
+    assert.equal(
+      (source.match(/Deno\.env\b/g) ?? []).length,
+      entry.envAccessCount,
+      `${entry.name} has the exact expected Deno.env access count`,
+    );
+    for (const envName of entry.envNames) {
+      assert.ok(
+        source.includes(`Deno.env.get('${envName}')`),
+        `${entry.name} reads ${envName}`,
+      );
+    }
+    if (entry.name === 'followups-call') {
+      assert.ok(
+        source.includes("const sarvamApiKey = Deno.env.get('SARVAM_API_KEY') ?? '';"),
+        'followups-call treats SARVAM_API_KEY as optional with empty fallback',
+      );
+    } else {
+      assert.ok(
+        !source.includes('SARVAM_API_KEY'),
+        `${entry.name} must not read or mention SARVAM_API_KEY`,
+      );
+    }
+
+    // Guard condition must not reference the optional Sarvam key and must be
+    // driven only by the Supabase env names.
+    const misconfiguredCallIndex = source.indexOf('Deno.serve((req) => misconfiguredResponse(req))');
+    assert.ok(misconfiguredCallIndex > 0, `${entry.name} misconfigured serve exists`);
+    const ifStart = source.lastIndexOf('if (', misconfiguredCallIndex);
+    assert.ok(ifStart > 0, `${entry.name} misconfigured if exists`);
+    const guardCondition = source.slice(ifStart, misconfiguredCallIndex);
+    for (const envName of ['supabaseUrl', 'serviceRoleKey']) {
+      assert.ok(guardCondition.includes(envName), `${entry.name} guard checks ${envName}`);
+    }
+    if (entry.name === 'followups-call') {
+      assert.ok(
+        !guardCondition.includes('sarvamApiKey') && !guardCondition.includes('SARVAM_API_KEY'),
+        'followups-call blank SARVAM_API_KEY is not a hard misconfiguration',
+      );
+    }
+
+    // Thin/secret-free entry hygiene.
+    for (const forbidden of ENTRY_FORBIDDEN_PATTERNS) {
+      if (forbidden === 'new Response(') continue; // the guard has the single Response construction
+      if (
+        entry.name === 'followups-call' &&
+        (forbidden === 'createSarvamOutboundPort' || forbidden === 'Date.now')
+      ) {
+        continue; // followups-call is the only entry wiring the outbound port and clock
+      }
+      assert.ok(
+        !source.includes(forbidden),
+        `${entry.name} must not contain ${forbidden}`,
+      );
+    }
+    assert.equal(
+      (source.match(/new Response\(/g) ?? []).length,
+      1,
+      `${entry.name} has exactly one Response construction (the guard)`,
+    );
+    assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(source), `${entry.name} no sk_ literal`);
+    assert.ok(!/whsec_[A-Za-z0-9]{10,}/.test(source), `${entry.name} no whsec_ literal`);
+    assert.ok(
+      !/Bearer\s+[A-Za-z0-9._-]{10,}/.test(source),
+      `${entry.name} no bearer token literal`,
+    );
+    assert.ok(!source.includes('${'), `${entry.name} must not use string interpolation`);
+
+    // Header docs.
+    assert.ok(source.includes('--no-verify-jwt'), `${entry.name} documents --no-verify-jwt`);
+    assert.ok(source.includes('Authorization'), `${entry.name} documents Authorization header`);
+    assert.ok(source.includes('Bearer'), `${entry.name} documents Bearer token`);
+    assert.ok(source.includes('active profile'), `${entry.name} documents active profile check`);
+    assert.ok(source.includes('getUser'), `${entry.name} documents Supabase Auth getUser`);
+    assert.ok(
+      source.includes(`Route: POST /functions/v1/${entry.name}`),
+      `${entry.name} documents its route`,
+    );
+    assert.ok(source.includes('invokeDashboardFunction'), `${entry.name} documents browser invoke`);
+    assert.ok(source.includes('publishable apikey'), `${entry.name} documents apikey header`);
+    for (const requirement of entry.requirements) {
+      assert.ok(
+        source.includes(requirement),
+        `${entry.name} links requirement ${requirement}`,
+      );
+    }
+    assert.ok(
+      /never logged, echoed, interpolated or placed in\s+\*\s*responses/.test(source),
+      `${entry.name} documents secrets/env handling`,
+    );
+
+    // OPTIONS-aware misconfigured guard.
+    assert.ok(
+      source.includes("JSON.stringify({ ok: false, error: 'server_misconfigured' })"),
+      `${entry.name} guard returns the constant misconfigured body`,
+    );
+    assert.ok(source.includes('status: 204'), `${entry.name} guard returns 204 for OPTIONS`);
+    assert.ok(source.includes('status: 500'), `${entry.name} guard returns 500 for misconfigured requests`);
+    assert.ok(
+      source.includes('Deno.serve((req) => misconfiguredResponse(req))'),
+      `${entry.name} serves the constant guard when misconfigured`,
+    );
+    assert.ok(
+      source.includes('Deno.serve((req) => handler(req))'),
+      `${entry.name} delegates requests to the handler`,
+    );
+    assert.ok(source.includes("req.method === 'OPTIONS'"), `${entry.name} guard handles OPTIONS`);
+    assert.ok(
+      source.includes("'access-control-allow-origin': '*'"),
+      `${entry.name} guard sets allow-origin`,
+    );
+    assert.ok(
+      source.includes("'access-control-allow-methods': 'POST, OPTIONS'"),
+      `${entry.name} guard sets allow-methods`,
+    );
+    assert.ok(
+      source.includes("'access-control-allow-headers': 'authorization, apikey, content-type'"),
+      `${entry.name} guard sets allow-headers`,
+    );
+    assert.ok(
+      source.includes("'content-type': 'application/json'"),
+      `${entry.name} guard sets JSON content type`,
+    );
+    const guardLine = source
+      .split(/\r?\n/)
+      .find((line) => line.includes("error: 'server_misconfigured'"));
+    assert.ok(guardLine, `${entry.name} guard line exists`);
+    for (const envName of ['supabaseUrl', 'serviceRoleKey', 'sarvamApiKey']) {
+      assert.ok(!guardLine.includes(envName), `${entry.name} guard line must not reference ${envName}`);
+    }
+    const responseLine = source
+      .split(/\r?\n/)
+      .find((line) => line.includes('new Response('));
+    assert.ok(responseLine, `${entry.name} response line exists`);
+    for (const envName of ['supabaseUrl', 'serviceRoleKey', 'sarvamApiKey']) {
+      assert.ok(!responseLine.includes(envName), `${entry.name} response line must not reference ${envName}`);
+    }
+
+    // Client + handler wiring.
+    assert.ok(
+      source.includes("const supabaseUrl = Deno.env.get('SUPABASE_URL');"),
+      `${entry.name} reads SUPABASE_URL`,
+    );
+    assert.ok(
+      source.includes("const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');"),
+      `${entry.name} reads SUPABASE_SERVICE_ROLE_KEY`,
+    );
+    assert.ok(
+      source.includes('createClient(supabaseUrl, serviceRoleKey, {'),
+      `${entry.name} creates the service client from env names only`,
+    );
+    assert.ok(source.includes('persistSession: false'), `${entry.name} disables session persistence`);
+    assert.ok(source.includes('autoRefreshToken: false'), `${entry.name} disables auto refresh`);
+    assert.ok(
+      source.includes('auth: createSupabaseDashboardAuth(client)'),
+      `${entry.name} wires the Supabase auth adapter`,
+    );
+    assert.ok(
+      source.includes('store: createSupabaseFollowupsStore(client)'),
+      `${entry.name} wires the Supabase followups store adapter`,
+    );
+    assert.ok(
+      source.includes(`const handler = ${entry.handlerName}({`),
+      `${entry.name} creates its matching handler with injected adapters`,
+    );
+
+    if (entry.name === 'followups-call') {
+      assert.ok(
+        source.includes("import { createSarvamOutboundPort } from '../_shared/outbound-sarvam.ts';"),
+        'followups-call imports createSarvamOutboundPort',
+      );
+      assert.ok(
+        source.includes('outbound: createSarvamOutboundPort({ apiKey: sarvamApiKey })'),
+        'followups-call wires the outbound port with the optional API key',
+      );
+      assert.ok(
+        source.includes('now: () => Date.now()'),
+        'followups-call injects the clock for retry planning',
+      );
+    } else {
+      assert.ok(
+        !source.includes('outbound-sarvam.ts'),
+        `${entry.name} must not import the outbound provider module`,
+      );
+    }
+  }
+});
+
+test('30. static guard behavior contract: OPTIONS 204 CORS and constant 500 JSON with allow-origin', () => {
+  for (const entry of ENTRIES) {
+    const source = read(entry.file);
+    assert.ok(
+      source.includes('const preflight = Boolean(req && req.method === \'OPTIONS\');'),
+      `${entry.name} tests OPTIONS explicitly`,
+    );
+    assert.ok(
+      source.includes(
+        "preflight ? null : JSON.stringify({ ok: false, error: 'server_misconfigured' })",
+      ),
+      `${entry.name} guard returns null body for OPTIONS and constant JSON otherwise`,
+    );
+    assert.ok(
+      source.includes("'access-control-allow-origin': '*'"),
+      `${entry.name} both guard responses set allow-origin`,
+    );
+    // Guard body is a literal with no interpolation or env references.
+    const guardBodyStart = source.indexOf("JSON.stringify({ ok: false, error: 'server_misconfigured' })");
+    const guardBody = source.slice(guardBodyStart, guardBodyStart + 80);
+    assert.ok(!guardBody.includes('${'), `${entry.name} guard body not interpolated`);
+    assert.ok(
+      !guardBody.includes('supabaseUrl') && !guardBody.includes('serviceRoleKey'),
+      `${entry.name} guard body contains no env values`,
+    );
+  }
+});

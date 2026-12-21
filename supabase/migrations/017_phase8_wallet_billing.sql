@@ -1,8 +1,8 @@
 -- ============================================================================
 -- 017_phase8_wallet_billing.sql
 -- Phase 8 - Safety-Net Jobs, Wallet & Billing, Reports & Alerts
--- Paste order: 17 (run after 016_followups_callbacks_transfers.sql; frozen
--- 001-016 are unchanged - no earlier migration is edited)
+-- Paste order: 17 (run after 016_followups_callbacks_transfers.sql; frozen 001-016
+-- are unchanged - no earlier migration is edited)
 --
 -- NEW migration after Phase 7's 016. Defines the prepaid wallet/billing
 -- database contract consumed by the browser-facing wallet-summary and
@@ -73,7 +73,7 @@
 -- in this file (Phase 8 job scheduling lives in later plans).
 -- No provider cost or margin column/field is added or returned anywhere.
 -- No secret literals appear here (no API keys, signing secrets or bearer
--- tokens) and this file never references .env.local.
+-- tokens) and this file never references environment files.
 --
 -- Re-runnable: ADD COLUMN IF NOT EXISTS, CREATE INDEX IF NOT EXISTS,
 -- CREATE OR REPLACE FUNCTION and REVOKE/GRANT statements are idempotent.

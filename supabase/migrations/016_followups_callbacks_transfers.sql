@@ -1459,3 +1459,1038 @@ $$;
 
 revoke all on function public.claim_followup_call_now(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.claim_followup_call_now(uuid, uuid) to service_role;
+
+-- ----------------------------------------------------------------------------
+-- Step 4: automatic callback, result and transfer-enrichment RPCs
+-- ----------------------------------------------------------------------------
+
+-- list_unprepared_auto_callbacks(p_limit int) -> jsonb
+-- Internal service-role-only helper consumed by the callback planner
+-- (Plan 07-05 expects data.ok and data.rows). Lists unprepared automatic
+-- callbacks (mode auto, status scheduled, auto_prepared_at IS NULL) joined to
+-- their source call. The limit is clamped 1..100.
+create or replace function public.list_unprepared_auto_callbacks(p_limit int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_limit int;
+  v_rows jsonb;
+begin
+  v_limit := least(greatest(coalesce(p_limit, 50), 1), 100);
+
+  select coalesce(
+           jsonb_agg(
+             jsonb_build_object(
+               'id', x.id,
+               'requested_text', x.requested_text,
+               'requested_due_at', x.requested_due_at,
+               'due_at', x.due_at,
+               'source_started_at', x.source_started_at
+             )
+             order by x.created_at asc, x.id asc
+           ),
+           '[]'::jsonb
+         )
+    into v_rows
+    from (
+      select f.id, f.requested_text, f.requested_due_at, f.due_at,
+             c.started_at as source_started_at, f.created_at
+        from public.followups f
+        left join public.calls c on c.id = f.source_call_id
+       where f.kind = 'callback'
+         and f.mode = 'auto'
+         and f.status = 'scheduled'
+         and f.auto_prepared_at is null
+       order by f.created_at asc, f.id asc
+       limit v_limit
+    ) x;
+
+  return jsonb_build_object('ok', true, 'rows', v_rows);
+end;
+$$;
+
+revoke all on function public.list_unprepared_auto_callbacks(integer) from public, anon, authenticated;
+grant execute on function public.list_unprepared_auto_callbacks(integer) to service_role;
+
+-- commit_callback_plan(p_followup_id, p_due_at, p_requested_due_at, p_adjusted,
+--                      p_needs_time) -> jsonb
+-- Internal service-role-only planner commit. Conditionally updates only rows
+-- still scheduled / mode auto / auto_prepared_at IS NULL (idempotent when a
+-- concurrent change already prepared or downgraded the row). p_needs_time
+-- true downgrades to manual needs_review with null due_at; otherwise p_due_at
+-- is required and sets the prepared plan. No audit rows are written.
+create or replace function public.commit_callback_plan(
+  p_followup_id uuid,
+  p_due_at timestamptz,
+  p_requested_due_at timestamptz,
+  p_adjusted boolean,
+  p_needs_time boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_rows int := 0;
+  v_changed boolean := false;
+begin
+  if p_followup_id is null then
+    raise exception 'invalid_payload';
+  end if;
+
+  if coalesce(p_needs_time, false) is true then
+    update public.followups f
+       set mode = 'manual',
+           needs_review = true,
+           due_at = null,
+           adjusted = false,
+           auto_prepared_at = pg_catalog.now(),
+           updated_at = pg_catalog.now()
+     where f.id = p_followup_id
+       and f.kind = 'callback'
+       and f.mode = 'auto'
+       and f.status = 'scheduled'
+       and f.auto_prepared_at is null;
+    get diagnostics v_rows = row_count;
+    v_changed := v_rows > 0;
+  else
+    if p_due_at is null then
+      raise exception 'invalid_payload';
+    end if;
+    update public.followups f
+       set due_at = p_due_at,
+           requested_due_at = coalesce(f.requested_due_at, p_requested_due_at),
+           adjusted = coalesce(p_adjusted, false),
+           needs_review = false,
+           auto_prepared_at = pg_catalog.now(),
+           updated_at = pg_catalog.now()
+     where f.id = p_followup_id
+       and f.kind = 'callback'
+       and f.mode = 'auto'
+       and f.status = 'scheduled'
+       and f.auto_prepared_at is null;
+    get diagnostics v_rows = row_count;
+    v_changed := v_rows > 0;
+  end if;
+
+  return jsonb_build_object('ok', true, 'changed', v_changed);
+end;
+$$;
+
+revoke all on function public.commit_callback_plan(uuid, timestamp with time zone, timestamp with time zone, boolean, boolean) from public, anon, authenticated;
+grant execute on function public.commit_callback_plan(uuid, timestamp with time zone, timestamp with time zone, boolean, boolean) to service_role;
+
+-- claim_due_callbacks(p_now timestamptz, p_limit int) -> jsonb
+-- Internal service-role-only dispatcher claim (WALLET-02 connected-only
+-- charging; unconnected outbound calls are never charged). Re-checks the
+-- callback gate, wallet balance > 0 and callback_open_at hours. Candidate
+-- locking query touches public.followups f only with FOR UPDATE OF f SKIP
+-- LOCKED and no joins; contact/ticket/source-call context is fetched through
+-- scalar subqueries per claimed row after locking. DNC/blocked contacts are
+-- cancelled, missing phones become manual needs_review, open-call/dialing
+-- conflicts are skipped while staying scheduled.
+create or replace function public.claim_due_callbacks(p_now timestamptz, p_limit int)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_settings public.settings%rowtype;
+  v_max_parallel int;
+  v_limit int;
+  v_wallet_balance numeric;
+  v_candidate_ids uuid[] := '{}'::uuid[];
+  v_candidate_id uuid;
+  v_f public.followups%rowtype;
+  v_f_new public.followups%rowtype;
+  v_dnc boolean;
+  v_blocked boolean;
+  v_contact_phone text;
+  v_phone text;
+  v_attempt_number int;
+  v_item jsonb;
+  v_claimed jsonb := '[]'::jsonb;
+  v_skipped_dnc int := 0;
+  v_skipped_phone int := 0;
+  v_skipped_open_call int := 0;
+begin
+  if p_now is null then
+    raise exception 'invalid_payload';
+  end if;
+
+  select *
+    into v_settings
+    from public.settings s
+   where s.id = 1;
+
+  v_max_parallel := least(greatest(coalesce(v_settings.max_parallel_instant, 3), 1), 50);
+  v_limit := least(greatest(coalesce(p_limit, v_max_parallel), 1), v_max_parallel);
+
+  if public.callback_auto_gate_open() is not true then
+    return jsonb_build_object(
+      'ok', true,
+      'gate_open', false,
+      'claimed', '[]'::jsonb
+    );
+  end if;
+
+  select coalesce(sum(we.amount), 0)
+    into v_wallet_balance
+    from public.wallet_entries we;
+
+  if v_wallet_balance <= 0 then
+    return jsonb_build_object(
+      'ok', true,
+      'gate_open', true,
+      'wallet_positive', false,
+      'claimed', '[]'::jsonb
+    );
+  end if;
+
+  if public.callback_open_at(
+       p_now,
+       v_settings.callback_start,
+       v_settings.callback_end,
+       v_settings.callback_days
+     ) is not true then
+    return jsonb_build_object(
+      'ok', true,
+      'gate_open', true,
+      'within_hours', false,
+      'claimed', '[]'::jsonb
+    );
+  end if;
+
+  with candidates as (
+    select f.id, f.due_at
+      from public.followups f
+     where f.kind = 'callback'
+       and f.mode = 'auto'
+       and f.status = 'scheduled'
+       and f.auto_prepared_at is not null
+       and f.due_at is not null
+       and f.due_at <= p_now - interval '60 seconds'
+     order by f.due_at asc, f.id asc
+     limit v_limit
+     for update of f skip locked
+  )
+  select coalesce(array_agg(c.id order by c.due_at asc, c.id asc), '{}'::uuid[])
+    into v_candidate_ids
+    from candidates c;
+
+  foreach v_candidate_id in array v_candidate_ids loop
+    select *
+      into v_f
+      from public.followups f
+     where f.id = v_candidate_id
+       for update;
+    if not found then
+      continue;
+    end if;
+
+    v_dnc := false;
+    v_blocked := false;
+    v_contact_phone := null;
+    if v_f.contact_id is not null then
+      select coalesce(c.do_not_call, false), coalesce(c.blocked, false), c.phone_e164
+        into v_dnc, v_blocked, v_contact_phone
+        from public.contacts c
+       where c.id = v_f.contact_id;
+    end if;
+
+    if v_dnc is true or v_blocked is true then
+      update public.followups f
+         set status = 'cancelled',
+             last_error_code = 'do_not_call',
+             updated_at = now()
+       where f.id = v_f.id;
+      v_skipped_dnc := v_skipped_dnc + 1;
+      continue;
+    end if;
+
+    v_phone := coalesce(
+      nullif(btrim(v_f.phone_e164), ''),
+      nullif(btrim(v_contact_phone), '')
+    );
+    if v_phone is null or v_phone !~ '^\+[1-9][0-9]{7,14}$' then
+      update public.followups f
+         set status = 'needs_review',
+             mode = 'manual',
+             last_error_code = 'phone_missing',
+             updated_at = now()
+       where f.id = v_f.id;
+      v_skipped_phone := v_skipped_phone + 1;
+      continue;
+    end if;
+
+    if exists (
+         select 1
+           from public.calls c
+          where c.phone_e164 = v_phone
+            and c.ended_at is null
+            and c.started_at is not null
+       )
+       or exists (
+         select 1
+           from public.followups f2
+          where f2.id <> v_f.id
+            and f2.phone_e164 = v_phone
+            and f2.status = 'dialing'
+       ) then
+      v_skipped_open_call := v_skipped_open_call + 1;
+      continue;
+    end if;
+
+    update public.followups f
+       set status = 'dialing',
+           attempts = coalesce(f.attempts, 0) + 1,
+           last_error_code = null,
+           updated_at = now()
+     where f.id = v_f.id
+    returning * into v_f_new;
+
+    v_attempt_number := coalesce(v_f_new.attempts, 0);
+
+    select jsonb_build_object(
+      'followup_id', v_f_new.id,
+      'contact_id', v_f_new.contact_id,
+      'ticket_id', v_f_new.ticket_id,
+      'phone_e164', v_phone,
+      'requested_text', v_f_new.requested_text,
+      'requested_due_at', v_f_new.requested_due_at,
+      'caller_name', (select c.name from public.contacts c where c.id = v_f_new.contact_id),
+      'previous_summary', (select c.last_summary from public.contacts c where c.id = v_f_new.contact_id),
+      'ticket_summary', (select t.summary from public.tickets t where t.id = v_f_new.ticket_id),
+      'source_call_summary', (select sc.summary from public.calls sc where sc.id = v_f_new.source_call_id),
+      'attempt_number', v_attempt_number,
+      'max_attempts', v_settings.callback_max_attempts,
+      'mode', v_f_new.mode
+    )
+      into v_item;
+
+    v_claimed := v_claimed || jsonb_build_array(v_item);
+  end loop;
+
+  return jsonb_build_object(
+    'ok', true,
+    'gate_open', true,
+    'wallet_positive', true,
+    'within_hours', true,
+    'claimed', v_claimed,
+    'skipped_dnc', v_skipped_dnc,
+    'skipped_phone', v_skipped_phone,
+    'skipped_open_call', v_skipped_open_call
+  );
+end;
+$$;
+
+revoke all on function public.claim_due_callbacks(timestamp with time zone, integer) from public, anon, authenticated;
+grant execute on function public.claim_due_callbacks(timestamp with time zone, integer) to service_role;
+
+-- retry_or_miss_callback(p_followup_id, p_retry_due_at, p_error_code,
+--                        p_manual_needs_review) -> jsonb
+-- Shared internal retry/missed helper used by record_callback_dispatch and
+-- record_callback_result so both agree on max attempts, gap, gate and the
+-- constant PII-free callback_missed notification. SECURITY DEFINER, pinned
+-- empty search_path, revoked from public/anon/authenticated, granted only to
+-- service_role.
+create or replace function public.retry_or_miss_callback(
+  p_followup_id uuid,
+  p_retry_due_at timestamptz,
+  p_error_code text,
+  p_manual_needs_review boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_f public.followups%rowtype;
+  v_settings public.settings%rowtype;
+  v_error text;
+  v_due timestamptz;
+begin
+  if p_followup_id is null then
+    raise exception 'invalid_payload';
+  end if;
+
+  v_error := nullif(btrim(coalesce(p_error_code, '')), '');
+  if v_error is null or v_error !~ '^[a-z0-9_]{1,64}$' then
+    raise exception 'invalid_payload';
+  end if;
+
+  select *
+    into v_f
+    from public.followups f
+   where f.id = p_followup_id
+     for update;
+  if not found then
+    raise exception 'followup_not_found' using errcode = 'P0002';
+  end if;
+
+  select *
+    into v_settings
+    from public.settings s
+   where s.id = 1;
+
+  if v_f.mode = 'auto'
+     and public.callback_auto_gate_open() is true
+     and coalesce(v_f.attempts, 0) < coalesce(v_settings.callback_max_attempts, 1) then
+    v_due := coalesce(
+      p_retry_due_at,
+      pg_catalog.now() + make_interval(mins => coalesce(v_settings.callback_gap_minutes, 15))
+    );
+    update public.followups f
+       set status = 'scheduled',
+           due_at = v_due,
+           auto_prepared_at = pg_catalog.now(),
+           last_error_code = v_error,
+           updated_at = pg_catalog.now()
+     where f.id = p_followup_id;
+    return jsonb_build_object(
+      'status', 'scheduled',
+      'notified', false,
+      'next_due_at', v_due
+    );
+  elsif v_f.mode = 'auto' then
+    update public.followups f
+       set status = 'missed',
+           last_error_code = v_error,
+           updated_at = pg_catalog.now()
+     where f.id = p_followup_id;
+    insert into public.notifications (kind, ref_id, body, sent)
+    values (
+      'callback_missed',
+      p_followup_id::text,
+      'Automatic callback missed after maximum attempts',
+      false
+    );
+    return jsonb_build_object(
+      'status', 'missed',
+      'notified', true,
+      'next_due_at', null
+    );
+  else
+    update public.followups f
+       set status = 'scheduled',
+           needs_review = case
+             when coalesce(p_manual_needs_review, false) is true then true
+             else (f.due_at is null)
+           end,
+           last_error_code = v_error,
+           updated_at = pg_catalog.now()
+     where f.id = p_followup_id;
+    return jsonb_build_object(
+      'status', 'scheduled',
+      'notified', false,
+      'next_due_at', null
+    );
+  end if;
+end;
+$$;
+
+revoke all on function public.retry_or_miss_callback(uuid, timestamp with time zone, text, boolean) from public, anon, authenticated;
+grant execute on function public.retry_or_miss_callback(uuid, timestamp with time zone, text, boolean) to service_role;
+
+-- record_callback_dispatch(p_followup_id, p_attempt_id, p_ok, p_error_code,
+--                          p_retry_due_at) -> jsonb
+-- Internal service-role-only provider dispatch result path. Success stores
+-- the attempt id/time and keeps status dialing (successful outbound dispatch
+-- never auto-retries or auto-marks missed; result capture is staff-driven via
+-- record_callback_result). Provider dispatch failure is the only unattended
+-- retry path: auto rows retry up to max attempts then become missed with a
+-- constant PII-free notification; manual rows return to scheduled.
+create or replace function public.record_callback_dispatch(
+  p_followup_id uuid,
+  p_attempt_id text,
+  p_ok boolean,
+  p_error_code text,
+  p_retry_due_at timestamptz
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_f public.followups%rowtype;
+  v_attempt_id text;
+  v_error text;
+  v_res jsonb;
+  v_status text;
+  v_notified boolean;
+  v_next_due timestamptz;
+begin
+  if p_followup_id is null then
+    raise exception 'invalid_payload';
+  end if;
+  if p_ok is null then
+    raise exception 'invalid_payload';
+  end if;
+
+  v_attempt_id := nullif(btrim(coalesce(p_attempt_id, '')), '');
+  if p_ok is true then
+    if v_attempt_id is null or length(v_attempt_id) > 200 then
+      raise exception 'invalid_payload';
+    end if;
+  elsif v_attempt_id is not null and length(v_attempt_id) > 200 then
+    raise exception 'invalid_payload';
+  end if;
+
+  v_error := nullif(btrim(coalesce(p_error_code, '')), '');
+  if v_error is not null and v_error !~ '^[a-z0-9_]{1,64}$' then
+    raise exception 'invalid_payload';
+  end if;
+
+  select *
+    into v_f
+    from public.followups f
+   where f.id = p_followup_id
+     for update;
+  if not found then
+    raise exception 'followup_not_found' using errcode = 'P0002';
+  end if;
+
+  if p_ok is true then
+    update public.followups f
+       set last_attempt_id = v_attempt_id,
+           last_attempt_at = pg_catalog.now(),
+           last_error_code = null,
+           updated_at = pg_catalog.now()
+     where f.id = p_followup_id;
+    return jsonb_build_object(
+      'ok', true,
+      'changed', true,
+      'status', 'dialing',
+      'notified', false,
+      'next_due_at', null
+    );
+  end if;
+
+  v_res := public.retry_or_miss_callback(
+    p_followup_id,
+    p_retry_due_at,
+    coalesce(v_error, 'provider_error'),
+    false
+  );
+  v_status := v_res->>'status';
+  v_notified := coalesce((v_res->>'notified')::boolean, false);
+  if v_res ? 'next_due_at' and jsonb_typeof(v_res -> 'next_due_at') <> 'null' then
+    v_next_due := (v_res ->> 'next_due_at')::timestamptz;
+  else
+    v_next_due := null;
+  end if;
+
+  return jsonb_build_object(
+    'ok', true,
+    'changed', true,
+    'status', v_status,
+    'notified', v_notified,
+    'next_due_at', v_next_due
+  );
+end;
+$$;
+
+revoke all on function public.record_callback_dispatch(uuid, text, boolean, text, timestamp with time zone) from public, anon, authenticated;
+grant execute on function public.record_callback_dispatch(uuid, text, boolean, text, timestamp with time zone) to service_role;
+
+-- record_callback_result(p_actor, p_followup_id, p_connected, p_call_id,
+--                        p_outcome, p_note, p_retry_due_at) -> jsonb
+-- Staff-triggered callback result capture (FOLLOW-06, FOLLOW-07, TICKET-05).
+-- No unattended outbound result ingestion is claimed: staff call this after a
+-- dialled callback. Connected true marks the follow-up done, persists the
+-- allowlisted result_outcome, updates a linked ticket (first_response_at,
+-- open -> in_progress, details last_callback_outcome/_at), inserts a constant
+-- callback_result ticket_event (outcome enum or plain connected - never note
+-- text) and audits ids/enums/booleans only. Connected false applies the same
+-- retry/missed/manual logic as dispatch with error code not_connected.
+create or replace function public.record_callback_result(
+  p_actor uuid,
+  p_followup_id uuid,
+  p_connected boolean,
+  p_call_id uuid,
+  p_outcome text,
+  p_note text,
+  p_retry_due_at timestamptz
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor public.profiles%rowtype;
+  v_old public.followups%rowtype;
+  v_new public.followups%rowtype;
+  v_outcome text;
+  v_note text;
+  v_new_note text;
+  v_ticket_updated boolean := false;
+  v_ticket_rows int := 0;
+  v_result_outcome text;
+  v_res jsonb;
+  v_notified boolean;
+  v_next_due timestamptz;
+begin
+  v_actor := public.require_dashboard_actor(p_actor, array['admin', 'manager', 'agent']);
+  perform pg_catalog.set_config('app.actor_id', v_actor.id::text, true);
+
+  if p_connected is null then
+    raise exception 'invalid_payload';
+  end if;
+  if p_followup_id is null then
+    raise exception 'invalid_payload';
+  end if;
+
+  select *
+    into v_old
+    from public.followups f
+   where f.id = p_followup_id
+     for update;
+  if not found then
+    raise exception 'followup_not_found' using errcode = 'P0002';
+  end if;
+
+  if v_old.status::text in ('done', 'cancelled', 'superseded') then
+    raise exception 'invalid_followup_state';
+  end if;
+
+  v_outcome := null;
+  if p_outcome is not null then
+    v_outcome := lower(btrim(p_outcome));
+    if v_outcome not in (
+      'info_given', 'ticket_created', 'callback_requested', 'visit_planned',
+      'transferred', 'message_taken', 'abandoned', 'spam', 'other'
+    ) then
+      raise exception 'invalid_payload';
+    end if;
+  end if;
+
+  if p_connected is false and v_outcome is not null then
+    raise exception 'invalid_payload';
+  end if;
+
+  if p_call_id is not null then
+    if not exists (select 1 from public.calls c where c.id = p_call_id) then
+      raise exception 'call_not_found' using errcode = 'P0002';
+    end if;
+  end if;
+
+  v_note := null;
+  if p_note is not null then
+    v_note := nullif(btrim(p_note), '');
+    if v_note is not null and length(v_note) > 500 then
+      raise exception 'invalid_payload';
+    end if;
+  end if;
+
+  if p_connected is true then
+    if v_note is not null then
+      if v_old.note is not null and v_old.note <> '' then
+        v_new_note := left(v_old.note || E'\n' || v_note, 2000);
+      else
+        v_new_note := left(v_note, 2000);
+      end if;
+    else
+      v_new_note := v_old.note;
+    end if;
+
+    update public.followups f
+       set status = 'done',
+           done_call_id = coalesce(p_call_id, f.done_call_id),
+           result_outcome = coalesce(v_outcome, f.result_outcome),
+           last_error_code = null,
+           note = v_new_note,
+           updated_at = pg_catalog.now()
+     where f.id = p_followup_id
+    returning * into v_new;
+
+    v_result_outcome := v_new.result_outcome;
+
+    if v_old.ticket_id is not null then
+      update public.tickets t
+         set first_response_at = coalesce(t.first_response_at, pg_catalog.now()),
+             status = case
+               when t.status = 'open' then 'in_progress'::public.ticket_status
+               else t.status
+             end,
+             details = case
+               when v_outcome is not null then
+                 coalesce(t.details, '{}'::jsonb) || jsonb_build_object(
+                   'last_callback_outcome', v_outcome,
+                   'last_callback_outcome_at',
+                   to_char(pg_catalog.now() at time zone 'UTC', 'YYYY-MM-DD')
+                     || 'T'
+                     || to_char(pg_catalog.now() at time zone 'UTC', 'HH24:MI:SS')
+                     || 'Z'
+                 )
+               else t.details
+             end,
+             updated_at = pg_catalog.now()
+       where t.id = v_old.ticket_id;
+      get diagnostics v_ticket_rows = row_count;
+      if v_ticket_rows > 0 then
+        v_ticket_updated := true;
+        insert into public.ticket_events (ticket_id, kind, body, call_id, created_by)
+        values (
+          v_old.ticket_id,
+          'callback_result',
+          case
+            when v_outcome is null then 'Callback connected'
+            else 'Callback connected (outcome: ' || v_outcome || ')'
+          end,
+          p_call_id,
+          p_actor
+        );
+      end if;
+    end if;
+
+    insert into public.audit_log (user_id, action, entity, entity_id, before, after)
+    values (
+      p_actor,
+      'callback_result',
+      'followup',
+      p_followup_id::text,
+      jsonb_build_object(
+        'status', v_old.status::text,
+        'attempts', coalesce(v_old.attempts, 0)
+      ),
+      jsonb_build_object(
+        'connected', true,
+        'status', 'done',
+        'ticket_updated', v_ticket_updated,
+        'attempts', coalesce(v_new.attempts, 0),
+        'outcome', v_outcome,
+        'note_present', v_note is not null
+      )
+    );
+
+    return jsonb_build_object(
+      'ok', true,
+      'changed', true,
+      'status', 'done',
+      'ticket_updated', v_ticket_updated,
+      'ticket_id', v_old.ticket_id,
+      'result_outcome', v_result_outcome,
+      'notified', false,
+      'next_due_at', null
+    );
+  end if;
+
+  -- Staff-reported not-connected path applies the same retry/missed logic.
+  v_res := public.retry_or_miss_callback(
+    p_followup_id,
+    p_retry_due_at,
+    'not_connected',
+    true
+  );
+  v_notified := coalesce((v_res->>'notified')::boolean, false);
+  if v_res ? 'next_due_at' and jsonb_typeof(v_res -> 'next_due_at') <> 'null' then
+    v_next_due := (v_res ->> 'next_due_at')::timestamptz;
+  else
+    v_next_due := null;
+  end if;
+
+  select *
+    into v_new
+    from public.followups f
+   where f.id = p_followup_id;
+
+  insert into public.audit_log (user_id, action, entity, entity_id, before, after)
+  values (
+    p_actor,
+    'callback_result',
+    'followup',
+    p_followup_id::text,
+    jsonb_build_object(
+      'status', v_old.status::text,
+      'attempts', coalesce(v_old.attempts, 0)
+    ),
+    jsonb_build_object(
+      'connected', false,
+      'status', v_new.status::text,
+      'notified', v_notified,
+      'attempts', coalesce(v_new.attempts, 0)
+    )
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'changed', true,
+    'status', v_new.status::text,
+    'ticket_updated', false,
+    'ticket_id', v_new.ticket_id,
+    'result_outcome', v_new.result_outcome,
+    'notified', v_notified,
+    'next_due_at', v_next_due
+  );
+end;
+$$;
+
+revoke all on function public.record_callback_result(uuid, uuid, boolean, uuid, text, text, timestamp with time zone) from public, anon, authenticated;
+grant execute on function public.record_callback_result(uuid, uuid, boolean, uuid, text, text, timestamp with time zone) to service_role;
+
+-- apply_transfer_enrichment(p_call_id, p_transfer_answered, p_transfer_status,
+--                           p_source) -> jsonb
+-- Internal service-role-only transfer truth enrichment (CALLER-06, S20).
+-- Staff human_override transfer_answered always wins (skip with reason
+-- human_override); re-applying identical values is an idempotent no-op; only
+-- source analytics and allowlisted forwarded-call statuses are accepted.
+-- Audit records transfer booleans/status/source only - no PII.
+create or replace function public.apply_transfer_enrichment(
+  p_call_id uuid,
+  p_transfer_answered boolean,
+  p_transfer_status text,
+  p_source text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_call public.calls%rowtype;
+  v_new public.calls%rowtype;
+  v_status text;
+  v_source text;
+begin
+  if p_transfer_answered is null then
+    raise exception 'invalid_payload';
+  end if;
+
+  v_status := lower(btrim(coalesce(p_transfer_status, '')));
+  if v_status not in ('connected', 'no_answer', 'busy', 'failed', 'voicemail', 'unknown') then
+    raise exception 'invalid_payload';
+  end if;
+
+  v_source := lower(btrim(coalesce(p_source, '')));
+  if v_source <> 'analytics' then
+    raise exception 'invalid_payload';
+  end if;
+
+  select *
+    into v_call
+    from public.calls c
+   where c.id = p_call_id
+     for update;
+  if not found then
+    raise exception 'call_not_found' using errcode = 'P0002';
+  end if;
+
+  if coalesce(v_call.transferred, false) is not true then
+    raise exception 'call_not_transferred';
+  end if;
+
+  if jsonb_typeof(coalesce(v_call.human_override, '{}'::jsonb)) = 'object'
+     and (coalesce(v_call.human_override, '{}'::jsonb) ? 'transfer_answered') then
+    return jsonb_build_object(
+      'ok', true,
+      'changed', false,
+      'reason', 'human_override',
+      'transfer_answered', v_call.transfer_answered
+    );
+  end if;
+
+  if v_call.transfer_answered is not distinct from p_transfer_answered
+     and v_call.transfer_status is not distinct from v_status
+     and v_call.transfer_source is not distinct from v_source then
+    return jsonb_build_object(
+      'ok', true,
+      'changed', false,
+      'reason', 'unchanged',
+      'transfer_answered', v_call.transfer_answered
+    );
+  end if;
+
+  update public.calls c
+     set transfer_answered = p_transfer_answered,
+         transfer_status = v_status,
+         transfer_source = v_source
+   where c.id = p_call_id
+  returning * into v_new;
+
+  insert into public.audit_log (user_id, action, entity, entity_id, before, after)
+  values (
+    null,
+    'transfer_enrichment',
+    'call',
+    p_call_id::text,
+    jsonb_build_object(
+      'transfer_answered', v_call.transfer_answered,
+      'transfer_status', v_call.transfer_status,
+      'transfer_source', v_call.transfer_source,
+      'transferred', coalesce(v_call.transferred, false)
+    ),
+    jsonb_build_object(
+      'transfer_answered', v_new.transfer_answered,
+      'transfer_status', v_new.transfer_status,
+      'transfer_source', v_new.transfer_source,
+      'transferred', coalesce(v_new.transferred, false)
+    )
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'changed', true,
+    'transfer_answered', v_new.transfer_answered,
+    'transfer_status', v_new.transfer_status,
+    'source', 'analytics'
+  );
+end;
+$$;
+
+revoke all on function public.apply_transfer_enrichment(uuid, boolean, text, text) from public, anon, authenticated;
+grant execute on function public.apply_transfer_enrichment(uuid, boolean, text, text) to service_role;
+
+-- ----------------------------------------------------------------------------
+-- caller_context_bundle(p_phone_e164 text) -> jsonb
+-- Replacement of the 012 definition: body copied verbatim and only the
+-- settings jsonb extended with transfer_number, transfer_start, transfer_end,
+-- transfer_days, large_order_rule_confirmed and the transfer_gate true
+-- marker so the hook-full rota path can gate on configured destination/hours.
+-- SECURITY DEFINER, pinned empty search_path, service_role only.
+-- ----------------------------------------------------------------------------
+create or replace function public.caller_context_bundle(p_phone_e164 text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_phone text;
+  v_contact_id uuid;
+  v_contact jsonb;
+  v_open_ticket jsonb;
+  v_business_hours jsonb;
+  v_holidays jsonb;
+  v_staff jsonb;
+  v_settings jsonb;
+begin
+  v_phone := nullif(btrim(coalesce(p_phone_e164, '')), '');
+  v_contact := null;
+  v_open_ticket := null;
+  v_contact_id := null;
+
+  if v_phone is not null then
+    select c.id,
+           jsonb_build_object(
+             'id', c.id,
+             'name', c.name,
+             'language', c.language,
+             'last_summary', c.last_summary,
+             'blocked', coalesce(c.blocked, false),
+             'is_vip', coalesce(c.is_vip, false)
+           )
+      into v_contact_id, v_contact
+      from public.contacts c
+     where c.phone_e164 = v_phone
+     limit 1;
+
+    if v_contact_id is not null then
+      select jsonb_build_object(
+               'id', t.id,
+               'number', 'T-' || lpad(t.number::text, 4, '0'),
+               'type', t.type,
+               'status', t.status,
+               'summary', t.summary,
+               'updated_at', t.updated_at
+             )
+        into v_open_ticket
+        from public.tickets t
+       where t.contact_id = v_contact_id
+         and t.status in ('open', 'in_progress', 'waiting_customer')
+       order by coalesce(t.updated_at, t.created_at) desc
+       limit 1;
+    end if;
+  end if;
+
+  select coalesce(
+           jsonb_agg(
+             jsonb_build_object(
+               'day_of_week', bh.day_of_week,
+               'open_time', bh.open_time,
+               'close_time', bh.close_time,
+               'closed', coalesce(bh.closed, false)
+             )
+             order by bh.day_of_week
+           ),
+           '[]'::jsonb
+         )
+    into v_business_hours
+    from public.business_hours bh;
+
+  select coalesce(
+           jsonb_agg(
+             jsonb_build_object('day', h.day, 'name', h.name)
+             order by h.day
+           ),
+           '[]'::jsonb
+         )
+    into v_holidays
+    from public.holidays h;
+
+  select coalesce(
+           jsonb_agg(
+             jsonb_build_object(
+               'name', sd.name,
+               'phone_e164', sd.phone_e164,
+               'days', sd.days,
+               'from_time', sd.from_time,
+               'to_time', sd.to_time,
+               'rank', sd.rank,
+               'active', coalesce(sd.active, true)
+             )
+             order by sd.rank nulls last, sd.name
+           ),
+           '[]'::jsonb
+         )
+    into v_staff
+    from public.staff_directory sd
+   where coalesce(sd.active, true) = true;
+
+  select jsonb_build_object(
+           'transfer_enabled', coalesce(s.transfer_enabled, false),
+           'timezone', coalesce(s.timezone, 'Asia/Kolkata'),
+           'transfer_number', s.transfer_number,
+           'transfer_start', s.transfer_start,
+           'transfer_end', s.transfer_end,
+           'transfer_days', to_jsonb(s.transfer_days),
+           'large_order_rule_confirmed', coalesce(s.large_order_rule_confirmed, false),
+           'transfer_gate', true
+         )
+    into v_settings
+    from public.settings s
+   where s.id = 1;
+
+  if v_settings is null then
+    v_settings := jsonb_build_object(
+      'transfer_enabled', false,
+      'timezone', 'Asia/Kolkata',
+      'transfer_number', null,
+      'transfer_start', null,
+      'transfer_end', null,
+      'transfer_days', null,
+      'large_order_rule_confirmed', false,
+      'transfer_gate', true
+    );
+  end if;
+
+  return jsonb_build_object(
+    'contact', v_contact,
+    'open_ticket', v_open_ticket,
+    'business_hours', v_business_hours,
+    'holidays', v_holidays,
+    'staff_directory', v_staff,
+    'settings', v_settings
+  );
+end;
+$$;
+
+revoke all on function public.caller_context_bundle(text) from public, anon, authenticated;
+grant execute on function public.caller_context_bundle(text) to service_role;

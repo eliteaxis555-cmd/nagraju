@@ -103,7 +103,40 @@ const manualRpcFunctions = [
   { name: 'claim_followup_call_now', sig: 'public.claim_followup_call_now(uuid, uuid)' },
 ];
 
-const automaticRpcFunctions = [];
+const automaticRpcFunctions = [
+  {
+    name: 'list_unprepared_auto_callbacks',
+    sig: 'public.list_unprepared_auto_callbacks(integer)',
+  },
+  {
+    name: 'commit_callback_plan',
+    sig: 'public.commit_callback_plan(uuid, timestamp with time zone, timestamp with time zone, boolean, boolean)',
+  },
+  {
+    name: 'claim_due_callbacks',
+    sig: 'public.claim_due_callbacks(timestamp with time zone, integer)',
+  },
+  {
+    name: 'retry_or_miss_callback',
+    sig: 'public.retry_or_miss_callback(uuid, timestamp with time zone, text, boolean)',
+  },
+  {
+    name: 'record_callback_dispatch',
+    sig: 'public.record_callback_dispatch(uuid, text, boolean, text, timestamp with time zone)',
+  },
+  {
+    name: 'record_callback_result',
+    sig: 'public.record_callback_result(uuid, uuid, boolean, uuid, text, text, timestamp with time zone)',
+  },
+  {
+    name: 'apply_transfer_enrichment',
+    sig: 'public.apply_transfer_enrichment(uuid, boolean, text, text)',
+  },
+];
+
+const replacedFunctions = [
+  { name: 'caller_context_bundle', sig: 'public.caller_context_bundle(text)' },
+];
 
 const serviceFunctions = [
   { name: 'callback_auto_gate_open', sig: 'public.callback_auto_gate_open()' },
@@ -114,6 +147,7 @@ const serviceFunctions = [
   },
   ...manualRpcFunctions,
   ...automaticRpcFunctions,
+  ...replacedFunctions,
 ];
 
 const allFunctionNames = [
@@ -121,6 +155,7 @@ const allFunctionNames = [
   ...triggerFunctions,
   ...manualRpcFunctions.map((fn) => fn.name),
   ...automaticRpcFunctions.map((fn) => fn.name),
+  ...replacedFunctions.map((fn) => fn.name),
 ];
 
 const fnBody = (sql, name) => {
@@ -408,7 +443,7 @@ test('3. migration 016 helpers and triggers are pinned SECURITY DEFINER with ser
   assert.equal(
     declarations.length,
     allFunctionNames.length,
-    `expected exactly ${allFunctionNames.length} function declarations in task 1 scope`,
+    `expected exactly ${allFunctionNames.length} function declarations`,
   );
 
   for (const fnName of allFunctionNames) {
@@ -650,9 +685,7 @@ test('4. manual follow-up RPCs enforce roles, allowlists, validation, supersede,
     "'superseded_count'",
     "'id', v_row.id",
     "'requested_due_at', v_row.requested_due_at",
-    "'of'",
   ]) {
-    if (key === "'of'") continue;
     assert.ok(createFollowup.includes(key), `create_followup return must include ${key}`);
   }
   assert.ok(createFollowup.includes("'followup_create'"));
@@ -784,7 +817,387 @@ test('4. manual follow-up RPCs enforce roles, allowlists, validation, supersede,
   }
 });
 
-test('5. migration 016 SQL body has no forbidden schema, scheduling, billing, PII or secret tokens', () => {
+test('5. automatic callback, result and transfer-enrichment RPCs and caller_context_bundle replacement match the contract', () => {
+  // --- list_unprepared_auto_callbacks ---
+  const listFn = fnBody(migration, 'list_unprepared_auto_callbacks');
+  assert.ok(listFn.includes('least(greatest(coalesce(p_limit, 50), 1), 100)'));
+  for (const needle of [
+    "f.kind = 'callback'",
+    "f.mode = 'auto'",
+    "f.status = 'scheduled'",
+    'f.auto_prepared_at is null',
+    'left join public.calls c on c.id = f.source_call_id',
+    'order by f.created_at asc',
+    "jsonb_build_object('ok', true, 'rows', v_rows)",
+  ]) {
+    assert.ok(listFn.includes(needle), `list_unprepared_auto_callbacks must include ${needle}`);
+  }
+  for (const key of ['id', 'requested_text', 'requested_due_at', 'due_at', 'source_started_at']) {
+    assert.ok(listFn.includes(`'${key}'`), `list_unprepared_auto_callbacks row must include ${key}`);
+  }
+
+  // --- commit_callback_plan ---
+  const commitFn = fnBody(migration, 'commit_callback_plan');
+  for (const needle of [
+    'if p_followup_id is null then',
+    'if coalesce(p_needs_time, false) is true then',
+    "f.kind = 'callback'",
+    "f.mode = 'auto'",
+    "f.status = 'scheduled'",
+    'f.auto_prepared_at is null',
+    "set mode = 'manual'",
+    'needs_review = true',
+    'due_at = null',
+    'adjusted = false',
+    'auto_prepared_at = pg_catalog.now()',
+    'updated_at = pg_catalog.now()',
+    'if p_due_at is null then',
+    'raise exception \'invalid_payload\'',
+    'due_at = p_due_at',
+    'requested_due_at = coalesce(f.requested_due_at, p_requested_due_at)',
+    'adjusted = coalesce(p_adjusted, false)',
+    'needs_review = false',
+    "jsonb_build_object('ok', true, 'changed', v_changed)",
+  ]) {
+    assert.ok(commitFn.includes(needle), `commit_callback_plan must include ${needle}`);
+  }
+  assert.ok(!commitFn.includes('audit_log'), 'commit_callback_plan writes no audit rows');
+
+  // --- claim_due_callbacks ---
+  const claimDue = fnBody(migration, 'claim_due_callbacks');
+  for (const needle of [
+    'if p_now is null then',
+    'v_max_parallel := least(greatest(coalesce(v_settings.max_parallel_instant, 3), 1), 50)',
+    'v_limit := least(greatest(coalesce(p_limit, v_max_parallel), 1), v_max_parallel)',
+    'if public.callback_auto_gate_open() is not true then',
+    "'gate_open', false",
+    "'claimed', '[]'::jsonb",
+    'select coalesce(sum(we.amount), 0)',
+    'if v_wallet_balance <= 0 then',
+    "'wallet_positive', false",
+    'public.callback_open_at(',
+    'v_settings.callback_start',
+    'v_settings.callback_end',
+    'v_settings.callback_days',
+    "'within_hours', false",
+    "set status = 'cancelled'",
+    "last_error_code = 'do_not_call'",
+    'v_skipped_dnc := v_skipped_dnc + 1',
+    "set status = 'needs_review'",
+    "mode = 'manual'",
+    "last_error_code = 'phone_missing'",
+    'v_skipped_phone := v_skipped_phone + 1',
+    'c.phone_e164 = v_phone',
+    'c.ended_at is null',
+    'c.started_at is not null',
+    "f2.status = 'dialing'",
+    'v_skipped_open_call := v_skipped_open_call + 1',
+    "set status = 'dialing'",
+    'attempts = coalesce(f.attempts, 0) + 1',
+    'last_error_code = null',
+    'updated_at = now()',
+    "'followup_id', v_f_new.id",
+    "'contact_id', v_f_new.contact_id",
+    "'ticket_id', v_f_new.ticket_id",
+    "'phone_e164', v_phone",
+    "'requested_text', v_f_new.requested_text",
+    "'requested_due_at', v_f_new.requested_due_at",
+    'caller_name',
+    'previous_summary',
+    'ticket_summary',
+    'source_call_summary',
+    'attempt_number',
+    'max_attempts',
+    "'mode', v_f_new.mode",
+    "'skipped_dnc', v_skipped_dnc",
+    "'skipped_phone', v_skipped_phone",
+    "'skipped_open_call', v_skipped_open_call",
+  ]) {
+    assert.ok(claimDue.includes(needle), `claim_due_callbacks must include ${needle}`);
+  }
+  // Locking query is over public.followups only, no joins, FOR UPDATE OF f SKIP LOCKED.
+  const lockStart = claimDue.indexOf('with candidates as (');
+  const lockEnd = claimDue.indexOf('select coalesce(array_agg', lockStart);
+  assert.ok(lockStart >= 0 && lockEnd > lockStart, 'claim_due_callbacks must have a candidate locking CTE');
+  const lockSql = claimDue.slice(lockStart, lockEnd);
+  assert.ok(!/\bjoin\b/i.test(lockSql), 'locking query must have no joins');
+  assert.ok(lockSql.includes('from public.followups f'));
+  assert.ok(!/public\.(contacts|tickets|calls)/i.test(lockSql), 'locking query must not touch other tables');
+  assert.match(lockSql, /for update of f skip locked/i, 'locking query must use FOR UPDATE OF f SKIP LOCKED');
+  assert.ok(lockSql.includes("f.kind = 'callback'"));
+  assert.ok(lockSql.includes("f.mode = 'auto'"));
+  assert.ok(lockSql.includes("f.status = 'scheduled'"));
+  assert.ok(lockSql.includes('f.auto_prepared_at is not null'));
+  assert.ok(lockSql.includes('f.due_at is not null'));
+  assert.ok(
+    lockSql.includes("f.due_at <= p_now - interval '60 seconds'"),
+    'due cutoff must be p_now minus 60 seconds',
+  );
+  assert.ok(lockSql.includes('limit v_limit'));
+  // Related context fetched through scalar subqueries per claimed row.
+  assert.ok(claimDue.includes('(select c.name from public.contacts c where c.id = v_f_new.contact_id)'));
+  assert.ok(claimDue.includes('(select c.last_summary from public.contacts c where c.id = v_f_new.contact_id)'));
+  assert.ok(claimDue.includes('(select t.summary from public.tickets t where t.id = v_f_new.ticket_id)'));
+  assert.ok(claimDue.includes('(select sc.summary from public.calls sc where sc.id = v_f_new.source_call_id)'));
+  assert.ok(!claimDue.includes('insert into public.audit_log'));
+
+  // --- retry_or_miss_callback helper ---
+  const retryFn = fnBody(migration, 'retry_or_miss_callback');
+  for (const needle of [
+    "v_error !~ '^[a-z0-9_]{1,64}$'",
+    'followup_not_found',
+    "v_f.mode = 'auto'",
+    'public.callback_auto_gate_open() is true',
+    'coalesce(v_f.attempts, 0) < coalesce(v_settings.callback_max_attempts, 1)',
+    'v_due := coalesce(',
+    'p_retry_due_at,',
+    'make_interval(mins => coalesce(v_settings.callback_gap_minutes, 15))',
+    "set status = 'scheduled'",
+    'due_at = v_due',
+    'auto_prepared_at = pg_catalog.now()',
+    'last_error_code = v_error',
+    "set status = 'missed'",
+    'insert into public.notifications (kind, ref_id, body, sent)',
+    "'callback_missed'",
+    'p_followup_id::text',
+    "'Automatic callback missed after maximum attempts'",
+    'false',
+    "'notified', true",
+    "'notified', false",
+    '(f.due_at is null)',
+  ]) {
+    assert.ok(retryFn.includes(needle), `retry_or_miss_callback must include ${needle}`);
+  }
+  assert.ok(!retryFn.includes('audit_log'), 'retry helper writes no audit rows');
+  {
+    const notifStart = retryFn.indexOf('insert into public.notifications');
+    const notifEnd = retryFn.indexOf(';', notifStart);
+    const notif = retryFn.slice(notifStart, notifEnd);
+    assert.ok(
+      !/v_phone|requested_text|v_f\.phone_e164|v_f\.requested_text|v_contact|caller_name/.test(notif),
+      'callback_missed notification body must not carry PII',
+    );
+  }
+
+  // --- record_callback_dispatch ---
+  const dispatchFn = fnBody(migration, 'record_callback_dispatch');
+  for (const needle of [
+    'if p_ok is null then',
+    'v_attempt_id is null or length(v_attempt_id) > 200',
+    "v_error !~ '^[a-z0-9_]{1,64}$'",
+    'followup_not_found',
+    'last_attempt_id = v_attempt_id',
+    'last_attempt_at = pg_catalog.now()',
+    'last_error_code = null',
+    "'status', 'dialing'",
+    "'notified', false",
+    "'next_due_at', null",
+    'public.retry_or_miss_callback(',
+    "coalesce(v_error, 'provider_error')",
+    'false',
+  ]) {
+    assert.ok(dispatchFn.includes(needle), `record_callback_dispatch must include ${needle}`);
+  }
+  assert.ok(!dispatchFn.includes('audit_log'), 'record_callback_dispatch writes no audit rows');
+  {
+    const okStart = dispatchFn.indexOf('if p_ok is true then');
+    const okEnd = dispatchFn.indexOf('v_res := public.retry_or_miss_callback', okStart);
+    const okSql = dispatchFn.slice(okStart, okEnd);
+    assert.ok(okSql.includes('last_attempt_id = v_attempt_id'));
+    assert.ok(
+      !/set\s+status/i.test(okSql),
+      'successful dispatch must not change status from dialing',
+    );
+    assert.ok(!/set\s+due_at|auto_prepared_at/i.test(okSql), 'successful dispatch must not auto-retry');
+  }
+  assert.ok(
+    /staff-triggered result capture only/i.test(migration) &&
+      /no unattended result ingestion is\s+--\s*claimed/i.test(migration) &&
+      /staff-triggered callback result capture/i.test(migration),
+    'migration must state result capture is staff-triggered with no unattended ingestion claim',
+  );
+
+  // --- record_callback_result ---
+  const resultFn = fnBody(migration, 'record_callback_result');
+  assert.ok(
+    resultFn.includes("public.require_dashboard_actor(p_actor, array['admin', 'manager', 'agent'])"),
+  );
+  assert.ok(resultFn.includes("perform pg_catalog.set_config('app.actor_id', v_actor.id::text, true)"));
+  for (const needle of [
+    'if p_connected is null then',
+    'followup_not_found',
+    "v_old.status::text in ('done', 'cancelled', 'superseded')",
+    "raise exception 'invalid_followup_state'",
+    "'info_given', 'ticket_created', 'callback_requested', 'visit_planned'",
+    "'transferred', 'message_taken', 'abandoned', 'spam', 'other'",
+    'if p_connected is false and v_outcome is not null then',
+    'not exists (select 1 from public.calls c where c.id = p_call_id)',
+    "raise exception 'call_not_found'",
+    'length(v_note) > 500',
+    "set status = 'done'",
+    'done_call_id = coalesce(p_call_id, f.done_call_id)',
+    'result_outcome = coalesce(v_outcome, f.result_outcome)',
+    'last_error_code = null',
+    "left(v_old.note || E'\\n' || v_note, 2000)",
+    'left(v_note, 2000)',
+    'first_response_at = coalesce(t.first_response_at, pg_catalog.now())',
+    "when t.status = 'open' then 'in_progress'::public.ticket_status",
+    "'last_callback_outcome'",
+    "'last_callback_outcome_at'",
+    "to_char(pg_catalog.now() at time zone 'UTC', 'YYYY-MM-DD')",
+    "to_char(pg_catalog.now() at time zone 'UTC', 'HH24:MI:SS')",
+    "insert into public.ticket_events (ticket_id, kind, body, call_id, created_by)",
+    "'callback_result'",
+    "'Callback connected'",
+    "'Callback connected (outcome: ' || v_outcome || ')'",
+    'p_call_id,',
+    'p_actor',
+    "'callback_result'",
+    "'followup'",
+    'p_followup_id::text',
+    "'connected', true",
+    "'ticket_updated', v_ticket_updated",
+    "'outcome', v_outcome",
+    "'note_present', v_note is not null",
+    'public.retry_or_miss_callback(',
+    "'not_connected'",
+    "'connected', false",
+    "'notified', v_notified",
+  ]) {
+    assert.ok(resultFn.includes(needle), `record_callback_result must include ${needle}`);
+  }
+  assert.match(
+    resultFn,
+    /retry_or_miss_callback\(\s*p_followup_id,\s*p_retry_due_at,\s*'not_connected',\s*true\s*\)/,
+    'not-connected path must call the shared helper with not_connected and manual needs_review true',
+  );
+  {
+    const notConnectedIdx = resultFn.indexOf('Staff-reported not-connected path');
+    assert.ok(notConnectedIdx > 0, 'record_callback_result must mark the not-connected path');
+    const notConnectedSql = resultFn.slice(notConnectedIdx);
+    assert.ok(!retryFn.includes('result_outcome'), 'retry helper must never change result_outcome');
+    assert.ok(
+      !/result_outcome\s*=/.test(notConnectedSql),
+      'not-connected path must not change result_outcome',
+    );
+  }
+  {
+    const eventStart = resultFn.indexOf('insert into public.ticket_events');
+    const eventEnd = resultFn.indexOf(';', eventStart);
+    const eventSql = resultFn.slice(eventStart, eventEnd);
+    assert.ok(!/v_note|v_new_note|p_note/.test(eventSql), 'ticket event body must not carry note text');
+    assert.ok(eventSql.includes('p_call_id'));
+    assert.ok(eventSql.includes('p_actor'));
+  }
+  {
+    const firstAudit = resultFn.indexOf('insert into public.audit_log');
+    const firstAuditEnd = resultFn.indexOf('return jsonb_build_object', firstAudit);
+    const audit1 = resultFn.slice(firstAudit, firstAuditEnd);
+    for (const key of [
+      "'connected', true",
+      "'status', 'done'",
+      "'ticket_updated', v_ticket_updated",
+      "'attempts'",
+      "'outcome', v_outcome",
+      "'note_present'",
+    ]) {
+      assert.ok(audit1.includes(key), `callback_result connected audit must include ${key}`);
+    }
+    assert.ok(
+      !/v_new_note|p_note|v_note\s*\|\||v_note,|phone|requested_text/.test(audit1),
+      'callback_result connected audit must not carry note text or PII',
+    );
+    assert.ok(audit1.includes("'note_present', v_note is not null"));
+    const secondAudit = resultFn.indexOf('insert into public.audit_log', firstAuditEnd);
+    const secondAuditEnd = resultFn.indexOf('return jsonb_build_object', secondAudit);
+    const audit2 = resultFn.slice(secondAudit, secondAuditEnd);
+    for (const key of ["'connected', false", "'notified', v_notified", "'attempts'", "'status'"]) {
+      assert.ok(audit2.includes(key), `callback_result not-connected audit must include ${key}`);
+    }
+    assert.ok(!/outcome|v_note|p_note|phone/.test(audit2), 'not-connected audit carries no outcome or PII');
+  }
+
+  // --- apply_transfer_enrichment ---
+  const enrichFn = fnBody(migration, 'apply_transfer_enrichment');
+  for (const needle of [
+    'if p_transfer_answered is null then',
+    "'connected', 'no_answer', 'busy', 'failed', 'voicemail', 'unknown'",
+    "v_source <> 'analytics'",
+    'call_not_found',
+    'coalesce(v_call.transferred, false) is not true',
+    "raise exception 'call_not_transferred'",
+    "? 'transfer_answered'",
+    "'human_override'",
+    'v_call.transfer_answered is not distinct from p_transfer_answered',
+    'v_call.transfer_status is not distinct from v_status',
+    'v_call.transfer_source is not distinct from v_source',
+    "'reason', 'unchanged'",
+    'set transfer_answered = p_transfer_answered',
+    'transfer_status = v_status',
+    'transfer_source = v_source',
+    "insert into public.audit_log (user_id, action, entity, entity_id, before, after)",
+    'null,',
+    "'transfer_enrichment'",
+    "'call'",
+    'p_call_id::text',
+    "'transfer_answered', v_call.transfer_answered",
+    "'transfer_status', v_call.transfer_status",
+    "'transfer_source', v_call.transfer_source",
+    "'transferred', coalesce(v_call.transferred, false)",
+    "'transfer_answered', v_new.transfer_answered",
+    "'transfer_status', v_new.transfer_status",
+    "'transfer_source', v_new.transfer_source",
+    "'transferred', coalesce(v_new.transferred, false)",
+    "'source', 'analytics'",
+  ]) {
+    assert.ok(enrichFn.includes(needle), `apply_transfer_enrichment must include ${needle}`);
+  }
+  {
+    const auditStart = enrichFn.indexOf('insert into public.audit_log');
+    const auditEnd = enrichFn.indexOf('return jsonb_build_object', auditStart);
+    const audit = enrichFn.slice(auditStart, auditEnd);
+    assert.ok(audit.includes('null,'));
+    assert.ok(!/phone_e164|summary|contact|caller_name|requested_text/.test(audit));
+  }
+
+  // --- caller_context_bundle replacement ---
+  const bundleFn = fnBody(migration, 'caller_context_bundle');
+  for (const needle of [
+    "'contact', v_contact",
+    "'open_ticket', v_open_ticket",
+    "'business_hours', v_business_hours",
+    "'holidays', v_holidays",
+    "'staff_directory', v_staff",
+    "'settings', v_settings",
+    "'id', c.id",
+    "'name', c.name",
+    "'language', c.language",
+    "'last_summary', c.last_summary",
+    "'blocked', coalesce(c.blocked, false)",
+    "'is_vip', coalesce(c.is_vip, false)",
+    "'number', 'T-' || lpad(t.number::text, 4, '0')",
+    "'day_of_week', bh.day_of_week",
+    "'day', h.day, 'name', h.name",
+    "'transfer_enabled', coalesce(s.transfer_enabled, false)",
+    "'timezone', coalesce(s.timezone, 'Asia/Kolkata')",
+    "'transfer_number', s.transfer_number",
+    "'transfer_start', s.transfer_start",
+    "'transfer_end', s.transfer_end",
+    "'transfer_days', to_jsonb(s.transfer_days)",
+    "'large_order_rule_confirmed', coalesce(s.large_order_rule_confirmed, false)",
+    "'transfer_gate', true",
+  ]) {
+    assert.ok(bundleFn.includes(needle), `caller_context_bundle must include ${needle}`);
+  }
+  assert.ok(
+    migration.includes('revoke all on function public.caller_context_bundle(text) from public, anon, authenticated;'),
+  );
+  assert.ok(
+    migration.includes('grant execute on function public.caller_context_bundle(text) to service_role;'),
+  );
+});
+
+test('6. migration 016 SQL body has no forbidden schema, scheduling, billing, PII or secret tokens', () => {
   for (const [label, pattern] of [
     ['cron.schedule', /cron\.schedule/i],
     ['pg_cron', /pg_cron/i],

@@ -52,6 +52,7 @@ const KNOWN_ERROR_CODES: string[] = [
   'followup_not_found',
   'call_not_found',
   'invalid_payload',
+  'invalid_followup_state',
   'store_error',
 ];
 

@@ -307,6 +307,7 @@ test('1. dispatch handler is pure erasable TypeScript with injected ports and sc
   assert.ok(source.includes("Allow: 'POST'"), '405 sets Allow POST');
   assert.ok(source.includes('server_misconfigured'), 'has misconfigured guard');
   assert.ok(source.includes('provider_not_configured'), 'has provider-not-configured path');
+  assert.ok(source.includes('clock_failed'), 'has clock validation failure path');
   assert.ok(source.includes('claimDueCallbacks('), 'claims via store port');
   assert.ok(source.includes('recordCallbackDispatch('), 'records dispatch via store port');
   assert.ok(source.includes('placeCallback('), 'dials via injected outbound port');
@@ -713,6 +714,44 @@ test('11. committed plan failures are counted without throwing and later rows co
   assert.equal(calls.filter((call) => call.method === 'commitCallbackPlan').length, 2);
 });
 
+test('11a. commit_callback_plan changed false is not counted as prepared or needs_time', async () => {
+  let commitIndex = 0;
+  const { store, calls } = makeStore({
+    listUnpreparedAutoCallbacks: async () => ({
+      ok: true,
+      rows: [ROW_DATETIME, ROW_TEXT, ROW_NEEDS_TIME],
+    }),
+    commitCallbackPlan: async () => {
+      commitIndex += 1;
+      if (commitIndex === 1) return { ok: true, data: { ok: true, changed: false } };
+      if (commitIndex === 2) return { ok: true, data: { ok: true, changed: true } };
+      return { ok: true, data: { ok: true, changed: false } };
+    },
+    claimDueCallbacks: async () => ({
+      ok: true,
+      data: { claimed: [], skipped: { dnc: 0, phone: 0, open_call: 0 } },
+    }),
+  });
+  const { outbound } = makeOutbound();
+  const handler = handlerFor({ store, outbound });
+  const response = await handler(makeRequest());
+  const { body } = await readJson(response);
+  assert.equal(response.status, 200);
+  assert.deepEqual(body, {
+    ok: true,
+    gate_open: true,
+    provider_configured: true,
+    prepared: 1,
+    needs_time: 0,
+    claimed: 0,
+    dialed: 0,
+    failed: 0,
+    record_failed: 0,
+    skipped: { dnc: 0, phone: 0, open_call: 0 },
+  });
+  assert.equal(calls.filter((call) => call.method === 'commitCallbackPlan').length, 3);
+});
+
 test('12. provider unavailable or outbound config unconfigured returns provider_configured false with zero claim/dial after prepare', async () => {
   const cases = [
     {
@@ -1084,27 +1123,38 @@ test('17. claim failure returns 500 claim_failed; settings/list read failures re
   }
 });
 
-test('18. handler catches thrown clock/port failures into fixed safe responses', async () => {
-  const { store } = makeStore({
-    claimDueCallbacks: async () => ({
-      ok: true,
-      data: { claimed: [CLAIMED_ROW_1], skipped: {} },
-    }),
-  });
-  const { outbound } = makeOutbound();
-  const handler = handlerFor({
-    store,
-    outbound,
-    now: () => {
+test('18. invalid clock returns fixed 500 clock_failed before list/commit/claim with zero commits', async () => {
+  const clockCases = [
+    ['throws', () => {
       throw new Error('clock boom ' + SECRET);
-    },
-  });
-  const response = await handler(makeRequest());
-  const { text, body } = await readJson(response);
-  assert.equal(response.status, 500);
-  assert.deepEqual(body, { ok: false, error: 'claim_failed' });
-  assert.ok(!text.includes(SECRET));
-  assert.ok(!text.includes('boom'));
+    }],
+    ['NaN', () => NaN],
+    ['Infinity', () => Infinity],
+  ];
+  for (const [label, now] of clockCases) {
+    const { store, calls } = makeStore({
+      listUnpreparedAutoCallbacks: async () => ({ ok: true, rows: [ROW_DATETIME, ROW_TEXT] }),
+      claimDueCallbacks: async () => ({
+        ok: true,
+        data: { claimed: [CLAIMED_ROW_1], skipped: {} },
+      }),
+    });
+    const { outbound, calls: outboundCalls } = makeOutbound();
+    const handler = handlerFor({ store, outbound, now });
+    const response = await handler(makeRequest());
+    const { text, body } = await readJson(response);
+    assert.equal(response.status, 500, label);
+    assert.deepEqual(body, { ok: false, error: 'clock_failed' }, label);
+    assert.ok(!text.includes(SECRET), label + ' secret leak');
+    assert.ok(!text.includes('boom'), label + ' raw error leak');
+    assert.deepEqual(
+      calls.map((call) => call.method),
+      ['getDispatchSettings'],
+      label + ' validates clock before list/commit/claim',
+    );
+    assert.equal(calls.filter((call) => call.method === 'commitCallbackPlan').length, 0, label);
+    assert.equal(outboundCalls.length, 0, label);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1444,6 +1494,7 @@ test('22. dispatch store commit/claim/record call exact RPC names and params onc
   const errorCases = [
     { response: { data: null, error: { message: 'forbidden_actor raw text' } }, expected: 'forbidden_actor' },
     { response: { data: { ok: false, error: 'followup_not_found' }, error: null }, expected: 'followup_not_found' },
+    { response: { data: { ok: false, error: 'invalid_followup_state' }, error: null }, expected: 'invalid_followup_state' },
     { response: { data: { ok: false, error: 'raw database exploded' }, error: null }, expected: 'rpc_error' },
     { response: { data: { ok: false }, error: null }, expected: 'invalid_rpc_response' },
     { response: { data: 'string', error: null }, expected: 'invalid_rpc_response' },

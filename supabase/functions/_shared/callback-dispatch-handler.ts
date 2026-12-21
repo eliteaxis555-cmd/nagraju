@@ -260,6 +260,13 @@ export function createDispatchDueHandler(
         });
       }
 
+      // WR-01: read and validate the clock once before any list/commit call so
+      // a broken dependency never downgrades pending automatic callbacks.
+      const nowMs = readNowMs();
+      if (!Number.isFinite(nowMs)) {
+        return json(500, { ok: false, error: 'clock_failed' });
+      }
+
       let listResult: unknown;
       try {
         listResult = await store.listUnpreparedAutoCallbacks(50);
@@ -295,7 +302,7 @@ export function createDispatchDueHandler(
           ? parseDateMs(rawRow.source_started_at)
           : NaN;
         const plan = planAutoCallback({
-          nowMs: readNowMs(),
+          nowMs,
           requestedAtMs,
           requestedText: rawRow.requested_text,
           callStartedAtMs,
@@ -318,6 +325,12 @@ export function createDispatchDueHandler(
         }
         if (!isPlainObject(commitResult) || commitResult.ok !== true) {
           failed += 1;
+          continue;
+        }
+        // IN-02: only count rows this invocation actually changed.
+        const changed =
+          isPlainObject(commitResult.data) && commitResult.data.changed === true;
+        if (!changed) {
           continue;
         }
         if (plan.needsTime === true) {
@@ -363,11 +376,7 @@ export function createDispatchDueHandler(
         });
       }
 
-      const claimNowMs = readNowMs();
-      if (!Number.isFinite(claimNowMs)) {
-        return json(500, { ok: false, error: 'claim_failed' });
-      }
-      const claimNowIso = new Date(claimNowMs).toISOString();
+      const claimNowIso = new Date(nowMs).toISOString();
 
       let claimResult: unknown;
       try {
@@ -452,17 +461,14 @@ export function createDispatchDueHandler(
           const gap = positiveGapMinutes(settings.callback_gap_minutes);
           let retryDueAtIso: string | null = null;
           if (gap !== null) {
-            const retryNowMs = readNowMs();
-            if (Number.isFinite(retryNowMs)) {
-              const retryPlan = planAutoRetry({
-                nowMs: retryNowMs,
-                gapMinutes: gap,
-                window,
-              });
-              retryDueAtIso = isPlainObject(retryPlan)
-                ? toIsoOrNull(retryPlan.dueAtMs)
-                : null;
-            }
+            const retryPlan = planAutoRetry({
+              nowMs,
+              gapMinutes: gap,
+              window,
+            });
+            retryDueAtIso = isPlainObject(retryPlan)
+              ? toIsoOrNull(retryPlan.dueAtMs)
+              : null;
           }
           let recordResult: unknown;
           try {

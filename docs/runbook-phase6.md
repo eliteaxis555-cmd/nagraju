@@ -6,7 +6,9 @@
 
 > **Scope and boundaries:** Phase 6 delivers migration **014** (`014_editors_knowledge_release.sql`, settings deployment/verification columns, `knowledge_publications`, actor-aware audit triggers and 13 SECURITY DEFINER RPCs), 13 Edge Functions **`knowledge-publish`**, **`deployment-sync`**, **`deployment-pause`**, **`deployment-resume`**, **`deployment-release`**, **`agent-modes`**, **`settings-update`**, **`users-admin`**, **`staff-update`**, **`hours-update`**, **`branches-update`**, **`catalog-update`**, **`catalog-import`**, and the static Next.js routes **`/catalog`**, **`/branches`**, **`/staff-hours`**, **`/publish`**, **`/agent`**, **`/settings`** covered by zero-dependency local tests. No new packages are added (**zero new packages**; `package.json` stays exactly the four Phase 5 pins and no devDependencies).
 >
-> **Known limitation (active PATCH):** the guarded active-PATCH strategy is gated by `settings.active_version_patch_verified` **default false**. This flag is a **procedural operator gate only, NOT DB-enforced**: frozen 006 grants authenticated managers/admins UPDATE on the settings row (and its columns) via PostgREST, so no column-level protection is added in Phase 6 and a future column-level restriction or guard trigger is out of Phase 6 scope. The safe default remains pause → update → resume.
+> **Known limitation (active PATCH):** the guarded active-PATCH strategy is gated by `settings.active_version_patch_verified` **default false**. The flag is never set true by any Phase 6 RPC or UI path and remains an operator-managed procedural gate: without recorded Phase 2 staging evidence and operator SQL it must stay false (safe default remains pause -> update -> resume). Frozen 006 originally granted authenticated managers/admins UPDATE on the settings row (and its columns) via PostgREST; the post-review **`015_security_hardening.sql`** migration revokes authenticated INSERT/UPDATE/DELETE on settings (and profiles/catalog/branches/hours/holidays/staff/agents/agent_versions), closing that direct PostgREST bypass, and no authenticated write grant is restored; no Phase 6 column-level guard trigger is added, so the flag remains operator-controlled.
+>
+> **Post-review security hardening (015):** `supabase/migrations/015_security_hardening.sql` (paste order 15 after 014) revokes authenticated INSERT/UPDATE/DELETE on `profiles`, `settings`, `catalog_items`, `branches`, `business_hours`, `holidays`, `staff_directory`, `agents` and `agent_versions` while keeping SELECT/RLS/column grants and restoring no write grants, closing the direct PostgREST manager self-promotion and bypass paths (06-R-01/06-R-05). Run the rolled-back `supabase/tests/phase6_review_hardening.sql` verification for PASS notices. Observed on the non-production test project `wbuqyyyucicobxygadfq` on 2026-12-21: migration 015 applied HTTP 201 (empty result) and verification SQL ran HTTP 201 with no failed assertion. Never run against production.
 >
 > **Manual-assisted apply, no unattended API:** no public unattended Sarvam agent-authoring API exists for unattended use — no unattended Sarvam authoring API is called by the dashboard or Edge Functions. Publish-to-agent is manual-assisted: a developer copies the generated block and applies it via Sarvam UI paste or a Sarvam MCP session (human OAuth), commits a new agent version, tests it on staging and reports the integer `app_version`.
 >
@@ -22,7 +24,7 @@
 
 Confirm each item on the non-production test project `wbuqyyyucicobxygadfq` before starting. Names only; never paste secret values.
 
-- [ ] **Migrations 001-013 are already applied and frozen** (Phase 1-5 baseline; never re-edit them). Migration **014 is new** (paste order 14) and depends on that baseline unchanged.
+- [ ] **Migrations 001-013 are already applied and frozen** (Phase 1-5 baseline; never re-edit them). Migration **014 is new** (paste order 14) and depends on that baseline unchanged; the post-review security hardening **015** (paste order 15 after 014) is applied after 014/verification and is also frozen.
 - [ ] **Node version:** Node **22.18+ / 24+ / 26** is required for the zero-dependency tests (`node --test` imports `.ts`/`.mjs` modules; local **v26.15.0** verified, which includes native TypeScript type stripping needed to import `.ts` modules directly). Older Node releases without native type stripping are unsupported.
 - [ ] **Edge secret names are present** (confirm **names only**; never read, paste or log values):
   - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` — injected into Edge Functions by the Supabase platform automatically (names only; never put the service-role key in a browser, chat, doc or commit).
@@ -39,7 +41,7 @@ SELECT sarvam_org_id, sarvam_workspace_id, deployment_id,
 FROM public.settings WHERE id = 1;
 ```
 
-- [ ] **`active_version_patch_verified` is a procedural operator gate only, NOT DB-enforced:** it is default false and must never be set true without recorded Phase 2 staging evidence and operator SQL. Frozen 006 grants authenticated managers/admins UPDATE on the settings row (and its columns) via PostgREST, so Phase 6 does not add column-level protection and a future column-level restriction or guard trigger is out of Phase 6 scope. Keep the safe default pause → update → resume.
+- [ ] **`active_version_patch_verified` is an operator-managed procedural gate:** it is default false and must never be set true without recorded Phase 2 staging evidence and operator SQL. Frozen 006 originally let authenticated managers/admins UPDATE the settings row (and its columns) via PostgREST; post-review migration 015 revokes authenticated settings INSERT/UPDATE/DELETE so that direct PostgREST bypass is closed, no write grant is restored and no Phase 6 column-level guard trigger is added. Keep the safe default pause -> update -> resume.
 - [ ] **Flagged Phase 2 staging-agent precondition:** the hosted staging agent `AI-Inbound--c6b96606-9b6e` baseline `app_version 3` carries the user-directed Nagaraj prompt with no AI/recording disclosure and unconfirmed branch/phone/price specifics (STATE.md). Before any manual paste/record/MCP apply claims confirmed-only agent knowledge, the operator must replace/refresh that prompt with the generated hook-off instructions OR record explicit user/client acceptance of the deviation (no AI/recording disclosure and unconfirmed branch/phone/price specifics). Until that is satisfied the manual-apply row and the real-provider row stay Pending/BLOCKED.
 - [ ] **Phase 2 Vobiz pending does not block the synthetic dashboard walkthrough:** the synthetic fixture exercises the editors without real calls. Phase 4 hosted manual items (Sarvam console credential selection, version commits/audits, timed real calls) may also still be pending and do not block the synthetic fixture walkthrough.
 - [ ] **Test project only:** every command below targets `wbuqyyyucicobxygadfq` (non-production) with synthetic `+9190000000xx` data. Never run them against production or with real caller data. The client-owned PRODUCTION Supabase project must be created in Mumbai `ap-south-1` later and this runbook re-run there.
@@ -51,6 +53,8 @@ FROM public.settings WHERE id = 1;
 Paste **`supabase/migrations/014_editors_knowledge_release.sql`** in **Supabase Dashboard -> SQL Editor** on `wbuqyyyucicobxygadfq` and run it. Expected result: **`Success. No rows returned`**. It adds the settings deployment/verification columns (`deployment_status`, `deployment_app_version`, `deployment_synced_at`, `active_version_patch_verified` default false), the `knowledge_publications` table with manager/admin select-only RLS and service-role-only sequence, the actor-aware audit helper and catalog/branch/business-hours/holiday audit triggers, and 13 service-role-only SECURITY DEFINER RPCs. It is re-runnable (re-running succeeds with NOTICEs only). Migration 014 creates **no scheduled job** and no pg_cron schedules.
 
 After `014_editors_knowledge_release.sql` succeeds, open **`supabase/tests/phase6_verification.sql`** in SQL Editor and run the whole file top to bottom. It is **NOT A MIGRATION** and must never be added to the paste order. It runs inside one `begin;` ... `rollback;` transaction, leaves zero leftover rows, and should emit the PASS notices with a final rollback. Record what was reported in the results table later — never mark it passed without a reported result.
+
+After that, apply the post-review security hardening **`supabase/migrations/015_security_hardening.sql`** (paste order 15; expected `Success. No rows returned`) and run **`supabase/tests/phase6_review_hardening.sql`** (NOT A MIGRATION; rolled-back transaction, PASS notices). Reported on the non-production test project on 2026-12-21: both applied/executed HTTP 201 with no failed assertion.
 
 ---
 
@@ -277,7 +281,7 @@ from public.audit_log
 where action in (
   'knowledge_publish', 'agent_version_recorded', 'knowledge_staging_tested',
   'settings_update', 'agent_modes_update', 'user_create', 'user_update',
-  'staff_update', 'deployment_%'
+  'staff_update'
 )
    or action like 'deployment_%'
 order by created_at desc

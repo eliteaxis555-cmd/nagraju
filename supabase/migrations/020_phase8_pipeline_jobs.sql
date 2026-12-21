@@ -80,9 +80,10 @@
 -- search_path = '' and schema-qualified references; EXECUTE is revoked from
 -- public, anon and authenticated and granted ONLY to service_role. No
 -- authenticated grants, policy changes, views, triggers, Realtime publication
--- changes or pg_cron schedules are created here. No provider cost or margin
--- column or field exists anywhere, no secret literals appear here and no
--- phone numbers, transcripts, raw CSV text or names are written to
+-- changes or pg_cron schedules are created here. No new pg_cron schedules are
+-- created and no cron.schedule statement appears in this file. No provider
+-- cost or margin column or field exists anywhere, no secret literals appear
+-- here and no phone numbers, transcripts, raw CSV text or names are written to
 -- audit_log/notifications or returned by the functions.
 --
 -- Re-runnable: CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS,
@@ -136,8 +137,11 @@ begin
     raise exception 'invalid_payload' using errcode = '22023';
   end if;
 
-  v_result_interaction_id := btrim(coalesce(p_result ->> 'interaction_id', ''));
-  if v_result_interaction_id = '' or v_result_interaction_id <> v_interaction_id then
+  v_result_interaction_id := p_result ->> 'interaction_id';
+  if v_result_interaction_id is null
+     or v_result_interaction_id = ''
+     or btrim(v_result_interaction_id) <> v_result_interaction_id
+     or v_result_interaction_id <> v_interaction_id then
     raise exception 'invalid_payload' using errcode = '22023';
   end if;
 

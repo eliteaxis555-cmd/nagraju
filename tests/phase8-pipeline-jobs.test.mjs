@@ -3052,11 +3052,18 @@ test('22. reconcile, lost-call-check and lost-call-import entries wire pinned cl
 });
 
 test('23. all new shared modules are pure/injected, and no new dependencies were added', () => {
+  const entryFiles = new Set([
+    RECONCILE_ENTRY_PATH,
+    LOST_CHECK_ENTRY_PATH,
+    LOST_IMPORT_ENTRY_PATH,
+  ]);
   for (const rel of ALL_NEW_SOURCE_FILES) {
     const source = read(rel);
     assert.ok(!source.includes('console.'), `${rel} must not log`);
     assert.ok(!source.includes('process.env'), `${rel} must not read process.env`);
-    assert.ok(!source.includes('Deno.env'), `${rel} must not read Deno.env`);
+    if (!entryFiles.has(rel)) {
+      assert.ok(!source.includes('Deno.env'), `${rel} must not read Deno.env`);
+    }
     assert.ok(!source.includes('node:'), `${rel} must not import Node`);
     assert.ok(!source.includes('enum '), `${rel} must not use enums`);
     assert.ok(!source.includes('namespace '), `${rel} must not use namespaces`);

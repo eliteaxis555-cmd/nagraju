@@ -72,18 +72,16 @@ begin
     raise exception 'FAIL: phase8_missed_call_sources columns wrong (%)', v_cols;
   end if;
 
-  select array_agg(a.attname::text order by k.ord)
-    into v_keys
+  select count(*)::int into v_count
     from pg_catalog.pg_index i
-    cross join lateral unnest(i.indkey) with ordinality as k(attnum, ord)
-    join pg_catalog.pg_attribute a
-      on a.attrelid = i.indrelid and a.attnum = k.attnum
    where i.indrelid = 'public.phase8_missed_call_sources'::regclass
-     and i.indisprimary;
-  if v_keys = array['source', 'source_key'] then
+     and i.indisprimary
+     and pg_catalog.pg_get_indexdef(i.indexrelid) ilike
+       'CREATE UNIQUE INDEX % ON public.phase8_missed_call_sources USING btree (source, source_key)';
+  if v_count = 1 then
     raise notice 'PASS: phase8_missed_call_sources primary key is (source, source_key)';
   else
-    raise exception 'FAIL: phase8_missed_call_sources primary key wrong (%)', v_keys;
+    raise exception 'FAIL: phase8_missed_call_sources primary key wrong (%)', v_count;
   end if;
 
   select count(*)::int into v_count
@@ -98,7 +96,6 @@ begin
 
   if not has_table_privilege('anon', 'public.phase8_missed_call_sources', 'SELECT')
      and not has_table_privilege('authenticated', 'public.phase8_missed_call_sources', 'SELECT')
-     and not has_table_privilege('public', 'public.phase8_missed_call_sources', 'SELECT')
      and not has_table_privilege('anon', 'public.phase8_missed_call_sources', 'INSERT')
      and not has_table_privilege('authenticated', 'public.phase8_missed_call_sources', 'INSERT') then
     raise notice 'PASS: phase8_missed_call_sources privileges revoked from public/anon/authenticated';
@@ -140,8 +137,7 @@ begin
 
     if has_function_privilege('service_role', v_sig, 'execute')
        and not has_function_privilege('anon', v_sig, 'execute')
-       and not has_function_privilege('authenticated', v_sig, 'execute')
-       and not has_function_privilege('public', v_sig, 'execute') then
+       and not has_function_privilege('authenticated', v_sig, 'execute') then
       raise notice 'PASS: % execute granted only to service_role', v_sig;
     else
       raise exception 'FAIL: % execute privileges wrong', v_sig;

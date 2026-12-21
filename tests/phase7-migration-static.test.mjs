@@ -18,7 +18,9 @@ const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
 const stripSqlComments = (sql) => sql.replace(/--.*$/gm, '');
 
 const migrationPath = 'supabase/migrations/016_followups_callbacks_transfers.sql';
+const verificationPath = 'supabase/tests/phase7_verification.sql';
 const migration = read(migrationPath);
+const verificationSql = read(verificationPath);
 const cleaned = stripSqlComments(migration);
 const migrationHeader = migration
   .slice(0, migration.indexOf('alter table public.settings'))
@@ -200,6 +202,18 @@ test('1. migration 016 is a new re-runnable file after frozen 001-015 and leaves
     }
   }
   assert.ok(files.includes('016_followups_callbacks_transfers.sql'));
+  assert.ok(
+    read('supabase/migrations/012_live_call.sql').includes('caller_context_bundle'),
+    'frozen 012 owns the original caller_context_bundle replaced by 016',
+  );
+  assert.ok(
+    !files.includes('phase7_verification.sql'),
+    'phase7_verification.sql must live under supabase/tests/, not supabase/migrations/',
+  );
+  assert.ok(
+    existsSync(path.join(root, verificationPath)),
+    'phase7_verification.sql must exist under supabase/tests/',
+  );
   assert.match(migrationHeader, /Phase 7/i, '016 must state Phase 7');
   assert.match(migration, /paste order:\s*16/i, '016 must declare paste order 16');
   assert.match(
@@ -1233,4 +1247,331 @@ test('6. migration 016 SQL body has no forbidden schema, scheduling, billing, PI
     !migration.includes('SUPABASE_SERVICE_ROLE_KEY'),
     '016 must not reference service-role env names',
   );
+});
+
+test('7. Phase 7 verification SQL is rollback-only, DO-block wrapped and synthetic-only', () => {
+  assert.match(verificationSql, /NOT A MIGRATION/i);
+  assert.match(verificationSql, /016_followups_callbacks_transfers\.sql/i);
+  assert.match(verificationSql, /ROLLBACK/i);
+  assert.ok(verificationSql.includes('Synthetic'), 'verification SQL fixture labels must be synthetic');
+
+  const verificationCleaned = stripSqlComments(verificationSql);
+  const nonEmpty = verificationCleaned
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.equal(nonEmpty[0], 'begin;', 'first SQL statement must be begin;');
+  assert.equal(nonEmpty[nonEmpty.length - 1], 'rollback;', 'last SQL statement must be rollback;');
+  assert.equal((verificationCleaned.match(/^\s*begin\s*;/gim) ?? []).length, 1, 'exactly one begin;');
+  assert.equal((verificationCleaned.match(/^\s*rollback\s*;/gim) ?? []).length, 1, 'exactly one rollback;');
+
+  // Synthetic phones only: every +<country><number> literal starts +9190000000.
+  assert.ok(verificationSql.includes('+9190000000'), 'must use synthetic +9190000000xx phones');
+  const phones = verificationSql.match(/\+[1-9][0-9]{7,14}/g) ?? [];
+  assert.ok(phones.length > 0);
+  for (const phone of phones) {
+    assert.ok(
+      phone.startsWith('+9190000000'),
+      `verification SQL phone literal must be synthetic +9190000000xx, got ${phone}`,
+    );
+  }
+
+  // Synthetic UUID fixtures only (00000000-0000-4000-8000-0000000007xx).
+  const uuids =
+    verificationSql.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi) ?? [];
+  assert.ok(uuids.length > 0, 'verification SQL must use fixed synthetic UUIDs');
+  for (const uuid of uuids) {
+    assert.ok(
+      uuid.toLowerCase().startsWith('00000000-0000-4000-8000-0000000007'),
+      `verification SQL UUID literal must be a synthetic 7xx fixture, got ${uuid}`,
+    );
+  }
+
+  // Synthetic emails only (@example.invalid).
+  const emails = verificationSql.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g) ?? [];
+  assert.ok(emails.length > 0, 'verification SQL must use synthetic emails');
+  for (const email of emails) {
+    assert.ok(
+      email.endsWith('@example.invalid'),
+      `verification SQL email literal must be synthetic @example.invalid, got ${email}`,
+    );
+  }
+
+  assert.ok(!/cron\.schedule/i.test(verificationCleaned), 'verification SQL must not schedule cron jobs');
+  assert.ok(!verificationSql.includes('.env.local'), 'verification SQL must not reference env files');
+  assert.ok(
+    !verificationSql.includes('SUPABASE_SERVICE_ROLE_KEY'),
+    'verification SQL must not reference service-role env names',
+  );
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(verificationSql), 'verification SQL must not contain sk_ literals');
+  assert.ok(
+    !/whsec_[A-Za-z0-9]{10,}/.test(verificationSql),
+    'verification SQL must not contain whsec_ literals',
+  );
+  assert.ok(
+    !/Bearer\s+[A-Za-z0-9._-]{10,}/.test(verificationSql),
+    'verification SQL must not contain bearer token literals',
+  );
+
+  const passCount = (verificationSql.match(/raise notice 'PASS:/g) || []).length;
+  assert.ok(passCount >= 120, `expected many PASS notices, got ${passCount}`);
+  assert.ok(
+    (verificationCleaned.match(/\bdo \$\$/gi) || []).length >= 16,
+    'expected at least sixteen DO blocks covering every verification section',
+  );
+  assert.ok(
+    (verificationSql.match(/--\s*Expected output:/gi) || []).length >= 16,
+    'expected an Expected output comment per section',
+  );
+});
+
+test('8. verification SQL has zero bare DDL/DML lines outside DO blocks', () => {
+  const noComments = stripSqlComments(verificationSql);
+  const lines = noComments.split(/\r?\n/);
+  const offenders = [];
+  let inDo = false;
+  const dmlRe = /^(insert|update|delete|create|alter|drop|grant|revoke|truncate|select)\b/i;
+  const topRe = /^(begin|rollback)\s*;$/i;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed === '') continue;
+
+    if (!inDo) {
+      if (/^do\s+\$\$/i.test(trimmed)) {
+        inDo = true;
+        continue;
+      }
+      if (topRe.test(trimmed)) continue;
+      if (dmlRe.test(trimmed)) {
+        offenders.push({ line: i + 1, text: trimmed });
+      } else if (!/^do\s+\$/i.test(trimmed)) {
+        offenders.push({ line: i + 1, text: trimmed });
+      }
+    } else if (/^\$\$\s*;$/i.test(trimmed) || /^end\s*\$\$\s*;$/i.test(trimmed)) {
+      inDo = false;
+    }
+  }
+
+  assert.equal(inDo, false, 'every DO block must be closed');
+  assert.deepEqual(offenders, [], `unexpected top-level SQL lines: ${JSON.stringify(offenders)}`);
+});
+
+test('9. verification SQL proves every Phase 7 function, trigger, grant, gate, idempotency, audit and notification case', () => {
+  for (const fnName of allFunctionNames) {
+    assert.ok(verificationSql.includes(fnName), `verification SQL must exercise ${fnName}`);
+  }
+  for (const fn of serviceFunctions) {
+    assert.ok(
+      verificationSql.includes(`public.${fn.name}(`),
+      `verification SQL must call or reference public.${fn.name}(`,
+    );
+  }
+  for (const trigger of [
+    'settings_gate_guard',
+    'followup_auto_mode_trigger',
+    'settings_callback_gate_sync_trigger',
+  ]) {
+    assert.ok(verificationSql.includes(trigger), `verification SQL must verify trigger ${trigger}`);
+  }
+
+  for (const code of [
+    'forbidden_actor',
+    'invalid_payload',
+    'invalid_action',
+    'contact_not_found',
+    'ticket_not_found',
+    'assignee_not_found',
+    'phone_required',
+    'contact_do_not_call',
+    'followup_not_found',
+    'followup_dialing',
+    'invalid_followup_state',
+    'contact_not_callable',
+    'callback_gate_incomplete',
+    'transfer_gate_incomplete',
+    'call_not_transferred',
+    'call_not_found',
+  ]) {
+    assert.ok(verificationSql.includes(code), `verification SQL must assert error code ${code}`);
+  }
+
+  for (const action of [
+    'transfer_settings_update',
+    'followup_create',
+    'followup_snooze',
+    'followup_set_time',
+    'followup_reassign',
+    'followup_close',
+    'followup_call_now',
+    'callback_result',
+    'transfer_enrichment',
+    'callback_missed',
+    'Callback connected',
+    'Callback connected (outcome: info_given)',
+  ]) {
+    assert.ok(verificationSql.includes(action), `verification SQL must assert ${action}`);
+  }
+
+  for (const needle of [
+    'settings defaults remain off',
+    'v_followups_masked has original columns plus six appended columns',
+    'v_followups_masked select-only to authenticated and anon denied',
+    'settings authenticated select column privileges exclude restricted transfer columns',
+    'settings authenticated can select callback_auto_enabled and transfer_enabled',
+    'settings authenticated write grants remain revoked',
+    'settings RLS policies remain intact',
+    'v_transfer_settings_admin returns its row for active',
+    'v_transfer_settings_admin returns zero rows for active',
+    'Phase 7 functions are SECURITY DEFINER with pinned search_path',
+    'execute granted only to service_role',
+    'execute denied to anon and authenticated',
+    'settings_gate_guard rejects incomplete callback enable with callback_gate_incomplete',
+    'settings_gate_guard rejects incomplete transfer enable with transfer_gate_incomplete',
+    'settings_gate_guard accepts complete callback enable and gate opens',
+    'settings_gate_guard rejects clearing callback field while enabled',
+    'settings_gate_guard accepts complete transfer enable and gate opens',
+    'followup_auto_mode keeps manual when callback gate closed',
+    'followup_auto_mode keeps staff-created callback manual while gate open',
+    'followup_auto_mode sets auto and requested_due_at for source-call callback while gate open',
+    'settings_callback_gate_sync downgrades scheduled auto callback to manual and clears auto_prepared_at',
+    'callback_open_at same-day window [start,end) and day filter',
+    'callback_open_at overnight start-day and previous-day continuation',
+    'callback_open_at start=end returns false',
+    'callback_open_at null/empty inputs return false',
+    'update_transfer_settings rejects agent and viewer with forbidden_actor',
+    'update_transfer_settings rejects empty patch and unknown keys with invalid_payload',
+    'update_transfer_settings validates E.164 number, time format and transfer_days',
+    'update_transfer_settings rejects incomplete enable with invalid_payload',
+    'update_transfer_settings changed patch returns changed true with field names only and audits field names only',
+    'update_transfer_settings same-value patch returns changed false with no audit',
+    'update_transfer_settings enables complete transfer gate',
+    'update_transfer_settings disables and clears transfer settings',
+    'create_followup denies viewer with forbidden_actor',
+    'create_followup rejects unknown keys including source_call_id/mode/status',
+    'create_followup raises contact_not_found, ticket_not_found and assignee_not_found',
+    'create_followup requires phone for outbound kinds and rejects do_not_call contacts',
+    'create_followup validates invalid due_at, requested_text and note lengths',
+    'create_followup creates manual followup with trimmed text, due_at/requested_due_at and audit without PII',
+    'create_followup supersedes older open callback and satisfies one_open_callback',
+    'create_followup creates non-callback message kind and blank due_at becomes null',
+    'update_followup denies viewer with forbidden_actor',
+    'update_followup rejects unknown action, unknown patch keys and invalid snooze minutes',
+    'update_followup snooze sets due_at now+minutes, requested_due_at, clears prepared and audits followup_snooze without PII',
+    'update_followup same-value snooze returns changed false with no audit',
+    'update_followup set_time validates ISO timestamp, updates due_at and returns no-op on repeat',
+    'update_followup set_time repeat returns changed false with no audit',
+    'update_followup reassign validates active assignee, updates assigned_to and returns no-op on repeat',
+    'update_followup close sets done, audits followup_close without note text and no-ops on done',
+    'update_followup close note append is capped at 2000 chars without audit note text',
+    'update_followup state guards reject actions on done/cancelled/superseded and snooze/set_time on dialing',
+    'update_followup audit rows carry no PII for all actions',
+    'claim_followup_call_now rejects do_not_call and blocked contacts with contact_not_callable',
+    'claim_followup_call_now raises phone_required without resolvable E.164 phone',
+    'claim_followup_call_now raises followup_not_found, invalid_followup_state and followup_dialing',
+    'claim_followup_call_now claims scheduled row to dialing with attempts increment and assigned_to actor',
+    'claim_followup_call_now returns caller/ticket/source-call context fields and max_attempts',
+    'claim_followup_call_now audit carries ids/status/mode/attempt_number only',
+    'followup_auto_mode prepared auto callback rows for planner list',
+    'list_unprepared_auto_callbacks returns ok+rows envelope with clamped limit and source_started_at',
+    'commit_callback_plan needs-time downgrades to manual needs_review with null due_at and is idempotent',
+    'commit_callback_plan prepared plan updates due_at/adjusted/auto_prepared_at and is idempotent',
+    'commit_callback_plan rejects null p_due_at when not needs_time',
+    'commit_callback_plan writes no audit rows',
+    'claim_due_callbacks returns gate_open false when callback gate is closed',
+    'claim_due_callbacks returns wallet_positive false when wallet balance is not positive',
+    'claim_due_callbacks returns within_hours false outside callback hours',
+    'claim_due_callbacks due cutoff excludes rows less than 60 seconds due',
+    'claim_due_callbacks claims due row at 60 seconds with attempts increment and context fields',
+    'claim_due_callbacks cancels do_not_call contacts with last_error_code do_not_call',
+    'claim_due_callbacks moves phone-missing rows to manual needs_review with phone_missing',
+    'claim_due_callbacks skips open-call and same-phone dialing conflicts leaving scheduled',
+    'claim_due_callbacks locking query has no joins and uses FOR UPDATE OF f SKIP LOCKED',
+    'claim_due_callbacks clamps limit to max_parallel_instant',
+    'claim_due_callbacks clamps zero limit to one',
+    'claim_due_callbacks returns context fields for claimed rows and increments attempts',
+    'claim_due_callbacks writes no audit rows',
+    'record_callback_dispatch validates attempt id and error code and raises followup_not_found',
+    'record_callback_dispatch success stores attempt id/time and keeps status dialing',
+    'record_callback_dispatch manual failure reverts to scheduled with needs_review when due_at null and provider_error default',
+    'record_callback_dispatch manual failure with due_at preserves needs_review false',
+    'record_callback_dispatch auto failure retries with gap up to max attempts',
+    'record_callback_dispatch auto exhaustion marks missed and inserts PII-free callback_missed notification',
+    'record_callback_dispatch explicit retry due_at is honoured',
+    'record_callback_dispatch and retry helper write no audit rows',
+    'record_callback_result connected done persists result_outcome, done_call_id and clears last_error_code',
+    'record_callback_result connected updates ticket first_response_at, status open->in_progress and details outcome timestamps',
+    'record_callback_result connected inserts callback_result ticket_event with outcome enum and no note text',
+    'record_callback_result connected audit includes outcome enum and note_present without note text or PII',
+    'record_callback_result terminal done state raises invalid_followup_state',
+    'record_callback_result connected without outcome writes plain Callback connected event and null result_outcome',
+    'record_callback_result connected appends note capped at 2000 chars',
+    'record_callback_result rejects non-null outcome when connected false, invalid outcome, invalid call, long note and null connected',
+    'record_callback_result manual not-connected path sets scheduled, needs_review true and not_connected',
+    'record_callback_result auto not-connected retry schedules with explicit retry due_at and auto_prepared_at',
+    'record_callback_result auto not-connected exhaustion marks missed with callback_missed notification and unchanged result_outcome',
+    'apply_transfer_enrichment validates status, source, answered and rejects non-transferred call',
+    'apply_transfer_enrichment raises call_not_found for missing call',
+    'apply_transfer_enrichment updates call fields and audits transfer_enrichment without PII',
+    'apply_transfer_enrichment idempotent repeat returns changed false with no audit row',
+    'apply_transfer_enrichment skips when human_override transfer_answered exists',
+    'caller_context_bundle replacement returns original keys and contact ticket hours holidays staff settings',
+    'caller_context_bundle settings includes transfer_number/start/end/days/large_order_rule_confirmed and transfer_gate true',
+    'caller_context_bundle tolerates unknown and null phone with transfer settings keys',
+    'no Phase 7 cron.job rows created',
+    'Phase 7 audit rows contain no phone, note or requested text PII',
+    'callback_missed notifications use constant PII-free body',
+    'callback_result ticket events contain no note text',
+    'all Phase 7 verification writes stayed inside the single transaction; the final ROLLBACK leaves no synthetic rows behind',
+  ]) {
+    assert.ok(verificationSql.includes(needle), `verification SQL must prove: ${needle}`);
+  }
+});
+
+test('10. every migration 016 audit/notification/ticket_event write is PII-free and notifications use the constant body', () => {
+  const auditInserts = [...cleaned.matchAll(/insert into public\.audit_log[\s\S]*?;/gi)];
+  assert.ok(auditInserts.length >= 7, 'expected audit inserts across the 016 RPCs');
+  for (const match of auditInserts) {
+    const stmt = match[0];
+    assert.ok(
+      !/v_phone|v_phone_text|phone_e164|v_requested_text|requested_text|v_new_note|v_note_in|p_note|v_caller_name|caller_name|previous_summary|ticket_summary|source_call_summary/.test(
+        stmt,
+      ),
+      `audit insert must not carry PII or note/requested text: ${stmt.slice(0, 120)}`,
+    );
+  }
+  assert.ok(
+    auditInserts.some((m) => m[0].includes("'transfer_settings_update'") && m[0].includes("'changed_fields'")),
+  );
+  assert.ok(
+    auditInserts.some((m) => m[0].includes("'followup_create'") && m[0].includes("'superseded_count'")),
+  );
+  assert.ok(
+    auditInserts.some((m) => m[0].includes("'followup_call_now'") && m[0].includes("'attempt_number'")),
+  );
+  assert.ok(
+    auditInserts.some((m) => m[0].includes("'callback_result'") && m[0].includes("'outcome', v_outcome")),
+  );
+  assert.ok(
+    auditInserts.some((m) => m[0].includes("'transfer_enrichment'") && m[0].includes("'transferred'")),
+  );
+
+  const notifInserts = [...cleaned.matchAll(/insert into public\.notifications[\s\S]*?;/gi)];
+  assert.ok(notifInserts.length >= 1, 'expected the callback_missed notification insert');
+  for (const match of notifInserts) {
+    const stmt = match[0];
+    assert.ok(stmt.includes("'callback_missed'"));
+    assert.ok(stmt.includes("'Automatic callback missed after maximum attempts'"));
+    assert.ok(stmt.includes('false'));
+    assert.ok(!/v_phone|phone_e164|requested_text|caller_name|v_contact/.test(stmt));
+  }
+
+  const ticketEventInserts = [...cleaned.matchAll(/insert into public\.ticket_events[\s\S]*?;/gi)];
+  assert.ok(ticketEventInserts.length >= 1, 'expected callback_result ticket event insert');
+  for (const match of ticketEventInserts) {
+    const stmt = match[0];
+    assert.ok(stmt.includes("'callback_result'"));
+    assert.ok(stmt.includes('Callback connected'));
+    assert.ok(!/v_note|v_new_note|p_note|requested_text|phone_e164/.test(stmt));
+  }
 });

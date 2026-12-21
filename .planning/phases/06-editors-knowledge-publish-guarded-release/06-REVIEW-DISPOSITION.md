@@ -1,0 +1,46 @@
+# Phase 06: Code Review Disposition
+
+**Source review:** `.planning/phases/06-editors-knowledge-publish-guarded-release/06-REVIEW.md` (commit `24f1a15`)
+**Disposition date:** 2026-12-21
+**Scope:** 06-R-01 through 06-R-16 (1 Critical, 3 High, 2 Medium, 4 Low, 6 Info)
+
+## Finding Disposition
+
+| ID | Severity | Status | Commit(s) | Summary |
+|---|---|---|---|---|
+| 06-R-01 | Critical | fixed | `836beaa` | Added post-review migration `supabase/migrations/015_security_hardening.sql` (paste order 15) revoking authenticated INSERT/UPDATE/DELETE on `public.profiles` (and listed Phase 6 tables) while keeping SELECT/RLS, closing the manager-to-admin self-promotion and admin lockout PostgREST path without editing frozen 006/014. Added rolled-back `phase6_review_hardening.sql` privilege assertions and static tests; applied on test project HTTP 201 and verification passed. |
+| 06-R-02 | High | fixed | `385098c` | `validateCallbackSection` now omits blank/null `callback_max_attempts`, `callback_gap_minutes`, and `callback_max_days_ahead` keys instead of sending server-rejected nulls; auto=enabled completeness checks stay intact. Added zero-dep contract test chaining `settingsFormFromRow` -> `validateSettingsForm` -> `validateSettingsPatch` for all eight settings sections against the seeded nullable row shape, plus omission/inclusion cases. |
+| 06-R-03 | High | fixed | `adce25d` | Guarded release pause_resume now attempts recovery `resume` after a failed pause-success audit log or failed update-success audit log (best-effort recovery step log) and returns the original error response instead of leaving the deployment paused; provider-update-failure recovery unchanged. Reworked test `2w` and added `2x` covering pause-log failure, update-log failure, and update-provider-failure recovery. |
+| 06-R-04 | Medium | fixed | `385098c` | Catalog-import only now uses a 4 MiB request body cap (`CATALOG_IMPORT_MAX_BODY_BYTES`) passed through `runPipeline` to `readJsonBody`, supporting the advertised 500-row import contract; catalog-update stays at 64 KiB and auth-before-body order is unchanged. Catalog UI maps `payload_too_large` to an actionable split-imports message. Added 500-row success, >4 MiB 413 zero-store-call, and static UI mapping tests. |
+| 06-R-05 | Medium | fixed | `836beaa` | Migration 015 revokes authenticated INSERT/UPDATE/DELETE on `settings`, `catalog_items`, `branches`, `business_hours`, `holidays`, `staff_directory`, `agents`, and `agent_versions` (SELECT/RLS/column grants preserved; no write grants restored), closing direct PostgREST bypasses of RPC allowlists/audits/version invariants. Verification SQL proves all write privileges false for `authenticated` and `anon`; hosted apply HTTP 201 + verification passed. |
+| 06-R-06 | Medium | fixed | `adce25d`, `3eb0a3b` | Rollback now enforces the same recorded-target and staging-test guards as release in `executeRelease` (preserving known-current `already_on_version` first); client `validateReleaseForm` requires `stagingTested === true` for release or rollback, UI message/rollback staging hint updated. Tests `2m`/`2p`/`2q` and UI helper/static tests updated for rollback missing-version/staging and store-call ordering. |
+| 06-R-07 | Low | accepted (documented) | - | `record_knowledge_applied` intentionally stores the latest apply note in the single `knowledge_publications.note` field per frozen 014's design; changing to a separate `applied_note` column would require a future migration. Documented limitation: publication history displays the latest recorded note, not both original publish note and apply note. No behavior weakened. |
+| 06-R-08 | Low | fixed | `3eb0a3b` | Removed `.limit(10)` from the manager-only `knowledge_publications` query on the Agent screen so staging-tested state for older target versions is not truncated; ordering/columns preserved and explanatory comment added. Static test asserts no publications limit while the agents query keeps `.limit(10)`. |
+| 06-R-09 | Low | fixed | `385098c` | Catalog CSV bulk-import help now documents `pack_sizes` is semicolon-separated in CSV (`90 m;180 m`) while the edit form uses commas; static UI assertions added. |
+| 06-R-10 | Low | fixed | `836beaa`, `b419eff` | Cleanup SQL now removes fixture-keyed `staff_update` audit rows for fixture staff ids `...611`/`...612` marker-scoped after source deletes; runbook Step 7 audit query removed literal `'deployment_%'` from the `IN` list (keeps `action like 'deployment_%'`). |
+| 06-R-11 | Info | accepted | - | Extreme positive integers above PostgreSQL `int` range for int-typed RPC parameters are not reachable through real Sarvam versions/UI flows; optional edge bounds tightening deferred rather than expanding review-fix scope. |
+| 06-R-12 | Info | accepted | - | `getAgentAppId()` fallback only affects direct API `record_applied` calls that omit `app_id`; the UI always sends/prefills app id. Deterministic ordering can be added in a later change. |
+| 06-R-13 | Info | accepted | - | Partial scoring-bands patches via direct API can differ from SQL merge validation; the Settings UI always sends all four bands. No UI-reachable defect. |
+| 06-R-14 | Info | fixed (coverage added) | `385098c`, `adce25d`, `836beaa` | Added validator-chain contract tests, release audit-failure recovery/rollback guard tests, catalog import >64 KiB/>4 MiB tests, and SQL privilege assertions covering direct PostgREST authorization bypasses (profiles/settings/listed tables). |
+| 06-R-15 | Info | accepted (future migration noted) | - | Concurrency edge in frozen 014 `save_user_profile` last-admin count and `save_holidays` pre-lock snapshot remains low-likelihood; direct profiles UPDATE is now revoked, and hardening those frozen functions is a future migration item. |
+| 06-R-16 | Info | accepted (residual DPDP decision) | - | `staff_directory` SELECT by any active role (including viewer) is pre-existing 006 RLS and intended by 06-10; whether viewers should see staff phone numbers is recorded as a conscious client DPDP decision/residual, not a Phase 6 regression. |
+
+## Verification Evidence
+
+- **Full local suite:** `node --test tests/*.test.mjs` -> **915 tests, 915 pass, 0 fail** (~19.8 s), including all Phase 6 tests (312) and new review-hardening/contract tests.
+- **Local static build:** `npm run build` succeeded with Next.js 16.5.3; 14 static pages generated including `/agent`, `/branches`, `/call`, `/calls`, `/catalog`, `/contacts`, `/login`, `/publish`, `/settings`, `/staff-hours`, `/tickets`, `/` and `/_not-found`.
+- **Bundle secret sweep after rebuild:** `out/` 83 files; zero matches for `service_role`, `SUPABASE_SERVICE_ROLE_KEY`, `SARVAM_API_KEY`, `whsec_`, `TOOL_SECRET`, `CRON_SECRET`; boundary-aware `sk_` scan 0 (raw `sk_` only 9 allowlisted `mask_pii` substrings); hit env keys are only the public `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and project ref, as expected for build-time static export.
+- **Hosted security hardening (test project `wbuqyyyucicobxygadfq`, 2026-12-21):** applied `supabase/migrations/015_security_hardening.sql` via Management API -> HTTP 201 empty result; ran rolled-back `supabase/tests/phase6_review_hardening.sql` -> HTTP 201 no failed assertion. Explicit read-only privilege query confirmed `profiles_update=false`, `profiles_select=true`, `settings_update=false`, `settings_select=true`, `catalog_insert=false`, `staff_delete=false`, `anon_profiles_select=false`, and publication residual count 1 (unchanged).
+- **Runbook updated:** `docs/runbook-phase6.md` now documents post-review migration 015, verification SQL, accepted carry dependencies, and the corrected active-PATCH note; static runbook test `tests/phase6-runbook.test.mjs` 11/11 pass.
+
+## Notes
+
+- **Review positives preserved:** Edge auth/role pipeline, 014 security definer/search_path/service-role isolation, knowledge generator, guarded deployment flow, hours/rota parity, static-export and bundle hygiene, Harbour UI accessibility basics, and fixture/cleanup honesty were rechecked and retained.
+- **Accepted residual findings:** 06-R-07 (single publication note field), 06-R-11/12/13 (direct-API-only edge bounds/fallback/partial-band validation), 06-R-15 (frozen-014 concurrency hardening), and 06-R-16 (pre-existing staff directory viewer visibility) are documented above; no finding was silently ignored and no test/contract was weakened.
+- **Working tree:** review fixes committed via exact-path commits; untracked `.opencode/`, `.planning/state.json`, and copied technical-plan PDF were left untouched; generated `out/`/`.next/` artifacts were not committed.
+
+## Required Orchestrator Follow-up
+
+1. Keep hosted test project `wbuqyyyucicobxygadfq` with migration 015 applied (already observed HTTP 201) and record any future hosted verification in `docs/runbook-phase6.md`.
+2. Real-provider Phase 6 rows remain honestly BLOCKED/Pending where Phase 2 staging deployment/Vobiz and the flagged staging-agent prompt precondition are missing; do not claim live release/rollback until observed.
+3. Production Supabase project in Mumbai `ap-south-1` must later receive migrations through 015 (and Phase 7 migration 016 when executed) and all functions/secrets per runbook before launch.

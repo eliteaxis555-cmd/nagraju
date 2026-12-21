@@ -24,8 +24,8 @@
  *   - guarded release/rollback additionally requires the operator-recorded
  *     active_version_patch_verified flag for strategy active_patch (procedural
  *     operator gate only, default false; safe default is pause -> update ->
- *     resume), a recorded agent version and staging test for release, and
- *     rejects rollback to the known current version;
+ *     resume), a recorded agent version and staging test for release and
+ *     rollback, and rejects rollback to the known current version;
  *   - every provider call is logged through store.applyDeploymentStep with the
  *     verified profile id as actor, exact allowlisted step keys, current call
  *     count, and a fixed error code; provider failures map to 502
@@ -569,6 +569,43 @@ async function executeStatusAction(
   });
 }
 
+interface RecoveryResumeContext {
+  deps: DeploymentHandlerDeps;
+  actorId: string;
+  target: DeploymentTarget;
+  strategy: string;
+  fromVersion: number | null;
+  count: number;
+}
+
+async function attemptRecoveryResume(context: RecoveryResumeContext): Promise<void> {
+  const { deps, actorId, target, strategy, fromVersion, count } = context;
+  const resumeOutcome = await callProvider(() => deps.sarvam.setStatus(target, 'resume'));
+  const resumeSummary = resumeOutcome.ok ? resumeOutcome.summary : null;
+  await logDeploymentStep(
+    deps.store,
+    actorId,
+    makeStep({
+      step: 'resume',
+      status: resumeOutcome.ok ? 'succeeded' : 'failed',
+      deploymentId: target.deploymentId,
+      strategy,
+      fromAppVersion: fromVersion,
+      toAppVersion: null,
+      observedAppVersion: resumeOutcome.ok
+        ? (summaryField(resumeSummary, 'app_version') as number | null)
+        : null,
+      fromStatus: 'paused',
+      toStatus: resumeOutcome.ok ? 'active' : null,
+      observedStatus: resumeOutcome.ok
+        ? (summaryField(resumeSummary, 'status') as string | null)
+        : null,
+      currentCallCount: count,
+      errorCode: resumeOutcome.ok ? null : 'resume_failed',
+    }),
+  );
+}
+
 async function executeRelease(
   profile: DashboardProfile,
   body: Record<string, unknown>,
@@ -593,19 +630,18 @@ async function executeRelease(
   const strategy = input.strategy;
   const targetVersion = input.target_app_version;
 
-  if (action === 'release') {
-    const versionResult = await readAgentVersion(deps.store, targetVersion);
-    if (!versionResult.ok) return versionResult.response;
-    if (versionResult.value === null) return mapAdminStoreFailure('target_version_not_recorded');
-    const testedResult = await readStagingTested(deps.store, targetVersion);
-    if (!testedResult.ok) return testedResult.response;
-    if (testedResult.value !== true) return mapAdminStoreFailure('staging_test_required');
-  } else {
+  if (action === 'rollback') {
     const currentVersion = settingsVersion(settings);
     if (currentVersion !== null && currentVersion === targetVersion) {
       return mapAdminStoreFailure('already_on_version');
     }
   }
+  const versionResult = await readAgentVersion(deps.store, targetVersion);
+  if (!versionResult.ok) return versionResult.response;
+  if (versionResult.value === null) return mapAdminStoreFailure('target_version_not_recorded');
+  const testedResult = await readStagingTested(deps.store, targetVersion);
+  if (!testedResult.ok) return testedResult.response;
+  if (testedResult.value !== true) return mapAdminStoreFailure('staging_test_required');
 
   const nowMs = resolveNow(deps.now);
   if (nowMs === null) return internalError();
@@ -679,7 +715,17 @@ async function executeRelease(
         errorCode: null,
       }),
     );
-    if (!pauseLog.ok) return pauseLog.response;
+    if (!pauseLog.ok) {
+      await attemptRecoveryResume({
+        deps,
+        actorId: profile.id,
+        target,
+        strategy,
+        fromVersion,
+        count,
+      });
+      return pauseLog.response;
+    }
 
     // Step 2: update version
     const updateOutcome = await callProvider(() =>
@@ -773,7 +819,17 @@ async function executeRelease(
         errorCode: null,
       }),
     );
-    if (!updateLog.ok) return updateLog.response;
+    if (!updateLog.ok) {
+      await attemptRecoveryResume({
+        deps,
+        actorId: profile.id,
+        target,
+        strategy,
+        fromVersion,
+        count,
+      });
+      return updateLog.response;
+    }
 
     // Step 3: resume
     const resumeOutcome = await callProvider(() => deps.sarvam.setStatus(target, 'resume'));

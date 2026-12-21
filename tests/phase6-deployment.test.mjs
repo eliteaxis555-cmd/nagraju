@@ -1561,6 +1561,40 @@ test('2m. release guards: unconfigured, active_patch unverified, target not reco
   assert.deepEqual(stagingRun.storeCalls[2].args, [4]);
   assert.equal(stagingRun.sarvamCalls.length, 0);
 
+  const rollbackVersionMissingRun = makeDeps({ storeOptions: { version: null } });
+  const rollbackVersionMissingResponse = await createDeploymentReleaseHandler(
+    rollbackVersionMissingRun.deps,
+  )(
+    makeHandlerRequest({ body: { ...baseBody, action: 'rollback', target_app_version: 4 } }),
+  );
+  const rollbackVersionMissingBody = await readHandlerJson(rollbackVersionMissingResponse);
+  assert.equal(rollbackVersionMissingResponse.status, 409);
+  assert.deepEqual(rollbackVersionMissingBody.body, {
+    ok: false,
+    error: 'target_version_not_recorded',
+  });
+  assert.deepEqual(storeMethodNames(rollbackVersionMissingRun.storeCalls), [
+    'getReleaseSettings',
+    'getAgentVersion',
+  ]);
+  assert.deepEqual(rollbackVersionMissingRun.storeCalls[1].args, [4]);
+  assert.equal(rollbackVersionMissingRun.sarvamCalls.length, 0);
+
+  const rollbackStagingRun = makeDeps({ storeOptions: { tested: false } });
+  const rollbackStagingResponse = await createDeploymentReleaseHandler(rollbackStagingRun.deps)(
+    makeHandlerRequest({ body: { ...baseBody, action: 'rollback', target_app_version: 4 } }),
+  );
+  const rollbackStagingBody = await readHandlerJson(rollbackStagingResponse);
+  assert.equal(rollbackStagingResponse.status, 409);
+  assert.deepEqual(rollbackStagingBody.body, { ok: false, error: 'staging_test_required' });
+  assert.deepEqual(storeMethodNames(rollbackStagingRun.storeCalls), [
+    'getReleaseSettings',
+    'getAgentVersion',
+    'hasStagingTest',
+  ]);
+  assert.deepEqual(rollbackStagingRun.storeCalls[2].args, [4]);
+  assert.equal(rollbackStagingRun.sarvamCalls.length, 0);
+
   const rollbackCurrentRun = makeDeps({
     storeOptions: { settings: settingsWith({ deployment_app_version: 3 }) },
   });
@@ -1812,7 +1846,7 @@ test('2o. guarded release pause_resume success runs pause -> update -> resume an
   assertNoLeak(JSON.stringify(steps), 'release logged steps');
 });
 
-test('2p. guarded rollback pause_resume success uses same order and final rollback step without release-only checks', async () => {
+test('2p. guarded rollback pause_resume success checks recorded and staging guards, uses same order and final rollback step', async () => {
   const run = makeDeps({
     storeOptions: { settings: settingsWith({ deployment_app_version: 3 }) },
   });
@@ -1837,8 +1871,18 @@ test('2p. guarded rollback pause_resume success uses same order and final rollba
     current_call_count: 2,
     deployment: { id: 'dep/1', status: 'active', app_version: 2, name: 'staging' },
   });
-  assert.ok(!storeMethodNames(run.storeCalls).includes('getAgentVersion'));
-  assert.ok(!storeMethodNames(run.storeCalls).includes('hasStagingTest'));
+  assert.deepEqual(storeMethodNames(run.storeCalls), [
+    'getReleaseSettings',
+    'getAgentVersion',
+    'hasStagingTest',
+    'getCurrentCallCount',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+  ]);
+  assert.deepEqual(run.storeCalls[1].args, [2]);
+  assert.deepEqual(run.storeCalls[2].args, [2]);
   assert.deepEqual(run.sarvamCalls, [
     { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
     { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 2 },
@@ -1861,7 +1905,7 @@ test('2p. guarded rollback pause_resume success uses same order and final rollba
   assert.equal(steps[3].step.observed_app_version, 2);
 });
 
-test('2q. guarded rollback with unknown current app version is not rejected as already_on_version', async () => {
+test('2q. guarded rollback with unknown current app version runs recorded and staging guards and is not rejected as already_on_version', async () => {
   const run = makeDeps({
     storeOptions: { settings: settingsWith({ deployment_app_version: null }) },
   });
@@ -1875,6 +1919,23 @@ test('2q. guarded rollback with unknown current app version is not rejected as a
   assert.equal(body.from_app_version, null);
   assert.equal(body.to_app_version, 3);
   assert.equal(body.strategy, 'pause_resume');
+  assert.deepEqual(storeMethodNames(run.storeCalls), [
+    'getReleaseSettings',
+    'getAgentVersion',
+    'hasStagingTest',
+    'getCurrentCallCount',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+    'applyDeploymentStep',
+  ]);
+  assert.deepEqual(run.storeCalls[1].args, [3]);
+  assert.deepEqual(run.storeCalls[2].args, [3]);
+  assert.deepEqual(run.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 3 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
 });
 
 test('2r. active_patch runs only when operator-verified and updates version without pause/resume', async () => {
@@ -2124,7 +2185,7 @@ test('2v. pause_resume resume failure after update success logs resume + action 
   assert.equal(steps[1].step.observed_app_version, 4);
 });
 
-test('2w. release store step-logging failures map safely and stop before further provider steps', async () => {
+test('2w. release pause-log failures map safely and attempt recovery resume without updating the version', async () => {
   const cases = [
     {
       label: 'step invalid_payload',
@@ -2172,10 +2233,154 @@ test('2w. release store step-logging failures map safely and stop before further
     assertNoLeak(text, testCase.label);
     assert.deepEqual(
       run.sarvamCalls,
-      [{ method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' }],
-      testCase.label + ' stops after failed pause log without update/resume',
+      [
+        { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+        { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+      ],
+      testCase.label + ' attempts recovery resume after failed pause log without update',
     );
+    const steps = appliedSteps(run.storeCalls);
+    assert.deepEqual(
+      steps.map((entry) => [entry.step.step, entry.step.status]),
+      [
+        ['pause', 'succeeded'],
+        ['resume', 'succeeded'],
+      ],
+      testCase.label + ' logs pause succeeded and best-effort recovery resume attempts',
+    );
+    for (const entry of steps) assertStepShape(entry.step);
   }
+});
+
+test('2x. pause_resume audit-write failures attempt recovery resume and preserve original error responses', async () => {
+  function makeApplyStep(behaviors) {
+    let index = 0;
+    return (actor, step) => {
+      const behavior = behaviors[index];
+      index += 1;
+      if (behavior === 'fail_invalid_payload') return { ok: false, error: 'invalid_payload' };
+      void actor;
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          step: step.step,
+          status: step.status,
+          deployment: {
+            status: 'active',
+            app_version: 4,
+            synced_at: '2026-12-20T10:00:00.000Z',
+          },
+        },
+      };
+    };
+  }
+
+  // (a) pause-log fails once but the recovery resume log succeeds.
+  const pauseLogRun = makeDeps({
+    storeOptions: {
+      applyDeploymentStep: makeApplyStep(['fail_invalid_payload', 'ok']),
+    },
+  });
+  const pauseLogResponse = await createDeploymentReleaseHandler(pauseLogRun.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const pauseLogParsed = await readHandlerJson(pauseLogResponse);
+  assert.equal(pauseLogResponse.status, 400);
+  assert.deepEqual(pauseLogParsed.body, { ok: false, error: 'invalid_payload' });
+  assertNoLeak(pauseLogParsed.text, 'pause log failure recovery');
+  assert.deepEqual(pauseLogRun.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const pauseLogSteps = appliedSteps(pauseLogRun.storeCalls);
+  assert.deepEqual(
+    pauseLogSteps.map((entry) => [entry.step.step, entry.step.status]),
+    [
+      ['pause', 'succeeded'],
+      ['resume', 'succeeded'],
+    ],
+  );
+  for (const entry of pauseLogSteps) assertStepShape(entry.step);
+  assert.equal(pauseLogSteps[1].step.strategy, 'pause_resume');
+  assert.equal(pauseLogSteps[1].step.from_status, 'paused');
+  assert.equal(pauseLogSteps[1].step.to_status, 'active');
+  assert.equal(pauseLogSteps[1].step.observed_status, 'active');
+  assert.equal(pauseLogSteps[1].step.error_code, null);
+
+  // (b) update-version success log fails after pause + update succeeded.
+  const updateLogRun = makeDeps({
+    storeOptions: {
+      applyDeploymentStep: makeApplyStep(['ok', 'fail_invalid_payload', 'ok']),
+    },
+  });
+  const updateLogResponse = await createDeploymentReleaseHandler(updateLogRun.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const updateLogParsed = await readHandlerJson(updateLogResponse);
+  assert.equal(updateLogResponse.status, 400);
+  assert.deepEqual(updateLogParsed.body, { ok: false, error: 'invalid_payload' });
+  assertNoLeak(updateLogParsed.text, 'update log failure recovery');
+  assert.deepEqual(updateLogRun.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const updateLogSteps = appliedSteps(updateLogRun.storeCalls);
+  assert.deepEqual(
+    updateLogSteps.map((entry) => [entry.step.step, entry.step.status]),
+    [
+      ['pause', 'succeeded'],
+      ['update_version', 'succeeded'],
+      ['resume', 'succeeded'],
+    ],
+  );
+  for (const entry of updateLogSteps) assertStepShape(entry.step);
+  assert.equal(updateLogSteps[1].step.to_app_version, 4);
+  assert.equal(updateLogSteps[1].step.observed_app_version, 4);
+  assert.equal(updateLogSteps[2].step.from_status, 'paused');
+  assert.equal(updateLogSteps[2].step.to_status, 'active');
+  assert.equal(updateLogSteps[2].step.observed_app_version, 4);
+  assert.equal(updateLogSteps[2].step.observed_status, 'active');
+  assert.equal(updateLogSteps[2].step.error_code, null);
+
+  // (c) provider update failure with failed-step log failure still resumes.
+  const updateFailRun = makeDeps({
+    sarvamOptions: { updateVersion: { ok: false, error: 'provider_error' } },
+    storeOptions: {
+      applyDeploymentStep: makeApplyStep(['ok', 'fail_invalid_payload', 'ok', 'ok']),
+    },
+  });
+  const updateFailResponse = await createDeploymentReleaseHandler(updateFailRun.deps)(
+    makeHandlerRequest({
+      body: { action: 'release', target_app_version: 4, confirm: true },
+    }),
+  );
+  const updateFailParsed = await readHandlerJson(updateFailResponse);
+  assert.equal(updateFailResponse.status, 400);
+  assert.deepEqual(updateFailParsed.body, { ok: false, error: 'invalid_payload' });
+  assertNoLeak(updateFailParsed.text, 'update provider failure with failed log');
+  assert.deepEqual(updateFailRun.sarvamCalls, [
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'pause' },
+    { method: 'updateVersion', target: EXPECTED_TARGET, appVersion: 4 },
+    { method: 'setStatus', target: EXPECTED_TARGET, action: 'resume' },
+  ]);
+  const updateFailSteps = appliedSteps(updateFailRun.storeCalls);
+  assert.deepEqual(
+    updateFailSteps.map((entry) => [entry.step.step, entry.step.status]),
+    [
+      ['pause', 'succeeded'],
+      ['update_version', 'failed'],
+      ['resume', 'succeeded'],
+      ['release', 'failed'],
+    ],
+  );
+  for (const entry of updateFailSteps) assertStepShape(entry.step);
+  assert.equal(updateFailSteps[3].step.error_code, 'update_failed');
 });
 
 // ---------------------------------------------------------------------------

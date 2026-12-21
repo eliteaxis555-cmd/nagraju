@@ -233,7 +233,15 @@ test('1. catalog-handlers.ts is pure erasable TypeScript importing shared auth a
     source.includes("if (request && request.method === 'OPTIONS')"),
     'OPTIONS check precedes other request work',
   );
-  assert.ok(source.includes('readJsonBody(request)'), 'reads JSON body via shared helper');
+  assert.ok(source.includes('readJsonBody(request, maxBodyBytes)'), 'reads JSON body via shared helper');
+  assert.ok(
+    source.includes('const CATALOG_IMPORT_MAX_BODY_BYTES = 4 * 1024 * 1024;'),
+    'defines import-only 4 MiB body cap',
+  );
+  assert.ok(
+    source.includes('CATALOG_IMPORT_MAX_BODY_BYTES,'),
+    'passes the 4 MiB cap only from the import handler',
+  );
   assert.ok(source.includes('mapAdminStoreFailure(result.error)'), 'maps store failures via shared helper');
   assert.ok(source.includes('invalid_response'), 'guards invalid store response shape');
   assert.ok(source.includes('internal_error'), 'has fixed catch-all error');
@@ -473,12 +481,6 @@ test('7. malformed, non-object and oversize bodies map to 400/413 with zero stor
     { label: 'null body', body: 'null', status: 400, error: 'invalid_json' },
     { label: 'string body', body: JSON.stringify('text'), status: 400, error: 'invalid_json' },
     { label: 'number body', body: '42', status: 400, error: 'invalid_json' },
-    {
-      label: 'oversize body',
-      body: JSON.stringify({ data: 'x'.repeat(70000) }),
-      status: 413,
-      error: 'payload_too_large',
-    },
   ];
   for (const entry of HANDLERS) {
     for (const c of cases) {
@@ -494,6 +496,22 @@ test('7. malformed, non-object and oversize bodies map to 400/413 with zero stor
       assert.ok(!text.includes('{not-json'), `${entry.name} ${c.label} raw body leak`);
       assert.ok(!text.includes('x'.repeat(100)), `${entry.name} ${c.label} raw payload leak`);
     }
+
+    const oversizeBody =
+      entry.name === 'catalog-import'
+        ? JSON.stringify({ data: 'x'.repeat(4 * 1024 * 1024 + 100) })
+        : JSON.stringify({ data: 'x'.repeat(70000) });
+    const auth = makeAuth();
+    const { store, calls } = makeStore();
+    const response = await entry.create({ auth, store })(makeRequest({ body: oversizeBody }));
+    const { text, body } = await readJson(response);
+    const capLabel = entry.name === 'catalog-import' ? 'over 4 MiB' : 'over 64 KiB';
+    assert.equal(response.status, 413, `${entry.name} ${capLabel}`);
+    assert.equal(response.headers.get('access-control-allow-origin'), '*', `${entry.name} ${capLabel}`);
+    assert.deepEqual(body, { ok: false, error: 'payload_too_large' }, `${entry.name} ${capLabel}`);
+    assert.equal(calls.length, 0, `${entry.name} ${capLabel}`);
+    assert.equal(auth.calls.length, 2, `${entry.name} ${capLabel}`);
+    assert.ok(!text.includes('x'.repeat(100)), `${entry.name} ${capLabel} raw payload leak`);
   }
 });
 
@@ -899,6 +917,45 @@ test('13. catalog-import normalises rows with defaults and accepted explicit fla
   assert.equal(max.calls[0].args[1].length, 500);
   assert.equal(max.calls[0].args[1][0].needs_confirmation, true);
   assert.equal(max.calls[0].args[1][499].brand, 'Brand 499');
+});
+
+test('13b. catalog-import accepts a valid >64 KiB body (up to 500 rows) while still rejecting >4 MiB with 413', async () => {
+  const rows = Array.from({ length: 500 }, (_, index) => ({
+    category: 'wires',
+    brand: `Brand ${index}`,
+    series: `Series ${index}`,
+    price: index + 1,
+    price_unit: 'per piece',
+    notes: `Synthetic catalog import note for row ${index}`,
+  }));
+  const payload = { rows };
+  const raw = JSON.stringify(payload);
+  assert.ok(raw.length > 65536, 'synthetic 500-row import body exceeds the 64 KiB default cap');
+  assert.ok(raw.length < 4 * 1024 * 1024, 'synthetic 500-row import body stays under the 4 MiB import cap');
+
+  const auth = makeAuth();
+  const { store, calls } = makeStore({
+    importCatalogItems: async () => ({
+      ok: true,
+      data: { ok: true, inserted: 500, updated: 0, unchanged: 0 },
+    }),
+  });
+  const response = await createCatalogImportHandler({ auth, store })(makeRequest({ body: raw }));
+  const { body } = await readJson(response);
+  assert.equal(response.status, 200, 'valid >64 KiB import body accepted');
+  assert.deepEqual(body, { ok: true, inserted: 500, updated: 0, unchanged: 0 });
+  assert.equal(calls.length, 1, 'store called once');
+  assert.equal(calls[0].method, 'importCatalogItems');
+  assert.equal(calls[0].args[0], USER_ID);
+  assert.equal(calls[0].args[1].length, 500);
+
+  const hugeRows = [
+    { category: 'wires', brand: 'x'.repeat(4 * 1024 * 1024 + 100) },
+  ];
+  const huge = await invokeImport({ rows: hugeRows });
+  assert.equal(huge.response.status, 413, 'import body over 4 MiB rejected');
+  assert.deepEqual(huge.body, { ok: false, error: 'payload_too_large' });
+  assert.equal(huge.calls.length, 0, 'oversize import makes zero store calls');
 });
 
 // ---------------------------------------------------------------------------

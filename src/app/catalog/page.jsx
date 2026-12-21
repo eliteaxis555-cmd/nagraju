@@ -47,6 +47,7 @@ const CATALOG_IMPORT_ERRORS = Object.freeze({
   invalid_import: 'Check the CSV and try again.',
   invalid_payload: 'Check the CSV and try again.',
   invalid_request: 'Check the CSV and try again.',
+  payload_too_large: 'The CSV is too large to import. Split it into smaller batches (maximum 500 rows) and try again.',
   missing_config: 'Dashboard configuration is unavailable. Contact an administrator.',
   network_error: 'Could not reach the server. Try again.',
 });
@@ -744,6 +745,9 @@ export default function CatalogPage() {
               <p className="field-hint">
                 Quoted fields are supported. Imported rows default to needs_confirmation true unless the CSV
                 explicitly sets needs_confirmation to false.
+              </p>
+              <p className="field-hint">
+                pack_sizes is semicolon-separated in CSV (for example 90 m;180 m); the edit form uses commas.
               </p>
               <div className="field">
                 <label className="label" htmlFor="catalog-csv">

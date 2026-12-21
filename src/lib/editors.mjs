@@ -1428,20 +1428,18 @@ function validateCallbackSection(form) {
     }
   }
 
-  return {
-    ok: true,
-    patch: {
-      callback_auto_enabled: auto,
-      callback_start: start.value,
-      callback_end: end.value,
-      callback_days: days.value.length > 0 ? days.value : null,
-      callback_max_attempts: attempts.value,
-      callback_gap_minutes: gap.value,
-      callback_max_days_ahead: maxDaysAhead.value,
-      callback_default_time: defaultTime.value,
-      missed_call_task: missedCallTask,
-    },
+  const patch = {
+    callback_auto_enabled: auto,
+    callback_start: start.value,
+    callback_end: end.value,
+    callback_days: days.value.length > 0 ? days.value : null,
+    callback_default_time: defaultTime.value,
+    missed_call_task: missedCallTask,
   };
+  if (attempts.value !== null) patch.callback_max_attempts = attempts.value;
+  if (gap.value !== null) patch.callback_gap_minutes = gap.value;
+  if (maxDaysAhead.value !== null) patch.callback_max_days_ahead = maxDaysAhead.value;
+  return { ok: true, patch };
 }
 
 function validateSlaSection(form) {

@@ -13,7 +13,9 @@
  *   - authenticateDashboardRequest checks the Authorization Bearer token and
  *     active profile/role allowlist (admin, manager) before any body read or
  *     store call;
- *   - readJsonBody enforces the 64 KiB cap and a plain JSON object;
+ *   - readJsonBody enforces the body cap after authentication and a plain JSON
+ *     object (catalog-import: 4 MiB for up to 500 bounded rows;
+ *     catalog-update keeps the 64 KiB default);
  *   - strict body allowlists plus editor-rules validators reject unknown keys
  *     and invalid values with 400 and zero store calls;
  *   - exactly one injected store call runs with the verified profile id as
@@ -65,6 +67,7 @@ type Executor<T> = (profile: { id: string }, value: T) => Promise<CatalogStoreRe
 
 const CATALOG_UPDATE_KEYS = ['item_id', 'item'];
 const CATALOG_IMPORT_KEYS = ['rows'];
+const CATALOG_IMPORT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: string[]): boolean {
   for (const key of Object.keys(value)) {
@@ -144,6 +147,7 @@ async function runPipeline<T>(
   roles: DashboardRole[],
   validate: (body: Record<string, unknown>) => ValidationResult<T>,
   execute: Executor<T>,
+  maxBodyBytes?: number,
 ): Promise<Response> {
   if (request && request.method === 'OPTIONS') {
     return preflightResponse(['POST']);
@@ -156,7 +160,7 @@ async function runPipeline<T>(
     const authResult = await authenticateDashboardRequest(request, { auth: deps.auth, roles });
     if (!authResult.ok) return authResult.response;
 
-    const bodyResult = await readJsonBody(request);
+    const bodyResult = await readJsonBody(request, maxBodyBytes);
     if (!bodyResult.ok) return bodyResult.response;
 
     const validated = validate(bodyResult.body);
@@ -206,5 +210,6 @@ export function createCatalogImportHandler(
       validateCatalogImport,
       (profile: { id: string }, value: Record<string, unknown>[]) =>
         deps.store.importCatalogItems(profile.id, value),
+      CATALOG_IMPORT_MAX_BODY_BYTES,
     );
 }

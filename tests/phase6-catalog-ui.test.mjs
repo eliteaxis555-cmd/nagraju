@@ -624,6 +624,11 @@ test('Catalog bulk import previews CSV, invokes catalog-import with rows, shows 
   assert.ok(source.includes('invalid_import'));
   assert.ok(source.includes('catalogImportErrorMessage'));
   assert.ok(source.includes('Could not import catalog rows. Try again.'));
+  assert.ok(source.includes('payload_too_large'));
+  assert.ok(source.includes('The CSV is too large to import.'));
+  assert.ok(source.includes('pack_sizes is semicolon-separated in CSV'));
+  assert.ok(source.includes('the edit form uses commas'));
+  assert.ok(source.includes('Comma-separated, for example 90 m, 180 m.'));
 });
 
 test('Catalog change history and manager-only sections are gated and show item, fields, actor and IST', () => {

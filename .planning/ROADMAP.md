@@ -207,7 +207,11 @@ Plans:
   2. The client's existing number is forwarded to the new Vobiz number, the first day is watched closely, the old line remains as fallback for the first week, and the pause/rollback path is known to the on-call owner
   3. Every Edge Function group from the plan's API surface exists with its documented authentication, all endpoints are idempotent, and a bundle sweep proves no secret ships in the browser code
   4. The audit log shows score overrides, wallet entries, settings changes, releases, exports and erasures, and a DPDP walkthrough passes: recording notice played, do-not-call honoured, callback hours kept, personal data deletable on request, and no card/OTP/password ever requested
-**Plans**: TBD
+**Plans**: 4 plans (planned, not executed; plan-check PASS after revision; execution waits for Phase 8 completion)
+- [ ] 09-01-PLAN.md
+- [ ] 09-02-PLAN.md
+- [ ] 09-03-PLAN.md
+- [ ] 09-04-PLAN.md
 
 ## Progress
 
@@ -223,5 +227,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 9/9 | Complete (verifier passed 5/5 criteria, 11/11 reqs, 0 code gaps; review 13/13 resolved; 258 Phase 5 tests + 603 full suite; hosted 013 re-applied/verified + 8 functions deployed v4 ACTIVE; 3 BLOCKED manual rows remain: W5-15 real audio, W5-19 provider-side DPDP, W5-23 partial Realtime probes; W5-10 hosted Vercel env key fixed and verified 2026-12-21) | 2026-12-20 |
 | 6. Editors, Knowledge Publish & Guarded Release | 14/14 | Complete (verifier status passed: 5/5 criteria & 11/11 reqs code/local, 0 code gaps; review 16 findings 10 fixed/6 accepted documented, 0 open critical/high/medium; 312 Phase 6 tests + 915 full suite; 014 + 015 security hardening applied/verified HTTP 201; 13 functions ACTIVE; local build 14 pages + bundle sweep clean; 8 honest BLOCKED manual/hosted/provider rows: W6-05 hosted Phase 6 redeploy pending local push, W6-16/17 Sarvam apply/staging, W6-22/23/25/26/32 live provider release/rollback/version checks) | 2026-12-21 |
 | 7. Follow-ups, Callbacks & Transfers | 7/7 | Complete (verifier status passed: 5/5 criteria & 9/9 reqs code/local, 0 code gaps; review 9/9 fixed/dispositioned; 234 Phase 7 tests + 1149 full suite; build 15 pages + bundle sweep clean; 016 + verification SQL applied/re-applied HTTP 201; 6 Phase 7 functions ACTIVE; 6 honest BLOCKED manual/hosted/provider rows: W7-06 hosted redeploy, W7-19 authenticated dispatch-due, W7-24/W7-34/W7-35 real provider/phone, W7-31 provider transfer-sync) | 2026-12-21 |
-| 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 0/10 | Planned (10 plans + UI-SPEC plan-check PASS; migrations 017-023 proposed; execution waits for Phase 7 closure) | - |
-| 9. Hardening, Launch Acceptance & Go-Live | 0/TBD | Not started | - |
+| 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 1/10 | In Progress (08-01 complete; 08-02 executing; plans + UI-SPEC plan-check PASS; migrations 017-023) | - |
+| 9. Hardening, Launch Acceptance & Go-Live | 0/4 | Planned (4 plans plan-check PASS after revision; execution waits for Phase 8 completion) | - |

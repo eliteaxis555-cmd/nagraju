@@ -27,6 +27,7 @@
  */
 
 import { normalisePhoneE164 } from './phone.ts';
+import { isWithinTransferWindow, transferGateOpen } from './transfer-gate.ts';
 
 export const CALLER_CONTEXT_VARIABLE_NAMES = Object.freeze([
   'caller_name',
@@ -263,7 +264,10 @@ export function computeBusinessStatus(
  * Pick the rota transfer target for an instant, if transfers are enabled,
  * the business is not closed/holiday, the caller is not blocked and an active
  * staff_directory row covers the IST day/time window. Lowest rank wins; ties
- * break deterministically by name then phone.
+ * break deterministically by name then phone. When the migration 016
+ * `transfer_gate` marker is present on settings, transfers additionally
+ * require a complete destination/hours gate and an open IST transfer window;
+ * legacy bundles without the marker keep the Phase 4 behaviour.
  */
 export function selectRotaTransfer(
   bundle: unknown,
@@ -275,6 +279,11 @@ export function selectRotaTransfer(
 
   const settings = isPlainObject(safeBundle.settings) ? safeBundle.settings : {};
   if (settings.transfer_enabled !== true) return none;
+  if (settings.transfer_gate === true) {
+    if (!transferGateOpen(settings) || !isWithinTransferWindow(settings, nowMs)) {
+      return none;
+    }
+  }
   if (businessStatus === 'closed' || businessStatus === 'holiday') return none;
 
   const contact = isPlainObject(safeBundle.contact) ? safeBundle.contact : null;

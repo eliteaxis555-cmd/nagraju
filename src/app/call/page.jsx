@@ -18,6 +18,7 @@ import {
 import { comparisonSummary } from '../../lib/quoted-compare.mjs';
 import { fetchAllRows } from '../../lib/paging.mjs';
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
+import Icon from '../../components/Icon.jsx';
 
 // Call page: on-demand audio streams through the recording-stream Edge
 // Function on GET with Bearer + publishable apikey headers. Nothing is stored
@@ -51,6 +52,8 @@ function CallView() {
   const [savingAction, setSavingAction] = useState(null);
   const [outcomeValue, setOutcomeValue] = useState('');
   const [outcomeReason, setOutcomeReason] = useState('');
+  const [transcriptQuery, setTranscriptQuery] = useState('');
+  const [transcriptNotice, setTranscriptNotice] = useState('');
   const requestSeqRef = useRef(0);
   const audioUrlRef = useRef('');
   const audioAbortRef = useRef(null);
@@ -402,192 +405,364 @@ function CallView() {
     typeof call.human_override === 'object' &&
     !Array.isArray(call.human_override) &&
     Boolean(call.human_override.outcome || call.human_override.transfer_answered);
+  const transcriptTerm = transcriptQuery.trim().toLowerCase();
+  const visibleTurns = transcriptTerm
+    ? turns.filter((turn) =>
+        `${turn.displayText} ${turn.secondaryText}`.toLowerCase().includes(transcriptTerm),
+      )
+    : turns;
+  const handleCopyTranscript = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        turns
+          .map(
+            (turn) =>
+              `${turn.role}: ${turn.displayText}${turn.secondaryText ? ` (${turn.secondaryText})` : ''}`,
+          )
+          .join('\n'),
+      );
+      setTranscriptNotice('Transcript copied.');
+    } catch {
+      setTranscriptNotice('Could not copy the transcript.');
+    }
+  };
 
   return (
-    <main className="page">
-      <header className="page-head">
-        <p><Link href="/calls">← Back to calls</Link></p>
-        <div className="page-head-row">
-          <div>
-            <p className="eyebrow">Call review</p>
-            <h1>Call — {formatIst(call.started_at)}</h1>
+    <main className="page call-page">
+      <div className="breadcrumb">
+        <Link href="/calls">Back to calls</Link>
+        <Icon name="chevron-right" size={12} />
+        <span>Call details</span>
+      </div>
+      <header className="call-head">
+        <div>
+          <h1 className="call-title">Call — {formatIst(call.started_at)}</h1>
+          <div className="call-meta">
+            <span className="mono">{call.phone_e164 || '—'}</span>
+            <span>·</span>
+            <span>{call.direction || 'Inbound'} call</span>
+            <span>·</span>
+            <span>{formatIst(call.started_at)}</span>
+            {call.transferred ? (
+              <>
+                <span>·</span>
+                <span className="pill pill-warm">
+                  Transferred ·{' '}
+                  {call.transfer_answered === true
+                    ? 'Answered'
+                    : call.transfer_answered === false
+                      ? 'Not answered'
+                      : 'Unknown'}
+                </span>
+              </>
+            ) : null}
           </div>
-          <div className="row">
-            {call.intent ? <span className="pill pill-open">{call.intent}</span> : null}
-            {call.outcome ? <span className="pill">{call.outcome}</span> : null}
-            {call.sentiment ? <span className="pill pill-cold">{call.sentiment}</span> : null}
-            {call.transferred ? <span className="pill pill-warm">Transferred · {call.transfer_answered === true ? 'Answered' : call.transfer_answered === false ? 'Not answered' : 'Unknown'}</span> : null}
-          </div>
+          <p className="muted small mt-1">Times shown in IST.</p>
         </div>
-        <p className="page-subtitle">Review what was said, confirm the recorded details, then leave a clear staff action.</p>
-        <p className="muted small">Times shown in IST.</p>
+        <div className="page-actions">
+          {call.intent ? <span className="pill pill-open">{call.intent}</span> : null}
+          {call.outcome ? <span className="pill">{call.outcome}</span> : null}
+          {call.sentiment ? <span className="pill pill-cold">{call.sentiment}</span> : null}
+        </div>
       </header>
 
       <div className="call-layout">
-        <div className="stack">
-      <section className="card" aria-label="Call details">
-        <h2>Call details</h2>
-        <div className="detail-grid call-detail-grid">
-          <div className="field">
-            <span className="label">Caller</span>
-            <span className="mono">{call.phone_e164 || '—'}</span>
-            {call.contact_id ? <Link href={`/contacts?id=${call.contact_id}`}>Contact</Link> : null}
-          </div>
-          <div className="field">
-            <span className="label">Started</span>
-            <span>{formatIst(call.started_at)}</span>
-          </div>
-          <div className="field">
-            <span className="label">Ended</span>
-            <span>{formatIst(call.ended_at)}</span>
-          </div>
-          <div className="field">
-            <span className="label">Duration</span>
-            <span>
-              {call.duration_sec !== null && call.duration_sec !== undefined
-                ? `${call.duration_sec} s`
-                : '—'}
-            </span>
-          </div>
-          <div className="field">
-            <span className="label">Direction</span>
-            <span>{call.direction || '—'}</span>
-          </div>
-          <div className="field">
-            <span className="label">Cost</span>
-            <span>
-              {formatCurrencyINR(call.charge)}
-              {call.billed_minutes !== null && call.billed_minutes !== undefined
-                ? ` · ${call.billed_minutes} billed min`
-                : ''}
-            </span>
-          </div>
-          <div className="field">
-            <span className="label">Catalog version</span>
-            <span>{call.catalog_version ?? '—'}</span>
-          </div>
-          <div className="field">
-            <span className="label">Review flags</span>
-            <span className="row">
+        <div className="call-main stack-gap">
+          <section className="card card--pad call-summary-card" aria-labelledby="call-summary-title">
+            <div className="card__head" style={{ padding: 0, marginBottom: 10 }}>
+              <div>
+                <h2 className="card__title" id="call-summary-title">
+                  AI summary
+                </h2>
+                <p className="card__sub">
+                  {call.review_state === 'flagged'
+                    ? 'Flagged for staff review'
+                    : 'Generated from the recorded conversation'}
+                </p>
+              </div>
               {call.review_state === 'flagged' ? (
-                <span className="pill pill-warm">Flagged</span>
-              ) : (
-                <span>{call.review_state || '—'}</span>
-              )}
-              {Array.isArray(call.review_flags) && call.review_flags.length > 0
-                ? call.review_flags.map((flag) => (
-                    <span key={flag} className="pill pill-cold">
-                      {flag}
-                    </span>
-                  ))
-                : null}
-            </span>
-          </div>
-          <div className="field">
-            <span className="label">Archive</span>
-            <span>{call.starred_for_archive ? '★ Starred for archive' : 'Not starred'}</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <h2>Recording</h2>
-        {canStreamAudio ? (
-          <div className="stack">
-            <div className="row">
-              {audioUrl ? (
-                <button type="button" className="btn" onClick={stopAudio}>
-                  Stop
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={playAudio}
-                  disabled={audioStatus === 'loading'}
-                >
-                  Play recording
-                </button>
-              )}
-              {audioStatus === 'loading' ? (
-                <>
-                  <span className="muted" role="status" aria-live="polite">
-                    Loading recording…
-                  </span>
-                  <button type="button" className="btn" onClick={stopAudio}>
-                    Cancel
-                  </button>
-                </>
+                <span className="badge badge--amber">
+                  <Icon name="alert-triangle" size={12} /> Review
+                </span>
               ) : null}
             </div>
-            {audioUrl ? <audio controls autoPlay src={audioUrl} /> : null}
-            {audioError ? (
-              <p className="notice notice-error" role="alert">
-                {audioError}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <div className="stack">
-            <button type="button" className="btn" disabled>
-              Play recording
-            </button>
-            <p className="muted">
-              Audio is available to staff roles. Viewer accounts see masked phone numbers.
+            <p style={{ fontSize: 14, lineHeight: '22px', color: 'var(--text-body)' }}>
+              {call.summary || 'No summary recorded for this call.'}
             </p>
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="card-head"><h2>Transcript</h2><span className="pill pill-cold">Call record</span></div>
-        {turns.length === 0 ? (
-          <p className="muted">No transcript available.</p>
-        ) : (
-          <div
-            className="transcript-scroll"
-            tabIndex={0}
-            aria-label="Call transcript"
-          >
-            {turns.map((turn, index) => (
-              <p key={`${turn.role}-${index}`}>
-                <span className="label">{turn.role}:</span> {turn.displayText}
-                {turn.secondaryText ? ` (${turn.secondaryText})` : ''}
-              </p>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="card-head"><h2>Extracted answers</h2><span className="pill pill-cold">Recorded</span></div>
-        <dl className="grid-2">
-          {answers.map((answer) => (
-            <div key={answer.key} className="field">
-              <dt className="label">{answer.label}</dt>
-              <dd style={{ margin: 0 }}>{answer.value}</dd>
+            <div className="kv mt-3">
+              <div className="kv__row">
+                <span className="kv__key">Intent</span>
+                <span className="kv__val">{call.intent || '—'}</span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Outcome</span>
+                <span className="kv__val">{call.outcome || '—'}</span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Requirements</span>
+                <span className="kv__val">
+                  {[call.product_category, call.brand, call.series, call.quantity_text]
+                    .filter(Boolean)
+                    .join(' · ') || '—'}
+                </span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Unanswered</span>
+                <span className="kv__val">{call.unanswered_question || '—'}</span>
+              </div>
             </div>
-          ))}
-        </dl>
-      </section>
+          </section>
 
+          <section
+            className="card card--pad audio-card"
+            id="call-recording"
+            aria-labelledby="call-recording-title"
+          >
+            <div className="row row--between" style={{ marginBottom: 12 }}>
+              <div>
+                <h2 className="card__title" id="call-recording-title">
+                  Recording
+                </h2>
+                <p className="card__sub">
+                  Loads on demand; nothing is stored in the browser.
+                </p>
+              </div>
+              {call.starred_for_archive ? (
+                <span className="badge badge--blue">
+                  <Icon name="star" size={12} /> Archived
+                </span>
+              ) : null}
+            </div>
+            {canStreamAudio ? (
+              <div className="stack">
+                <div className="audio-player">
+                  {audioUrl ? (
+                    <button type="button" className="btn" onClick={stopAudio}>
+                      Stop
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={playAudio}
+                      disabled={audioStatus === 'loading'}
+                    >
+                      Play recording
+                    </button>
+                  )}
+                  {audioStatus === 'loading' ? (
+                    <>
+                      <span className="muted" role="status" aria-live="polite">
+                        Loading recording…
+                      </span>
+                      <button type="button" className="btn" onClick={stopAudio}>
+                        Cancel
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+                {audioUrl ? (
+                  <div className="audio-element">
+                    <audio controls autoPlay src={audioUrl} />
+                  </div>
+                ) : null}
+                {audioError ? (
+                  <p className="notice notice-error" role="alert">
+                    {audioError}
+                  </p>
+                ) : null}
+                <p className="audio-note">
+                  Recordings load on demand from the recording store. Transcript is saved
+                  separately.
+                </p>
+              </div>
+            ) : (
+              <div className="stack">
+                <button type="button" className="btn" disabled>
+                  Play recording
+                </button>
+                <p className="muted">
+                  Audio is available to staff roles. Viewer accounts see masked phone numbers.
+                </p>
+              </div>
+            )}
+          </section>
+
+          <section className="card card--flush" aria-labelledby="call-transcript-title">
+            <div className="card__head card__head--border">
+              <div>
+                <h2 className="card__title" id="call-transcript-title">
+                  Transcript
+                </h2>
+                <p className="card__sub">Conversation turns · sensitive data masked</p>
+              </div>
+              <span className="pill pill-cold">Call record</span>
+            </div>
+            <div className="transcript-tools">
+              <div className="search-input">
+                <Icon name="search" size={15} />
+                <input
+                  className="input input--sm"
+                  type="text"
+                  placeholder="Search transcript..."
+                  aria-label="Search transcript"
+                  value={transcriptQuery}
+                  onChange={(event) => setTranscriptQuery(event.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={handleCopyTranscript}
+                disabled={turns.length === 0}
+              >
+                <Icon name="copy" size={14} /> Copy
+              </button>
+              {transcriptNotice ? (
+                <span className="muted small" role="status" aria-live="polite">
+                  {transcriptNotice}
+                </span>
+              ) : null}
+            </div>
+            {turns.length === 0 ? (
+              <div className="card__body">
+                <p className="muted">No transcript available.</p>
+              </div>
+            ) : visibleTurns.length === 0 ? (
+              <div className="card__body">
+                <p className="muted">No transcript turns match this search.</p>
+              </div>
+            ) : (
+              <div className="transcript" tabIndex={0} aria-label="Call transcript">
+                {visibleTurns.map((turn, index) => (
+                  <div className="tr-turn" key={`${turn.role}-${index}`}>
+                    <div className="tr-speaker">
+                      {turn.role === 'agent'
+                        ? 'AI assistant'
+                        : turn.role === 'caller'
+                          ? 'Customer'
+                          : turn.role}
+                    </div>
+                    <div>
+                      <p className="tr-text">{turn.displayText}</p>
+                      {turn.secondaryText ? (
+                        <p className="tr-text tr-text--en">{turn.secondaryText}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="card card--pad" aria-labelledby="call-extracted-title">
+            <div className="card__head" style={{ padding: 0, marginBottom: 12 }}>
+              <div>
+                <h2 className="card__title" id="call-extracted-title">
+                  Extracted answers
+                </h2>
+                <p className="card__sub">Structured information captured during the call</p>
+              </div>
+              <span className="pill pill-cold">Recorded</span>
+            </div>
+            <dl className="grid-2">
+              {answers.map((answer) => (
+                <div key={answer.key} className="field">
+                  <dt className="label">{answer.label}</dt>
+                  <dd style={{ margin: 0 }}>{answer.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         </div>
-        <aside className="stack call-secondary">
-      <section className="card">
-        <div className="card-head"><h2>Quoted vs published list</h2><span className={`pill ${summary.status === 'match' ? 'pill-resolved' : summary.status === 'mismatch' ? 'pill-urgent' : 'pill-cold'}`}>{summary.status === 'match' ? 'Match' : summary.status === 'mismatch' ? 'Mismatch' : 'No quote'}</span></div>
-        <div className="grid-2">
-          <div className="stack">
-            <h3>Quoted by agent</h3>
-            <p>
-              {call.quoted_items && String(call.quoted_items).trim()
-                ? call.quoted_items
-                : 'No quoted items recorded.'}
-            </p>
-            <p className="muted">Catalog version in force: {call.catalog_version ?? '—'}</p>
-          </div>
-          <div className="stack">
-            <h3>Published list (current confirmed catalog)</h3>
-            <div className="row">
+
+        <aside className="call-side stack-gap">
+          <section className="card side-card" aria-labelledby="call-info-title">
+            <div className="side-card__head">
+              <h2 className="side-card__title" id="call-info-title">
+                Call information
+              </h2>
+            </div>
+            <div className="kv">
+              <div className="kv__row">
+                <span className="kv__key">Caller</span>
+                <span className="kv__val">
+                  <span className="mono">{call.phone_e164 || '—'}</span>
+                  {call.contact_id ? (
+                    <>
+                      {' '}
+                      <Link href={`/contacts?id=${call.contact_id}`}>Contact</Link>
+                    </>
+                  ) : null}
+                </span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Started</span>
+                <span className="kv__val">{formatIst(call.started_at)}</span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Ended</span>
+                <span className="kv__val">{formatIst(call.ended_at)}</span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Duration</span>
+                <span className="kv__val numeric">
+                  {call.duration_sec !== null && call.duration_sec !== undefined
+                    ? `${call.duration_sec} s`
+                    : '—'}
+                </span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Direction</span>
+                <span className="kv__val">{call.direction || '—'}</span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Cost</span>
+                <span className="kv__val numeric">
+                  {formatCurrencyINR(call.charge)}
+                  {call.billed_minutes !== null && call.billed_minutes !== undefined
+                    ? ` · ${call.billed_minutes} billed min`
+                    : ''}
+                </span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Catalog version</span>
+                <span className="kv__val">{call.catalog_version ?? '—'}</span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Review flags</span>
+                <span className="kv__val row">
+                  {call.review_state === 'flagged' ? (
+                    <span className="pill pill-warm">Flagged</span>
+                  ) : (
+                    <span>{call.review_state || '—'}</span>
+                  )}
+                  {Array.isArray(call.review_flags) && call.review_flags.length > 0
+                    ? call.review_flags.map((flag) => (
+                        <span key={flag} className="pill pill-cold">
+                          {flag}
+                        </span>
+                      ))
+                    : null}
+                </span>
+              </div>
+              <div className="kv__row">
+                <span className="kv__key">Archive</span>
+                <span className="kv__val">
+                  {call.starred_for_archive ? '★ Starred for archive' : 'Not starred'}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <section className="card side-card" aria-labelledby="call-price-title">
+            <div className="side-card__head">
+              <div>
+                <h2 className="side-card__title" id="call-price-title">
+                  Quoted vs published list
+                </h2>
+                <p className="card__sub">Price check for this call</p>
+              </div>
               <span
                 className={`pill ${
                   summary.status === 'match'
@@ -603,237 +778,304 @@ function CallView() {
                     ? 'Mismatch'
                     : 'No quote'}
               </span>
-              {summary.reviewFlagged ? (
-                <span className="pill pill-warm">quoted_mismatch flagged</span>
-              ) : null}
             </div>
-            {summary.reason ? (
-              <p className="muted">
-                {summary.reason === 'quoted_amount_not_published'
-                  ? 'Quoted amount is not on the published list.'
-                  : summary.reason === 'quoted_item_unconfirmed_or_unitless'
-                    ? 'Quoted item is unconfirmed or has no unit.'
-                    : summary.reason}
-              </p>
-            ) : null}
-            {summary.rows.length === 0 ? (
-              <p className="muted">No matching published catalog rows.</p>
-            ) : (
-              <ul className="stack">
-                {summary.rows.map((row) => (
-                  <li key={row.id || `${row.brand}-${row.series}`}>
-                    <div>
-                      {row.brand} {row.series || ''} —{' '}
-                      {row.price !== null && row.price !== undefined ? `₹${row.price}` : '—'}{' '}
-                      {row.price_unit || '(no unit)'} {row.price_approx ? '(approx)' : ''}
-                    </div>
-                    <div className="row">
-                      <span className="pill">
-                        {row.needs_confirmation !== false ? 'Unconfirmed' : 'Confirmed'}
-                      </span>
-                      {!row.price_unit ? <span className="pill pill-warm">Unit missing</span> : null}
-                      {row.active === false ? <span className="pill pill-cold">Inactive</span> : null}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="muted">
-              Compared with the current confirmed catalog rows. This call recorded catalog_version{' '}
-              {summary.callCatalogVersion !== null ? summary.callCatalogVersion : '—'} (call
-              catalog_version {call.catalog_version ?? '—'}). No auto-correction is applied.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section className="card">
-        <h2>Linked ticket</h2>
-        {ticket ? (
-          <div className="stack">
-            <div className="row">
-              <strong>T-{String(ticket.number).padStart(4, '0')}</strong>
-              {ticket.type ? <span className="pill">{ticket.type}</span> : null}
-              {ticket.priority ? (
-                <span className={`pill pill-${ticket.priority}`}>{ticket.priority}</span>
-              ) : null}
-              {ticket.status ? (
-                <span className={`pill pill-${ticket.status}`}>{ticket.status}</span>
-              ) : null}
-            </div>
-            <p>{ticket.summary || '—'}</p>
-            {ticket.outcome ? <p className="muted">Outcome: {ticket.outcome}</p> : null}
-            {ticket.resolution_note ? (
-              <p className="muted">Resolution note: {ticket.resolution_note}</p>
-            ) : null}
-            <p>
-              <Link href="/tickets">View tickets</Link>
-            </p>
-          </div>
-        ) : (
-          <p className="muted">No linked ticket.</p>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="card-head"><h2>Staff actions</h2><span className="role-badge">{profile?.role || 'Staff'}</span></div>
-        {!canReview ? (
-          <p className="muted">Viewer accounts are read-only.</p>
-        ) : (
-          <div className="stack">
-            {hasOverride ? (
-              <div className="stack">
-                <h3>Recorded overrides</h3>
-                <ul className="stack">
-                  {call.human_override.outcome ? (
-                    <li>
-                      Outcome corrected: {String(call.human_override.outcome.value ?? '—')} (was{' '}
-                      {String(call.human_override.outcome.previous ?? '—')}) — reason:{' '}
-                      {call.human_override.outcome.reason || '—'} — by:{' '}
-                      {call.human_override.outcome.by || '—'} —{' '}
-                      {formatIst(call.human_override.outcome.at)}
-                    </li>
-                  ) : null}
-                  {call.human_override.transfer_answered ? (
-                    <li>
-                      Transfer answered:{' '}
-                      {overrideTransferLabel(call.human_override.transfer_answered.value)} (was{' '}
-                      {overrideTransferLabel(call.human_override.transfer_answered.previous)}) —
-                      reason: {call.human_override.transfer_answered.reason || '—'} — by:{' '}
-                      {call.human_override.transfer_answered.by || '—'} —{' '}
-                      {formatIst(call.human_override.transfer_answered.at)}
-                    </li>
-                  ) : null}
-                </ul>
-              </div>
-            ) : null}
-
-            <form className="stack" onSubmit={handleOutcomeSubmit}>
-              <div className="field">
-                <label className="label" htmlFor="call-outcome-select">
-                  Correct outcome
-                </label>
-                <select
-                  id="call-outcome-select"
-                  className="select"
-                  value={outcomeValue}
-                  onChange={(event) => setOutcomeValue(event.target.value)}
-                >
-                  <option value="">Choose outcome</option>
-                  {CALL_OUTCOMES.map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label className="label" htmlFor="call-outcome-reason">
-                  Reason (optional)
-                </label>
-                <input
-                  id="call-outcome-reason"
-                  type="text"
-                  className="input"
-                  maxLength={500}
-                  value={outcomeReason}
-                  onChange={(event) => setOutcomeReason(event.target.value)}
-                />
-              </div>
-              <div className="row">
-                <button type="submit" className="btn btn-primary" disabled={savingAction !== null}>
-                  Save outcome
-                </button>
-              </div>
-            </form>
-
             <div className="stack">
-              <p className="label">Transfer answered?</p>
-              {call.transferred ? (
+              <div>
+                <h3 className="side-card__title">Quoted by agent</h3>
+                <p className="mt-1">
+                  {call.quoted_items && String(call.quoted_items).trim()
+                    ? call.quoted_items
+                    : 'No quoted items recorded.'}
+                </p>
+                <p className="muted small mt-1">
+                  Catalog version in force: {call.catalog_version ?? '—'}
+                </p>
+              </div>
+              <hr className="divider" />
+              <div>
+                <h3 className="side-card__title">Published list (current confirmed catalog)</h3>
+                <div className="row mt-2">
+                  <span
+                    className={`pill ${
+                      summary.status === 'match'
+                        ? 'pill-resolved'
+                        : summary.status === 'mismatch'
+                          ? 'pill-urgent'
+                          : 'pill-cold'
+                    }`}
+                  >
+                    {summary.status === 'match'
+                      ? 'Match'
+                      : summary.status === 'mismatch'
+                        ? 'Mismatch'
+                        : 'No quote'}
+                  </span>
+                  {summary.reviewFlagged ? (
+                    <span className="pill pill-warm">quoted_mismatch flagged</span>
+                  ) : null}
+                </div>
+                {summary.reason ? (
+                  <p className="muted small mt-2">
+                    {summary.reason === 'quoted_amount_not_published'
+                      ? 'Quoted amount is not on the published list.'
+                      : summary.reason === 'quoted_item_unconfirmed_or_unitless'
+                        ? 'Quoted item is unconfirmed or has no unit.'
+                        : summary.reason}
+                  </p>
+                ) : null}
+                {summary.rows.length === 0 ? (
+                  <p className="muted small mt-2">No matching published catalog rows.</p>
+                ) : (
+                  <ul className="stack mt-2">
+                    {summary.rows.map((row) => (
+                      <li key={row.id || `${row.brand}-${row.series}`}>
+                        <div className="small">
+                          {row.brand} {row.series || ''} —{' '}
+                          {row.price !== null && row.price !== undefined
+                            ? `₹${row.price}`
+                            : '—'}{' '}
+                          {row.price_unit || '(no unit)'}{' '}
+                          {row.price_approx ? '(approx)' : ''}
+                        </div>
+                        <div className="row mt-1">
+                          <span className="pill">
+                            {row.needs_confirmation !== false ? 'Unconfirmed' : 'Confirmed'}
+                          </span>
+                          {!row.price_unit ? (
+                            <span className="pill pill-warm">Unit missing</span>
+                          ) : null}
+                          {row.active === false ? (
+                            <span className="pill pill-cold">Inactive</span>
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="muted small mt-2">
+                  Compared with the current confirmed catalog rows. This call recorded
+                  catalog_version{' '}
+                  {summary.callCatalogVersion !== null ? summary.callCatalogVersion : '—'} (call
+                  catalog_version {call.catalog_version ?? '—'}). No auto-correction is applied.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className="card side-card" aria-labelledby="call-ticket-title">
+            <div className="side-card__head">
+              <h2 className="side-card__title" id="call-ticket-title">
+                Linked ticket
+              </h2>
+            </div>
+            {ticket ? (
+              <div className="stack">
+                <div className="row row--between">
+                  <strong>T-{String(ticket.number).padStart(4, '0')}</strong>
+                  <div className="row">
+                    {ticket.type ? <span className="pill">{ticket.type}</span> : null}
+                    {ticket.priority ? (
+                      <span className={`pill pill-${ticket.priority}`}>{ticket.priority}</span>
+                    ) : null}
+                    {ticket.status ? (
+                      <span className={`pill pill-${ticket.status}`}>
+                        {ticket.status}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <p className="small">{ticket.summary || '—'}</p>
+                {ticket.outcome ? (
+                  <p className="muted small">Outcome: {ticket.outcome}</p>
+                ) : null}
+                {ticket.resolution_note ? (
+                  <p className="muted small">Resolution note: {ticket.resolution_note}</p>
+                ) : null}
+                <p>
+                  <Link className="card__link" href="/tickets">
+                    View tickets <Icon name="arrow-right" size={13} />
+                  </Link>
+                </p>
+              </div>
+            ) : (
+              <p className="muted small">No linked ticket.</p>
+            )}
+          </section>
+
+          <section className="card side-card" aria-labelledby="call-actions-title">
+            <div className="side-card__head">
+              <h2 className="side-card__title" id="call-actions-title">
+                Staff actions
+              </h2>
+              <span className="role-badge">{profile?.role || 'Staff'}</span>
+            </div>
+            {!canReview ? (
+              <p className="muted small">Viewer accounts are read-only.</p>
+            ) : (
+              <div className="stack">
+                {hasOverride ? (
+                  <div className="stack">
+                    <h3 className="side-card__title">Recorded overrides</h3>
+                    <ul className="stack small">
+                      {call.human_override.outcome ? (
+                        <li>
+                          Outcome corrected:{' '}
+                          {String(call.human_override.outcome.value ?? '—')} (was{' '}
+                          {String(call.human_override.outcome.previous ?? '—')}) — reason:{' '}
+                          {call.human_override.outcome.reason || '—'} — by:{' '}
+                          {call.human_override.outcome.by || '—'} —{' '}
+                          {formatIst(call.human_override.outcome.at)}
+                        </li>
+                      ) : null}
+                      {call.human_override.transfer_answered ? (
+                        <li>
+                          Transfer answered:{' '}
+                          {overrideTransferLabel(call.human_override.transfer_answered.value)} (was{' '}
+                          {overrideTransferLabel(call.human_override.transfer_answered.previous)}) —
+                          reason: {call.human_override.transfer_answered.reason || '—'} — by:{' '}
+                          {call.human_override.transfer_answered.by || '—'} —{' '}
+                          {formatIst(call.human_override.transfer_answered.at)}
+                        </li>
+                      ) : null}
+                    </ul>
+                  </div>
+                ) : null}
+
+                <form className="stack" onSubmit={handleOutcomeSubmit}>
+                  <div className="field">
+                    <label className="label" htmlFor="call-outcome-select">
+                      Correct outcome
+                    </label>
+                    <select
+                      id="call-outcome-select"
+                      className="select"
+                      value={outcomeValue}
+                      onChange={(event) => setOutcomeValue(event.target.value)}
+                    >
+                      <option value="">Choose outcome</option>
+                      {CALL_OUTCOMES.map((value) => (
+                        <option key={value} value={value}>
+                          {value}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label" htmlFor="call-outcome-reason">
+                      Reason (optional)
+                    </label>
+                    <input
+                      id="call-outcome-reason"
+                      type="text"
+                      className="input"
+                      maxLength={500}
+                      value={outcomeReason}
+                      onChange={(event) => setOutcomeReason(event.target.value)}
+                    />
+                  </div>
+                  <div className="row">
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={savingAction !== null}
+                    >
+                      Save outcome
+                    </button>
+                  </div>
+                </form>
+
+                <div className="stack">
+                  <p className="label">Transfer answered?</p>
+                  {call.transferred ? (
+                    <div className="row">
+                      <button
+                        type="button"
+                        className={
+                          call.transfer_answered === true ? 'btn btn-primary btn--sm' : 'btn btn--sm'
+                        }
+                        aria-pressed={call.transfer_answered === true}
+                        disabled={savingAction !== null}
+                        onClick={() =>
+                          runAction(
+                            {
+                              call_id: call.id,
+                              action: 'transfer_answered',
+                              transfer_answered: true,
+                            },
+                            'transfer',
+                          )
+                        }
+                      >
+                        Yes
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          call.transfer_answered === false ? 'btn btn-primary btn--sm' : 'btn btn--sm'
+                        }
+                        aria-pressed={call.transfer_answered === false}
+                        disabled={savingAction !== null}
+                        onClick={() =>
+                          runAction(
+                            {
+                              call_id: call.id,
+                              action: 'transfer_answered',
+                              transfer_answered: false,
+                            },
+                            'transfer',
+                          )
+                        }
+                      >
+                        No
+                      </button>
+                      <span className="muted small">
+                        Current:{' '}
+                        {call.transfer_answered === true
+                          ? 'Yes'
+                          : call.transfer_answered === false
+                            ? 'No'
+                            : 'Unknown'}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="muted small">Not a transferred call.</p>
+                  )}
+                </div>
+
                 <div className="row">
                   <button
                     type="button"
-                    className="btn"
-                    aria-pressed={call.transfer_answered === true}
+                    className="btn btn--sm"
+                    aria-pressed={Boolean(call.starred_for_archive)}
                     disabled={savingAction !== null}
                     onClick={() =>
                       runAction(
                         {
                           call_id: call.id,
-                          action: 'transfer_answered',
-                          transfer_answered: true,
+                          action: call.starred_for_archive ? 'unstar' : 'star',
                         },
-                        'transfer',
+                        'star',
                       )
                     }
                   >
-                    Yes
+                    <Icon name="star" size={14} />{' '}
+                    {call.starred_for_archive ? 'Remove star' : 'Star for archive'}
                   </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    aria-pressed={call.transfer_answered === false}
-                    disabled={savingAction !== null}
-                    onClick={() =>
-                      runAction(
-                        {
-                          call_id: call.id,
-                          action: 'transfer_answered',
-                          transfer_answered: false,
-                        },
-                        'transfer',
-                      )
-                    }
-                  >
-                    No
-                  </button>
-                  <span className="muted">
-                    Current:{' '}
-                    {call.transfer_answered === true
-                      ? 'Yes'
-                      : call.transfer_answered === false
-                        ? 'No'
-                        : 'Unknown'}
-                  </span>
                 </div>
-              ) : (
-                <p className="muted">Not a transferred call.</p>
-              )}
-            </div>
 
-            <div className="row">
-              <button
-                type="button"
-                className="btn"
-                aria-pressed={Boolean(call.starred_for_archive)}
-                disabled={savingAction !== null}
-                onClick={() =>
-                  runAction(
-                    {
-                      call_id: call.id,
-                      action: call.starred_for_archive ? 'unstar' : 'star',
-                    },
-                    'star',
-                  )
-                }
-              >
-                {call.starred_for_archive ? 'Remove star' : 'Star for archive'}
-              </button>
-            </div>
-
-            {notice ? (
-              <p className="notice notice-ok" role="status">
-                {notice}
-              </p>
-            ) : null}
-            {actionError ? (
-              <p className="notice notice-error" role="alert">
-                {actionError}
-              </p>
-            ) : null}
-          </div>
-        )}
-      </section>
+                {notice ? (
+                  <p className="notice notice-ok" role="status">
+                    {notice}
+                  </p>
+                ) : null}
+                {actionError ? (
+                  <p className="notice notice-error" role="alert">
+                    {actionError}
+                  </p>
+                ) : null}
+              </div>
+            )}
+          </section>
         </aside>
       </div>
     </main>

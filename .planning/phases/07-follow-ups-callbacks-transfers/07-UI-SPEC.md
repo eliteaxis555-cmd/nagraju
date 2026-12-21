@@ -1,4 +1,4 @@
-# Phase 7 UI Specification Extension — Follow-ups, Callbacks & Transfers
+﻿# Phase 7 UI Specification Extension â€” Follow-ups, Callbacks & Transfers
 
 **Scope:** Phase 7 extends the existing static Next.js dashboard with the Follow-ups work screen
 (UI-06, FOLLOW-01/02/04/05/06) and admin/manager transfer gate controls. It extends the live
@@ -98,11 +98,11 @@ on UI hiding for security.
   let automatic callbacks run only when the gate is complete." Show "Times shown in IST".
 - **Automatic callbacks notice** (all active roles, `.notice` / `.notice-warn`):
   - Gate closed (auto off, or callback hours/days/attempts/gap/horizon incomplete): explicit
-    notice "Automatic callbacks are off — every callback is a manual staff task. The agent
+    notice "Automatic callbacks are off â€” every callback is a manual staff task. The agent
     promises no time and nobody is dialled automatically." Show which gate fields are missing
     by name only (e.g. `callback_start`, `callback_end`, `callback_days`,
     `callback_max_attempts`, `callback_gap_minutes`, `callback_max_days_ahead`).
-  - Gate open: "Automatic callbacks are on — callbacks are dialled only inside the callback
+  - Gate open: "Automatic callbacks are on â€” callbacks are dialled only inside the callback
     window, at least 5 minutes ahead and within the configured horizon; do-not-call, wallet
     and open-call checks still apply." Show configured window summary in IST when present.
   - Admin/manager see a link to `/settings` "Callback rules are managed in Settings"; for
@@ -125,13 +125,13 @@ on UI hiding for security.
 - Each row/card (`.queue-card` or `.table-wrap` table, responsive to cards on mobile) shows:
   - Kind label and status pill (text label always present, not color-only), e.g. `Scheduled`,
     `Dialing`, `Done`, `Missed`, `Needs review`, `Superseded`, `Cancelled`.
-  - Mode: effective mode label from `effectiveModeLabel(row, settings)` — `Manual` when
+  - Mode: effective mode label from `effectiveModeLabel(row, settings)` â€” `Manual` when
     `mode !== 'auto'` or the automatic gate is closed, otherwise `Auto`. When a row is `auto`
     but the gate is currently closed, show `Manual (auto off)` so staff never believe an
     automatic call will happen.
   - Requested time: `due_at` formatted IST (with an "Overdue" pill when open and past due), or
     "No time set" when null. If `adjusted` is true show "Adjusted" pill plus original
-    `requested_due_at` IST when present ("Requested for …"). `requested_text` is always shown
+    `requested_due_at` IST when present ("Requested for â€¦"). `requested_text` is always shown
     verbatim when present, labelled "Caller asked for" / "Requested".
   - Attempts (`attempts`), assignee full name or "Unassigned" (from `profiles`), note when
     present, contact link (`/contacts?id=<contact_id>`) with contact name and phone from
@@ -149,7 +149,7 @@ history.
 - **Call now**: confirmation checkbox/prompt "Place an outbound callback call now?" then
   `invokeDashboardFunction(client, 'followups-call', { followup_id, action: 'call_now' })`.
   On `provider_not_configured` show honestly "Calling is not configured or the provider is not
-  ready — no call was placed." On `contact_not_callable` show "This contact cannot be called
+  ready â€” no call was placed." On `contact_not_callable` show "This contact cannot be called
   (do-not-call/blocked)." On `followup_dialing` show "This follow-up is already dialing."
 - **Snooze**: number input in minutes (1..1440, default quick options 15/30/60) validated by
   `validateSnoozeMinutes`; invokes `followups-update` with
@@ -192,8 +192,8 @@ history.
   validates; disables while saving; shows inline `role="alert"` errors and `role="status"`
   success; reloads settings via RLS.
 - Fields: `transfer_enabled` checkbox (default off; note enabling requires destination number,
-  transfer start/end times and at least one day — server re-validates); destination number
-  (E.164, e.g. `+91…`); transfer start/end time inputs (`HH:MM`, IST); transfer days Sun..Sat
+  transfer start/end times and at least one day â€” server re-validates); destination number
+  (E.164, e.g. `+91â€¦`); transfer start/end time inputs (`HH:MM`, IST); transfer days Sun..Sat
   checkboxes (0..6); `large_order_rule_confirmed` checkbox (default false; gates large or
   contractor order transfers per the transfer table). Copy states: transfers stay off until the
   client supplies destination and hours; hook-off transfers use one fixed destination and the

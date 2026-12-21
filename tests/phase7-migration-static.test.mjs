@@ -510,6 +510,12 @@ test('3. migration 016 helpers and triggers are pinned SECURITY DEFINER with ser
     'callback_max_attempts is not null',
     'callback_gap_minutes is not null',
     'callback_max_days_ahead is not null',
+    'from unnest(s.callback_days) as d(day_value)',
+    'd.day_value < 0',
+    'd.day_value > 6',
+    's.callback_max_attempts between 1 and 10',
+    's.callback_gap_minutes between 1 and 1440',
+    's.callback_max_days_ahead between 1 and 60',
   ]) {
     assert.ok(cbGate.includes(needle), `callback_auto_gate_open must check ${needle}`);
   }
@@ -523,6 +529,10 @@ test('3. migration 016 helpers and triggers are pinned SECURITY DEFINER with ser
     'transfer_end is not null',
     'transfer_days is not null',
     'cardinality(s.transfer_days) > 0',
+    's.transfer_start <> s.transfer_end',
+    'from unnest(s.transfer_days) as d(day_value)',
+    'd.day_value < 0',
+    'd.day_value > 6',
   ]) {
     assert.ok(trGate.includes(needle), `transfer_gate_open must check ${needle}`);
   }
@@ -550,6 +560,19 @@ test('3. migration 016 helpers and triggers are pinned SECURITY DEFINER with ser
   assert.ok(guard.includes("btrim(new.transfer_number) = ''"));
   assert.ok(guard.includes('cardinality(new.callback_days) = 0'));
   assert.ok(guard.includes('cardinality(new.transfer_days) = 0'));
+  for (const needle of [
+    'from unnest(new.callback_days) as d(day_value)',
+    'new.callback_max_attempts < 1',
+    'new.callback_max_attempts > 10',
+    'new.callback_gap_minutes < 1',
+    'new.callback_gap_minutes > 1440',
+    'new.callback_max_days_ahead < 1',
+    'new.callback_max_days_ahead > 60',
+    'new.transfer_start = new.transfer_end',
+    'from unnest(new.transfer_days) as d(day_value)',
+  ]) {
+    assert.ok(guard.includes(needle), `settings_gate_guard must check ${needle}`);
+  }
 
   const autoMode = fnBody(migration, 'followup_auto_mode');
   assert.ok(autoMode.includes("new.kind = 'callback'"));
@@ -631,6 +654,7 @@ test('4. manual follow-up RPCs enforce roles, allowlists, validation, supersede,
     "btrim(v_transfer_number) = ''",
     'v_transfer_start is null',
     'v_transfer_end is null',
+    'v_transfer_start = v_transfer_end',
     'v_transfer_days is null',
     'cardinality(v_transfer_days) = 0',
   ]) {
@@ -739,6 +763,9 @@ test('4. manual follow-up RPCs enforce roles, allowlists, validation, supersede,
   assert.ok(updateFollowup.includes("v_old.status::text = 'dialing'"));
   assert.ok(updateFollowup.includes("v_old.status::text = 'done'"));
   assert.ok(updateFollowup.includes('if v_old.status::text = \'done\' then'));
+  assert.ok(updateFollowup.includes("v_old.kind = 'callback'"));
+  assert.ok(updateFollowup.includes("f2.status in ('scheduled', 'dialing', 'needs_review')"));
+  assert.ok(updateFollowup.includes('exception when unique_violation then'));
   assert.ok(updateFollowup.includes('changed\', false'));
   assert.ok(updateFollowup.includes('v_minutes < 1 or v_minutes > 1440'));
   assert.ok(updateFollowup.includes('pg_catalog.now() + make_interval(mins => v_minutes)'));
@@ -788,6 +815,9 @@ test('4. manual follow-up RPCs enforce roles, allowlists, validation, supersede,
   assert.ok(claimFollowup.includes('for update'));
   assert.ok(claimFollowup.includes("raise exception 'followup_dialing'"));
   assert.ok(claimFollowup.includes("v_old.status::text not in ('scheduled', 'needs_review', 'missed')"));
+  assert.ok(claimFollowup.includes("v_old.kind = 'callback'"));
+  assert.ok(claimFollowup.includes("f2.status in ('scheduled', 'dialing', 'needs_review')"));
+  assert.ok(claimFollowup.includes('exception when unique_violation then'));
   assert.ok(claimFollowup.includes("raise exception 'contact_not_callable'"));
   assert.ok(claimFollowup.includes('coalesce(v_contact.do_not_call, false) is true'));
   assert.ok(claimFollowup.includes('coalesce(v_contact.blocked, false) is true'));
@@ -960,6 +990,9 @@ test('5. automatic callback, result and transfer-enrichment RPCs and caller_cont
   for (const needle of [
     "v_error !~ '^[a-z0-9_]{1,64}$'",
     'followup_not_found',
+    "v_f.status::text not in ('scheduled', 'dialing')",
+    "v_f.kind = 'callback'",
+    "f2.status in ('scheduled', 'dialing', 'needs_review')",
     "v_f.mode = 'auto'",
     'public.callback_auto_gate_open() is true',
     'coalesce(v_f.attempts, 0) < coalesce(v_settings.callback_max_attempts, 1)',
@@ -1000,6 +1033,7 @@ test('5. automatic callback, result and transfer-enrichment RPCs and caller_cont
     'v_attempt_id is null or length(v_attempt_id) > 200',
     "v_error !~ '^[a-z0-9_]{1,64}$'",
     'followup_not_found',
+    "v_f.status::text <> 'dialing'",
     'last_attempt_id = v_attempt_id',
     'last_attempt_at = pg_catalog.now()',
     'last_error_code = null',
@@ -1041,6 +1075,7 @@ test('5. automatic callback, result and transfer-enrichment RPCs and caller_cont
     'if p_connected is null then',
     'followup_not_found',
     "v_old.status::text in ('done', 'cancelled', 'superseded')",
+    "v_old.status::text = 'missed'",
     "raise exception 'invalid_followup_state'",
     "'info_given', 'ticket_created', 'callback_requested', 'visit_planned'",
     "'transferred', 'message_taken', 'abandoned', 'spam', 'other'",
@@ -1428,6 +1463,9 @@ test('9. verification SQL proves every Phase 7 function, trigger, grant, gate, i
     'execute denied to anon and authenticated',
     'settings_gate_guard rejects incomplete callback enable with callback_gate_incomplete',
     'settings_gate_guard rejects incomplete transfer enable with transfer_gate_incomplete',
+    'settings_gate_guard rejects out-of-range callback policy values with callback_gate_incomplete',
+    'settings_gate_guard rejects out-of-range transfer days and start=end with transfer_gate_incomplete',
+    'update_transfer_settings rejects transfer start equal end with invalid_payload',
     'settings_gate_guard accepts complete callback enable and gate opens',
     'settings_gate_guard rejects clearing callback field while enabled',
     'settings_gate_guard accepts complete transfer enable and gate opens',
@@ -1510,6 +1548,9 @@ test('9. verification SQL proves every Phase 7 function, trigger, grant, gate, i
     'record_callback_result manual not-connected path sets scheduled, needs_review true and not_connected',
     'record_callback_result auto not-connected retry schedules with explicit retry due_at and auto_prepared_at',
     'record_callback_result auto not-connected exhaustion marks missed with callback_missed notification and unchanged result_outcome',
+    'update_followup and claim_followup_call_now reject missed callback conflict as invalid_followup_state',
+    'record_callback_dispatch rejects non-dialing terminal rows without mutating or notifying',
+    'record_callback_result and retry_or_miss_callback reject missed rows without duplicate callback_missed notification',
     'apply_transfer_enrichment validates status, source, answered and rejects non-transferred call',
     'apply_transfer_enrichment raises call_not_found for missing call',
     'apply_transfer_enrichment updates call fields and audits transfer_enrichment without PII',

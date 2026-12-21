@@ -1309,6 +1309,11 @@ test('17. call_now dispatch record failure on provider success returns 500 and n
       expected: { status: 404, error: 'followup_not_found' },
     },
     {
+      label: 'dispatch mapped invalid_followup_state after row closed',
+      override: () => ({ ok: false, error: 'invalid_followup_state' }),
+      expected: { status: 409, error: 'invalid_followup_state' },
+    },
+    {
       label: 'dispatch throws',
       override: () => new Error(`dispatch boom ${RAW_DB_TEXT}`),
       expected: { status: 500, error: 'internal_error' },
@@ -1561,6 +1566,27 @@ test('23. record_result maps store failures and invalid responses safely', async
     assertNoLeak(text);
     assert.equal(bundle.outboundCalls.length, 0);
   }
+
+  // Not-connected result capture on a missed row is rejected cleanly (no
+  // duplicate callback_missed notification) and maps to 409.
+  const missedBundle = createHandlers({
+    storeHandlers: {
+      recordCallbackResult: () => ({ ok: false, error: 'invalid_followup_state' }),
+    },
+  });
+  const missedResponse = await missedBundle.callHandler(
+    makeRequest({
+      body: {
+        followup_id: FOLLOWUP_ID,
+        action: 'record_result',
+        connected: false,
+      },
+    }),
+  );
+  const missedParsed = await readJson(missedResponse);
+  assert.equal(missedResponse.status, 409);
+  assert.deepEqual(missedParsed.body, { ok: false, error: 'invalid_followup_state' });
+  assert.equal(missedBundle.storeCalls.filter((call) => call.method === 'recordCallbackResult').length, 1);
 });
 
 // ---------------------------------------------------------------------------

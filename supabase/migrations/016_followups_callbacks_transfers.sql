@@ -259,7 +259,9 @@ grant select on table public.v_transfer_settings_admin to authenticated;
 -- ----------------------------------------------------------------------------
 
 -- callback_auto_gate_open(): true only when automatic callbacks are enabled
--- and every callback policy field is present (never invents defaults).
+-- and every callback policy field is present and within the shared bounds
+-- (attempts 1..10, gap 1..1440, max days ahead 1..60, days 0..6; never invents
+-- defaults).
 create or replace function public.callback_auto_gate_open()
 returns boolean
 language sql
@@ -276,9 +278,19 @@ as $$
       and s.callback_end is not null
       and s.callback_days is not null
       and cardinality(s.callback_days) > 0
+      and not exists (
+        select 1
+          from unnest(s.callback_days) as d(day_value)
+         where d.day_value is null
+            or d.day_value < 0
+            or d.day_value > 6
+      )
       and s.callback_max_attempts is not null
+      and s.callback_max_attempts between 1 and 10
       and s.callback_gap_minutes is not null
+      and s.callback_gap_minutes between 1 and 1440
       and s.callback_max_days_ahead is not null
+      and s.callback_max_days_ahead between 1 and 60
   );
 $$;
 
@@ -286,7 +298,8 @@ revoke all on function public.callback_auto_gate_open() from public, anon, authe
 grant execute on function public.callback_auto_gate_open() to service_role;
 
 -- transfer_gate_open(): true only when transfers are enabled with a trimmed
--- non-empty destination number, start/end times and at least one day.
+-- non-empty destination number, valid non-equal start/end times and at least
+-- one day (all days 0..6).
 create or replace function public.transfer_gate_open()
 returns boolean
 language sql
@@ -303,8 +316,16 @@ as $$
       and btrim(s.transfer_number) <> ''
       and s.transfer_start is not null
       and s.transfer_end is not null
+      and s.transfer_start <> s.transfer_end
       and s.transfer_days is not null
       and cardinality(s.transfer_days) > 0
+      and not exists (
+        select 1
+          from unnest(s.transfer_days) as d(day_value)
+         where d.day_value is null
+            or d.day_value < 0
+            or d.day_value > 6
+      )
   );
 $$;
 
@@ -379,9 +400,22 @@ begin
        or new.callback_end is null
        or new.callback_days is null
        or cardinality(new.callback_days) = 0
+       or exists (
+         select 1
+           from unnest(new.callback_days) as d(day_value)
+          where d.day_value is null
+             or d.day_value < 0
+             or d.day_value > 6
+       )
        or new.callback_max_attempts is null
+       or new.callback_max_attempts < 1
+       or new.callback_max_attempts > 10
        or new.callback_gap_minutes is null
-       or new.callback_max_days_ahead is null then
+       or new.callback_gap_minutes < 1
+       or new.callback_gap_minutes > 1440
+       or new.callback_max_days_ahead is null
+       or new.callback_max_days_ahead < 1
+       or new.callback_max_days_ahead > 60 then
       raise exception 'callback_gate_incomplete';
     end if;
   end if;
@@ -391,8 +425,16 @@ begin
        or btrim(new.transfer_number) = ''
        or new.transfer_start is null
        or new.transfer_end is null
+       or new.transfer_start = new.transfer_end
        or new.transfer_days is null
-       or cardinality(new.transfer_days) = 0 then
+       or cardinality(new.transfer_days) = 0
+       or exists (
+         select 1
+           from unnest(new.transfer_days) as d(day_value)
+          where d.day_value is null
+             or d.day_value < 0
+             or d.day_value > 6
+       ) then
       raise exception 'transfer_gate_incomplete';
     end if;
   end if;
@@ -655,12 +697,14 @@ begin
     v_large_order := v_bool;
   end if;
 
-  -- Enabling transfers requires a complete effective gate.
+  -- Enabling transfers requires a complete effective gate (start must differ
+  -- from end so the window is never empty).
   if v_transfer_enabled is true then
     if v_transfer_number is null
        or btrim(v_transfer_number) = ''
        or v_transfer_start is null
        or v_transfer_end is null
+       or v_transfer_start = v_transfer_end
        or v_transfer_days is null
        or cardinality(v_transfer_days) = 0 then
       raise exception 'invalid_payload';
@@ -1166,6 +1210,21 @@ begin
     end if;
   end if;
 
+  -- CR-01: reactivating a callback to scheduled must not collide with the
+  -- contact's existing open callback (one_open_callback partial unique index).
+  if v_action in ('snooze', 'set_time')
+     and v_old.kind = 'callback'
+     and exists (
+       select 1
+         from public.followups f2
+        where f2.id <> p_followup_id
+          and f2.contact_id = v_old.contact_id
+          and f2.kind = 'callback'
+          and f2.status in ('scheduled', 'dialing', 'needs_review')
+     ) then
+    raise exception 'invalid_followup_state';
+  end if;
+
   if v_action = 'snooze' then
     v_new_due_at := pg_catalog.now() + make_interval(mins => v_minutes);
     if v_old.status::text = 'scheduled'
@@ -1181,16 +1240,20 @@ begin
         'followup', v_fu_old
       );
     end if;
-    update public.followups f
-       set due_at = v_new_due_at,
-           status = 'scheduled',
-           needs_review = false,
-           adjusted = false,
-           requested_due_at = v_new_due_at,
-           auto_prepared_at = null,
-           updated_at = pg_catalog.now()
-     where f.id = p_followup_id
-    returning * into v_new;
+    begin
+      update public.followups f
+         set due_at = v_new_due_at,
+             status = 'scheduled',
+             needs_review = false,
+             adjusted = false,
+             requested_due_at = v_new_due_at,
+             auto_prepared_at = null,
+             updated_at = pg_catalog.now()
+       where f.id = p_followup_id
+      returning * into v_new;
+    exception when unique_violation then
+      raise exception 'invalid_followup_state';
+    end;
     v_audit_action := 'followup_snooze';
   elsif v_action = 'set_time' then
     if v_old.status::text = 'scheduled'
@@ -1206,16 +1269,20 @@ begin
         'followup', v_fu_old
       );
     end if;
-    update public.followups f
-       set due_at = v_due_at,
-           status = 'scheduled',
-           needs_review = false,
-           adjusted = false,
-           requested_due_at = v_due_at,
-           auto_prepared_at = null,
-           updated_at = pg_catalog.now()
-     where f.id = p_followup_id
-    returning * into v_new;
+    begin
+      update public.followups f
+         set due_at = v_due_at,
+             status = 'scheduled',
+             needs_review = false,
+             adjusted = false,
+             requested_due_at = v_due_at,
+             auto_prepared_at = null,
+             updated_at = pg_catalog.now()
+       where f.id = p_followup_id
+      returning * into v_new;
+    exception when unique_violation then
+      raise exception 'invalid_followup_state';
+    end;
     v_audit_action := 'followup_set_time';
   elsif v_action = 'reassign' then
     if v_old.assigned_to is not distinct from v_assigned_to then
@@ -1376,6 +1443,20 @@ begin
     raise exception 'invalid_followup_state';
   end if;
 
+  -- CR-01: claiming a missed callback into dialing must not collide with the
+  -- contact's existing open callback (one_open_callback partial unique index).
+  if v_old.kind = 'callback'
+     and exists (
+       select 1
+         from public.followups f2
+        where f2.id <> p_followup_id
+          and f2.contact_id = v_old.contact_id
+          and f2.kind = 'callback'
+          and f2.status in ('scheduled', 'dialing', 'needs_review')
+     ) then
+    raise exception 'invalid_followup_state';
+  end if;
+
   if coalesce(v_contact.do_not_call, false) is true
      or coalesce(v_contact.blocked, false) is true then
     raise exception 'contact_not_callable';
@@ -1389,14 +1470,18 @@ begin
     raise exception 'phone_required';
   end if;
 
-  update public.followups f
-     set status = 'dialing',
-         attempts = coalesce(f.attempts, 0) + 1,
-         updated_at = pg_catalog.now(),
-         assigned_to = coalesce(f.assigned_to, p_actor),
-         last_error_code = null
-   where f.id = p_followup_id
-  returning * into v_new;
+  begin
+    update public.followups f
+       set status = 'dialing',
+           attempts = coalesce(f.attempts, 0) + 1,
+           updated_at = pg_catalog.now(),
+           assigned_to = coalesce(f.assigned_to, p_actor),
+           last_error_code = null
+     where f.id = p_followup_id
+    returning * into v_new;
+  exception when unique_violation then
+    raise exception 'invalid_followup_state';
+  end;
 
   v_attempt_number := coalesce(v_new.attempts, 0);
 
@@ -1834,6 +1919,26 @@ begin
     raise exception 'followup_not_found' using errcode = 'P0002';
   end if;
 
+  -- CR-02: only an open scheduled/dialing callback may be retried or marked
+  -- missed; terminal/closed/missed rows must never be resurrected.
+  if v_f.status::text not in ('scheduled', 'dialing') then
+    raise exception 'invalid_followup_state';
+  end if;
+
+  -- CR-01: transitioning a callback back to scheduled must not collide with
+  -- another open callback for the same contact.
+  if v_f.kind = 'callback'
+     and exists (
+       select 1
+         from public.followups f2
+        where f2.id <> p_followup_id
+          and f2.contact_id = v_f.contact_id
+          and f2.kind = 'callback'
+          and f2.status in ('scheduled', 'dialing', 'needs_review')
+     ) then
+    raise exception 'invalid_followup_state';
+  end if;
+
   select *
     into v_settings
     from public.settings s
@@ -1957,6 +2062,12 @@ begin
     raise exception 'followup_not_found' using errcode = 'P0002';
   end if;
 
+  -- CR-02: dispatch results apply only to a row currently dialing; terminal or
+  -- closed rows are left untouched.
+  if v_f.status::text <> 'dialing' then
+    raise exception 'invalid_followup_state';
+  end if;
+
   if p_ok is true then
     update public.followups f
        set last_attempt_id = v_attempt_id,
@@ -2058,6 +2169,12 @@ begin
   end if;
 
   if v_old.status::text in ('done', 'cancelled', 'superseded') then
+    raise exception 'invalid_followup_state';
+  end if;
+
+  -- CR-02: a missed callback is not retried through result capture; rejecting
+  -- it avoids resurrecting the row or duplicating callback_missed notices.
+  if v_old.status::text = 'missed' then
     raise exception 'invalid_followup_state';
   end if;
 

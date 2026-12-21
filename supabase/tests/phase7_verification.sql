@@ -886,6 +886,142 @@ end
 $$;
 
 -- ----------------------------------------------------------------------------
+-- 3b. WR-03: SQL gate helpers and settings_gate_guard mirror the TS bounds
+--     (attempts 1..10, gap 1..1440, max_days_ahead 1..60, callback/transfer
+--     days 0..6, transfer start != end).
+-- Expected output: PASS notices for out-of-range callback policy rejection,
+-- out-of-range transfer days/start=end rejection and update_transfer_settings
+-- start=end rejection.
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  v_admin uuid := '00000000-0000-4000-8000-000000000701';
+  v_raised boolean;
+  v_err text;
+  v_sql text;
+  v_count int;
+begin
+  perform pg_catalog.set_config('app.actor_id', '', true);
+
+  -- Complete callback policy enabled, then try out-of-range values.
+  execute $q$update public.settings
+    set callback_start = '09:00',
+        callback_end = '10:00',
+        callback_days = array[1],
+        callback_max_attempts = 3,
+        callback_gap_minutes = 15,
+        callback_max_days_ahead = 7,
+        callback_auto_enabled = true
+    where id = 1$q$;
+
+  foreach v_sql in array array[
+    $q$update public.settings set callback_max_attempts = 0 where id = 1$q$,
+    $q$update public.settings set callback_max_attempts = 11 where id = 1$q$,
+    $q$update public.settings set callback_gap_minutes = 0 where id = 1$q$,
+    $q$update public.settings set callback_gap_minutes = 1441 where id = 1$q$,
+    $q$update public.settings set callback_max_days_ahead = 0 where id = 1$q$,
+    $q$update public.settings set callback_max_days_ahead = 61 where id = 1$q$,
+    $q$update public.settings set callback_days = array[7] where id = 1$q$,
+    $q$update public.settings set callback_days = array[-1] where id = 1$q$
+  ] loop
+    v_raised := false;
+    v_err := '';
+    begin
+      execute v_sql;
+    exception when others then
+      v_raised := true;
+      v_err := sqlerrm;
+    end;
+    if not (v_raised and v_err ilike '%callback_gate_incomplete%') then
+      raise exception 'FAIL: out-of-range callback policy accepted (sql=%, raised=%, msg=%)', v_sql, v_raised, v_err;
+    end if;
+  end loop;
+
+  select count(*)::int into v_count
+    from public.settings
+   where id = 1
+     and callback_max_attempts = 3
+     and callback_gap_minutes = 15
+     and callback_max_days_ahead = 7
+     and callback_days = array[1];
+  if public.callback_auto_gate_open() is true and v_count = 1 then
+    raise notice 'PASS: settings_gate_guard rejects out-of-range callback policy values with callback_gate_incomplete';
+  else
+    raise exception 'FAIL: out-of-range callback update changed settings or closed gate (%)', v_count;
+  end if;
+
+  -- Disable callback auto and prepare complete transfer fields for guard tests.
+  execute $q$update public.settings
+    set callback_auto_enabled = false,
+        callback_start = null,
+        callback_end = null,
+        callback_days = null,
+        callback_max_attempts = null,
+        callback_gap_minutes = null,
+        callback_max_days_ahead = null,
+        transfer_enabled = false,
+        transfer_number = '+919000000099',
+        transfer_start = '09:00',
+        transfer_end = '18:00',
+        transfer_days = array[1,2,3,4,5],
+        large_order_rule_confirmed = true
+    where id = 1$q$;
+
+  foreach v_sql in array array[
+    $q$update public.settings set transfer_enabled = true, transfer_days = array[7] where id = 1$q$,
+    $q$update public.settings set transfer_enabled = true, transfer_days = array[-1] where id = 1$q$,
+    $q$update public.settings set transfer_enabled = true, transfer_start = '10:00', transfer_end = '10:00' where id = 1$q$
+  ] loop
+    v_raised := false;
+    v_err := '';
+    begin
+      execute v_sql;
+    exception when others then
+      v_raised := true;
+      v_err := sqlerrm;
+    end;
+    if not (v_raised and v_err ilike '%transfer_gate_incomplete%') then
+      raise exception 'FAIL: out-of-range transfer policy accepted (sql=%, raised=%, msg=%)', v_sql, v_raised, v_err;
+    end if;
+  end loop;
+
+  if public.transfer_gate_open() is not true then
+    raise notice 'PASS: settings_gate_guard rejects out-of-range transfer days and start=end with transfer_gate_incomplete';
+  else
+    raise exception 'FAIL: transfer gate opened after rejected enable attempts';
+  end if;
+
+  -- update_transfer_settings rejects equal start/end with invalid_payload.
+  v_raised := false;
+  v_err := '';
+  begin
+    perform public.update_transfer_settings(
+      v_admin,
+      '{"transfer_start": "10:00", "transfer_end": "10:00", "transfer_enabled": true}'::jsonb
+    );
+  exception when others then
+    v_raised := true;
+    v_err := sqlerrm;
+  end;
+  if v_raised and v_err ilike '%invalid_payload%' then
+    raise notice 'PASS: update_transfer_settings rejects transfer start equal end with invalid_payload';
+  else
+    raise exception 'FAIL: equal transfer start/end accepted (raised=%, msg=%)', v_raised, v_err;
+  end if;
+
+  -- Restore clean baseline for later sections.
+  execute $q$update public.settings
+    set transfer_number = null,
+        transfer_start = null,
+        transfer_end = null,
+        transfer_days = null,
+        large_order_rule_confirmed = false,
+        transfer_enabled = false
+    where id = 1$q$;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
 -- 4. followup_auto_mode trigger and settings_callback_gate_sync downgrade.
 -- Expected output: PASS notices for manual gate-closed insert, staff-created
 -- manual insert while gate open, source-call auto insert while gate open, and
@@ -3551,6 +3687,267 @@ begin
       '00000000-0000-4000-8000-000000000783',
       '00000000-0000-4000-8000-000000000784',
       '00000000-0000-4000-8000-000000000785'
+    )$q$;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 13b. CR-01/CR-02: open-callback conflict guards and terminal-state guards.
+-- Expected output: PASS notices for missed callback conflict rejection,
+-- closed-dialing dispatch rejection without mutation and missed-row result /
+-- retry rejection without duplicate callback_missed notification.
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  v_admin uuid := '00000000-0000-4000-8000-000000000701';
+  v_res jsonb;
+  v_count int;
+  v_raised boolean;
+  v_msg text;
+begin
+  perform pg_catalog.set_config('app.actor_id', '', true);
+
+  -- Contact 735 has no open callback after section 13 cleanup.
+  execute $q$insert into public.followups (
+      id, contact_id, kind, status, mode, phone_e164, requested_text,
+      due_at, source_call_id, attempts
+    ) values (
+      '00000000-0000-4000-8000-000000000786',
+      '00000000-0000-4000-8000-000000000735',
+      'callback', 'scheduled', 'manual', '+919000000095',
+      'Synthetic CR-01 open callback',
+      now() + interval '1 hour', null, 0
+    )$q$;
+  execute $q$insert into public.followups (
+      id, contact_id, kind, status, mode, phone_e164, requested_text,
+      source_call_id, attempts
+    ) values (
+      '00000000-0000-4000-8000-000000000787',
+      '00000000-0000-4000-8000-000000000735',
+      'callback', 'missed', 'manual', '+919000000095',
+      'Synthetic CR-01 missed callback', null, 3
+    )$q$;
+
+  -- Snooze, set_time and call now on the missed row must fail cleanly.
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.update_followup(
+      v_admin,
+      '00000000-0000-4000-8000-000000000787',
+      'snooze',
+      '{"minutes": 5}'::jsonb
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: missed snooze conflict not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.update_followup(
+      v_admin,
+      '00000000-0000-4000-8000-000000000787',
+      'set_time',
+      '{"due_at": "2026-12-22T10:00:00+05:30"}'::jsonb
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: missed set_time conflict not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.claim_followup_call_now(
+      v_admin,
+      '00000000-0000-4000-8000-000000000787'
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: missed call now conflict not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  select count(*)::int into v_count
+    from public.followups
+   where id = '00000000-0000-4000-8000-000000000787'
+     and status = 'missed'
+     and attempts = 3;
+  if v_count = 1 then
+    raise notice 'PASS: update_followup and claim_followup_call_now reject missed callback conflict as invalid_followup_state';
+  else
+    raise exception 'FAIL: missed conflict row mutated (%)', v_count;
+  end if;
+
+  -- Closing a dialing row before dispatch failure leaves it done with no
+  -- attempt fields or notification.
+  execute $q$insert into public.followups (
+      id, contact_id, kind, status, mode, phone_e164, requested_text,
+      source_call_id, attempts
+    ) values (
+      '00000000-0000-4000-8000-000000000788',
+      '00000000-0000-4000-8000-000000000733',
+      'callback', 'dialing', 'manual', '+919000000093',
+      'Synthetic CR-02 dialing close', null, 1
+    )$q$;
+  v_res := public.update_followup(
+    v_admin,
+    '00000000-0000-4000-8000-000000000788',
+    'close',
+    '{}'::jsonb
+  );
+  if (v_res->>'changed')::boolean is not true then
+    raise exception 'FAIL: close dialing row for CR-02 failed (%)', v_res;
+  end if;
+
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.record_callback_dispatch(
+      '00000000-0000-4000-8000-000000000788',
+      null,
+      false,
+      'provider_error',
+      null
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: dispatch failure on closed row not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.record_callback_dispatch(
+      '00000000-0000-4000-8000-000000000788',
+      'synthetic-attempt-after-close',
+      true,
+      null,
+      null
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: dispatch success on closed row not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.retry_or_miss_callback(
+      '00000000-0000-4000-8000-000000000788',
+      null,
+      'provider_error',
+      false
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: retry helper on closed row not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  select count(*)::int into v_count
+    from public.followups
+   where id = '00000000-0000-4000-8000-000000000788'
+     and status = 'done'
+     and last_attempt_id is null
+     and last_attempt_at is null
+     and last_error_code is null;
+  if v_count = 1
+     and (select count(*)::int from public.notifications
+           where kind = 'callback_missed'
+             and ref_id = '00000000-0000-4000-8000-000000000788') = 0 then
+    raise notice 'PASS: record_callback_dispatch rejects non-dialing terminal rows without mutating or notifying';
+  else
+    raise exception 'FAIL: closed dialing row mutated or notified (%)', v_count;
+  end if;
+
+  -- Missed auto row cannot be retried or result-captured (no duplicate notice).
+  execute $q$insert into public.followups (
+      id, contact_id, kind, status, mode, phone_e164, requested_text,
+      source_call_id, attempts
+    ) values (
+      '00000000-0000-4000-8000-000000000789',
+      '00000000-0000-4000-8000-000000000734',
+      'callback', 'missed', 'auto', '+919000000094',
+      'Synthetic CR-02 missed auto', null, 2
+    )$q$;
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.record_callback_result(
+      v_admin,
+      '00000000-0000-4000-8000-000000000789',
+      false,
+      null,
+      null,
+      null,
+      null
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: missed result capture not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  v_raised := false;
+  v_msg := '';
+  begin
+    perform public.retry_or_miss_callback(
+      '00000000-0000-4000-8000-000000000789',
+      null,
+      'provider_error',
+      false
+    );
+  exception when others then
+    v_raised := true;
+    v_msg := sqlerrm;
+  end;
+  if not (v_raised and v_msg ilike '%invalid_followup_state%') then
+    raise exception 'FAIL: missed retry helper not invalid_followup_state (raised=%, msg=%)', v_raised, v_msg;
+  end if;
+
+  select count(*)::int into v_count
+    from public.followups
+   where id = '00000000-0000-4000-8000-000000000789'
+     and status = 'missed'
+     and attempts = 2;
+  if v_count = 1
+     and (select count(*)::int from public.notifications
+           where kind = 'callback_missed'
+             and ref_id = '00000000-0000-4000-8000-000000000789') = 0 then
+    raise notice 'PASS: record_callback_result and retry_or_miss_callback reject missed rows without duplicate callback_missed notification';
+  else
+    raise exception 'FAIL: missed row mutated or duplicate notification (%)', v_count;
+  end if;
+
+  -- Cleanup new rows.
+  execute $q$update public.followups
+    set status = 'cancelled'
+    where id in (
+      '00000000-0000-4000-8000-000000000786',
+      '00000000-0000-4000-8000-000000000787',
+      '00000000-0000-4000-8000-000000000788',
+      '00000000-0000-4000-8000-000000000789'
     )$q$;
 end
 $$;

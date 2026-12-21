@@ -184,8 +184,8 @@ Plans:
   3. Staff can record wallet top-ups with reference and GST on the billing screen, which shows balance, days of credit left, per-call charges and top-up history; alerts fire below the low-balance threshold, at about a day of credit and at zero (balance may go negative to the grace limit while alerts repeat), inbound is never hard-stopped, unconnected outbound calls are never charged, and no provider cost or margin is stored in the client database
   4. The reports screen answers calls by hour/day, intents, brands/series asked about, price enquiries and what was actually quoted (mismatches flag the call for review), estimate requests inside/outside Vizag, visits by branch, unanswered questions, outcomes, average handling time, sentiment, repeat callers, peak concurrency against 70% of the purchased limit, and cost per call
   5. Daily maintenance purges raw payloads older than 7 days and old job logs and alerts at 80% of database/storage; flagged-only audio archiving stays under its cap evicting oldest unstarred first; the weekly export keeps 4 off-project copies; the daily digest sends only when enabled at the client-set time; and ticket/capacity/wallet guard jobs alert only within their configured gates
-**Plans**: 10 plans (planned, not executed; plan-check PASS after 7 blocker/7 warning revision)
-- [ ] 08-01-PLAN.md
+**Plans**: 10 plans (1/10 complete; plan-check PASS after 7 blocker/7 warning revision)
+- [x] 08-01-PLAN.md — Wallet billing migration 017, wallet-summary/wallet-topup Edge handlers, credit tracer and tests (complete; 42 Phase 8 tests, full suite 1191, build 16 static pages; hosted apply/deploy pending 08-10)
 - [ ] 08-02-PLAN.md
 - [ ] 08-03-PLAN.md
 - [ ] 08-04-PLAN.md

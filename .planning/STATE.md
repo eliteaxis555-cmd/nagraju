@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 07
-current_phase_name: Follow-ups, Callbacks & Transfers
+current_phase: 08
+current_phase_name: Safety-Net Jobs, Wallet & Billing, Reports & Alerts
 status: executing
-stopped_at: "Phase 6 CLOSED 2026-12-21 (14/14 plans, verifier status passed with 5/5 criteria & 11/11 requirements at code/local, 0 code gaps; review 16 findings: 10 fixed/6 accepted documented, 0 open critical/high/medium; 312 Phase 6 tests + 915 full suite pass; migration 014 + post-review 015_security_hardening.sql applied and verification SQL passed HTTP 201 on hosted test project wbuqyyyucicobxygadfq; 13 Phase 6 Edge functions ACTIVE verify_jwt:false; local build 14 static pages + bundle sweep clean; 8 honest BLOCKED rows: W6-05 hosted Phase 6 static redeploy/current Vercel serves old origin/main Phase 5 commit 43d0734 after env key fix verified W5-10 pass, W6-16/17 manual Sarvam apply/staging, W6-22/23/25/26/32 real-provider pause/resume/release/rollback/version checks blocked on missing Phase 2 deployment/Vobiz + flagged Nagaraj prompt precondition). Phase 7 plans 07-01..07-07 + 07-UI-SPEC.md committed (af82d2a; migration renumbered 016 in 3ca133f after 015 security hardening) after plan-check revision and recheck PASS; ready for Wave 1 execution (07-01 migration 016 + verification + static test). Phase 2 code complete at manual telephony checkpoint."
-last_updated: "2026-12-21T01:30:00.000Z"
+stopped_at: "Phase 8 Wave 1 08-01 complete 2026-12-21 (wallet billing migration 017, wallet-summary/wallet-topup Edge handlers, credit tracer and tests; 42 Phase 8 tests, full suite 1191 pass, build 16 static pages; commits bc14427..08ddda6; hosted apply/deploy pending 08-10). 08-02 executor running; Phase 9 plans with plan-checker; production Quiet Intelligence design worktree running in parallel. Phase 7 CLOSED (ea2d4b1, verifier passed 5/5 criteria & 9/9 requirements code/local, 0 code gaps, 6 honest BLOCKED rows; review 9/9 fixed/dispositioned; migration 016 re-applied hosted HTTP 201 and phase7_verification.sql HTTP 201; 234 Phase 7 tests, full suite 1149, build 15 pages/out 89 files). Phase 2 code complete at manual telephony checkpoint."
+last_updated: "2026-12-21T06:00:00.000Z"
 last_activity: 2026-12-21
-last_activity_desc: Phase 6 closed (verified; 8 honest BLOCKED manual/hosted/provider rows); review fixed/dispositioned; Phase 7 plans committed/rechecked, Wave 1 next; W5-10 hosted Vercel env fix verified pass
-state_head: "3ca133f"
+last_activity_desc: Phase 8 08-01 complete (wallet migration 017, Edge handlers, credit tracer, tests); 08-02 launched; Phase 9 plan-check running; design worktree in progress
+state_head: "08ddda6"
 progress:
   total_phases: 9
-  completed_phases: 5
-  total_plans: 46
-  completed_plans: 38
-  percent: 56
+  completed_phases: 6
+  total_plans: 60
+  completed_plans: 46
+  percent: 77
 ---
 
 # Project State

@@ -163,9 +163,9 @@ Plans:
   3. When the gated settings are complete, a due callback is resolved (datetime, else parsed IST text, else a needs-a-time manual task), validated at least 5 minutes ahead and within the horizon, adjusted to the next open slot outside hours, claimed once, checked for do-not-call/hours/wallet/open-call, and dialled about 1-2 minutes after due; connected callbacks complete and update the ticket, failures retry to the maximum then land as missed with staff notified
   4. A transfer happens only when a destination number and transfer hours exist and someone is available (hook-full rota picking the destination when on); outside hours or with no number the agent takes a message, creates a ticket and promises no time, and price/address/estimate/visit callers are never transferred
   5. Transfer outcomes are recorded, a caller re-ringing within 30 minutes of a transfer is flagged as a possible failed transfer, and the answered/failed truth is enriched from analytics with the staff yes/no button as the override
-**Plans**: 1/7 plans executed
+**Plans**: 2/7 plans executed
 - [x] 07-01-PLAN.md
-- [ ] 07-02-PLAN.md
+- [x] 07-02-PLAN.md
 - [ ] 07-03-PLAN.md
 - [ ] 07-04-PLAN.md
 - [ ] 07-05-PLAN.md
@@ -212,6 +212,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 4/4 | Complete (verifier passed code/hosted-endpoint level; review 7/7 fixed; 13 BLOCKED manual items tracked: Sarvam console credential + version commits/audits, Vobiz real calls) | 2026-12-20 |
 | 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 9/9 | Complete (verifier passed 5/5 criteria, 11/11 reqs, 0 code gaps; review 13/13 resolved; 258 Phase 5 tests + 603 full suite; hosted 013 re-applied/verified + 8 functions deployed v4 ACTIVE; 3 BLOCKED manual rows remain: W5-15 real audio, W5-19 provider-side DPDP, W5-23 partial Realtime probes; W5-10 hosted Vercel env key fixed and verified 2026-12-21) | 2026-12-20 |
 | 6. Editors, Knowledge Publish & Guarded Release | 14/14 | Complete (verifier status passed: 5/5 criteria & 11/11 reqs code/local, 0 code gaps; review 16 findings 10 fixed/6 accepted documented, 0 open critical/high/medium; 312 Phase 6 tests + 915 full suite; 014 + 015 security hardening applied/verified HTTP 201; 13 functions ACTIVE; local build 14 pages + bundle sweep clean; 8 honest BLOCKED manual/hosted/provider rows: W6-05 hosted Phase 6 redeploy pending local push, W6-16/17 Sarvam apply/staging, W6-22/23/25/26/32 live provider release/rollback/version checks) | 2026-12-21 |
-| 7. Follow-ups, Callbacks & Transfers | 1/7 | In Progress (7 plans + UI-SPEC committed after plan-check fixes/recheck PASS; migration 016 planned after 015 security hardening; ready for Wave 1 execution) | - |
+| 7. Follow-ups, Callbacks & Transfers | 2/7 | In Progress (7 plans + UI-SPEC committed after plan-check fixes/recheck PASS; migration 016 planned after 015 security hardening; ready for Wave 1 execution) | - |
 | 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 0/TBD | Not started | - |
 | 9. Hardening, Launch Acceptance & Go-Live | 0/TBD | Not started | - |

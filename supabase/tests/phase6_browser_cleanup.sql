@@ -23,9 +23,12 @@
 --      catalog rows using the exact 014/009 entity conventions: audit_log
 --      entity = 'branches' with entity_id = fixture branch id text,
 --      entity = 'business_hours' with entity_id = day_of_week text '0'..'6',
---      entity = 'holidays' with entity_id = '2099-12-31'; catalog_changes
---      item_id in the four fixture catalog ids (or before/after brand like
---      'Synthetic%').
+--      entity = 'holidays' with entity_id = '2099-12-31', and fixture-keyed
+--      staff_update rows entity = 'staff_directory' with entity_id in the
+--      fixture staff ids 00000000-0000-4000-8000-000000000611/612 (so
+--      staff_update audit rows written by walkthrough edits are cleaned, not
+--      left as residuals); catalog_changes item_id in the four fixture
+--      catalog ids (or before/after brand like 'Synthetic%').
 --   3. This cleanup never deletes public.settings, public.profiles or auth
 --      rows and never decrements settings.catalog_version. It DOES delete the
 --      fixture-keyed audit_log/catalog_changes rows in step 2.
@@ -107,12 +110,17 @@ delete from public.catalog_items
 
 -- ----------------------------------------------------------------------------
 -- 2. AFTER the source deletes: remove fixture trigger-emitted audit and
---    catalog rows using the exact 014/009 entity conventions.
+--    catalog rows using the exact 014/009 entity conventions. Fixture-keyed
+--    staff_update rows (entity = 'staff_directory', entity_id = fixture staff
+--    id text, written by save_staff_member) are cleaned here too so the
+--    walkthrough leaves no staff audit residuals. Deletions stay marker-scoped
+--    and never touch settings/profiles/auth rows.
 -- ----------------------------------------------------------------------------
 delete from public.audit_log
  where (entity = 'branches' and entity_id = '00000000-0000-4000-8000-000000000601')
     or (entity = 'business_hours' and entity_id in ('0', '1', '2', '3', '4', '5', '6'))
-    or (entity = 'holidays' and entity_id = '2099-12-31');
+    or (entity = 'holidays' and entity_id = '2099-12-31')
+    or (entity = 'staff_directory' and entity_id in ('00000000-0000-4000-8000-000000000611', '00000000-0000-4000-8000-000000000612'));
 
 delete from public.catalog_changes
  where item_id in (

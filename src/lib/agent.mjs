@@ -177,8 +177,8 @@ export function validateReleaseForm(input) {
   if (strategy === 'active_patch' && activePatchVerified !== true) {
     errors.push('Active PATCH is not verified; use pause and resume');
   }
-  if (action === 'release' && stagingTested !== true) {
-    errors.push('Target version must be staging tested before release');
+  if ((action === 'release' || action === 'rollback') && stagingTested !== true) {
+    errors.push('Target version must be staging tested before release or rollback');
   }
   if (
     action === 'rollback' &&

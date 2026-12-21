@@ -46,7 +46,7 @@ const ACTION_ERROR_MESSAGES = Object.freeze({
 
 const RELEASE_ERROR_MESSAGES = Object.freeze({
   confirmation_required: 'Confirmation is required before release or rollback.',
-  staging_test_required: 'This version must be recorded as staging tested before release.',
+  staging_test_required: 'This version must be recorded as staging tested before release or rollback.',
   target_version_not_recorded: 'That target version is not recorded in agent versions.',
   already_on_version: 'The target version is already the current version.',
   active_patch_not_verified: 'Active PATCH is not verified; pause → update → resume only.',
@@ -258,6 +258,8 @@ export default function AgentPage() {
         .select('app_version, catalog_version, hook_mode, note, changed_by, created_at')
         .order('created_at', { ascending: false })
         .limit(50);
+      // Load all publication rows so staging-tested status for an older target
+      // version is not truncated to the latest 10.
       const publicationsQuery = canManage(profile?.role, 'manageRelease')
         ? client
             .from('knowledge_publications')
@@ -265,7 +267,6 @@ export default function AgentPage() {
               'id, catalog_version, applied_agent_version, applied_app_id, applied_at, staging_tested_at, note, created_at',
             )
             .order('created_at', { ascending: false })
-            .limit(10)
         : Promise.resolve({ data: [], error: null });
       const auditQuery = canManage(profile?.role, 'manageRelease')
         ? client
@@ -706,6 +707,8 @@ export default function AgentPage() {
   const activePatchVerified = settings ? settings.active_version_patch_verified === true : false;
   const releaseTargetVersion = parseVersion(releaseTarget);
   const releaseStagingTested = stagingTestedForVersion(publications, releaseTargetVersion);
+  const rollbackTargetVersion = parseVersion(rollbackTarget);
+  const rollbackStagingTested = stagingTestedForVersion(publications, rollbackTargetVersion);
 
   return (
     <main className="page">
@@ -1330,6 +1333,13 @@ export default function AgentPage() {
                       )}
                     </div>
                   </div>
+                  <p className="field-hint">
+                    {rollbackTargetVersion === null
+                      ? 'Choose a target version to check its staging test.'
+                      : rollbackStagingTested
+                        ? 'Staging tested for the selected target version: Yes — a recorded publication with this applied agent version has a staging test.'
+                        : 'Staging tested for the selected target version: No — mark this version staging tested on Publish before rollback.'}
+                  </p>
                   <div className="checkbox-row">
                     <input
                       id="rollback-confirm"

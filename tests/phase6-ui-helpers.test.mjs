@@ -2140,7 +2140,7 @@ test('validateReleaseForm uses exact input keys, enforces guards and returns the
       strategy: 'pause_resume',
       confirm: true,
       activePatchVerified: false,
-      stagingTested: false,
+      stagingTested: true,
       currentAppVersion: 3,
     }),
     {
@@ -2159,10 +2159,32 @@ test('validateReleaseForm uses exact input keys, enforces guards and returns the
       targetVersion: 2,
       confirm: true,
       activePatchVerified: false,
-      stagingTested: false,
+      stagingTested: true,
       currentAppVersion: null,
     }).ok,
     true,
+  );
+  const rollbackUntested = validateReleaseForm({
+    action: 'rollback',
+    targetVersion: 2,
+    strategy: 'pause_resume',
+    confirm: true,
+    activePatchVerified: false,
+    stagingTested: false,
+    currentAppVersion: 3,
+  });
+  assert.equal(rollbackUntested.ok, false);
+  assert.ok(
+    rollbackUntested.errors.includes(
+      'Target version must be staging tested before release or rollback',
+    ),
+  );
+  const releaseUntested = validateReleaseForm({ ...baseRelease, stagingTested: false });
+  assert.equal(releaseUntested.ok, false);
+  assert.ok(
+    releaseUntested.errors.includes(
+      'Target version must be staging tested before release or rollback',
+    ),
   );
   assert.equal(
     validateReleaseForm({
@@ -2208,6 +2230,15 @@ test('validateReleaseForm uses exact input keys, enforces guards and returns the
       stagingTested: false,
     },
     { ...baseRelease, stagingTested: false },
+    {
+      action: 'rollback',
+      targetVersion: 2,
+      strategy: 'pause_resume',
+      confirm: true,
+      activePatchVerified: false,
+      stagingTested: false,
+      currentAppVersion: 3,
+    },
     {
       action: 'rollback',
       targetVersion: 3,

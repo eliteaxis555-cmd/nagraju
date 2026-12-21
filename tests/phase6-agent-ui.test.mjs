@@ -109,6 +109,15 @@ test('Manager-only knowledge_publications and audit_log queries are capability-g
     ),
   );
   assert.ok(page.includes('.limit(10)'));
+  const publicationsBlockStart = page.indexOf("from('knowledge_publications')");
+  const publicationsBlockEnd = page.indexOf("from('audit_log')");
+  assert.ok(publicationsBlockStart >= 0 && publicationsBlockEnd > publicationsBlockStart);
+  const publicationsBlock = page.slice(publicationsBlockStart, publicationsBlockEnd);
+  assert.ok(publicationsBlock.includes(".order('created_at', { ascending: false })"));
+  assert.ok(!publicationsBlock.includes('.limit(10)'));
+  assert.ok(
+    page.includes('Load all publication rows so staging-tested status for an older target'),
+  );
   assert.ok(
     page.includes("select('action, entity_id, before, after, created_at')"),
   );
@@ -338,6 +347,11 @@ test('Safe error mappings include all release and action codes without leaking r
     'function resultErrorCode(result)',
     "return 'Could not complete the action. Try again.';",
   ]);
+  assert.ok(
+    page.includes(
+      "staging_test_required: 'This version must be recorded as staging tested before release or rollback.',",
+    ),
+  );
   assert.ok(!page.includes('JSON.stringify'));
   assert.ok(!page.includes('error.message'));
 });
@@ -408,6 +422,9 @@ test('Rollback uses versionsForRollback, same strategy/confirm gates and rollbac
     'disabled={rollbackSaving || actionBusy !== \'\' || !configured}',
     'Rollback succeeded: version ${from} → ${to}. ${currentCallCountLabel(count)}',
     'No earlier recorded versions are available for rollback.',
+    'const rollbackTargetVersion = parseVersion(rollbackTarget);',
+    'const rollbackStagingTested = stagingTestedForVersion(publications, rollbackTargetVersion);',
+    'Staging tested for the selected target version: No — mark this version staging tested on Publish before rollback.',
   ]);
   assert.match(page, /\{activePatchVerified \? \(\s*<option value="active_patch">Active PATCH \(operator verified\)<\/option>\s*\) : null\}/g);
   assert.equal((page.match(/<option value="active_patch">/g) || []).length, 2);
@@ -580,6 +597,13 @@ test('Pure release/mode helpers enforce the exact body shapes and guards the pag
   });
 
   assert.equal(validateReleaseForm({ ...releaseInput, stagingTested: false }).ok, false);
+  const rollbackUntested = validateReleaseForm({ ...rollbackInput, stagingTested: false });
+  assert.equal(rollbackUntested.ok, false);
+  assert.ok(
+    rollbackUntested.errors.includes(
+      'Target version must be staging tested before release or rollback',
+    ),
+  );
   assert.equal(validateReleaseForm({ ...releaseInput, confirm: false }).ok, false);
   assert.equal(
     validateReleaseForm({ ...releaseInput, strategy: 'active_patch', activePatchVerified: false }).ok,

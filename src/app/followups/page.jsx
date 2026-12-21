@@ -48,6 +48,9 @@ export default function FollowupsPage() {
   const [transferAdmin, setTransferAdmin] = useState(null);
   const [transferForm, setTransferForm] = useState(transferFormFromRow(null));
   const [filters, setFilters] = useState({ ...DEFAULT_FOLLOWUP_FILTERS });
+  const [activeTab, setActiveTab] = useState('today');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [transferSaving, setTransferSaving] = useState(false);
@@ -261,6 +264,49 @@ export default function FollowupsPage() {
   const viewerReadOnly = isViewerReadOnly(profile?.role);
   const isDefaultFilters =
     filters.kind === 'all' && filters.status === 'open' && filters.mode === 'all';
+  const todayKey = formatIst(new Date().toISOString()).slice(0, 10);
+  const tabMatches = (row) => {
+    if (activeTab === 'today') {
+      return row.is_open && (row.overdue || (row.due_label !== null && formatIst(row.due_label).slice(0, 10) === todayKey));
+    }
+    if (activeTab === 'upcoming') {
+      return row.is_open && row.due_label !== null && !row.overdue && formatIst(row.due_label).slice(0, 10) > todayKey;
+    }
+    if (activeTab === 'no_time') return row.is_open && row.due_label === null;
+    if (activeTab === 'missed') return row.kind === 'missed_call';
+    if (activeTab === 'completed') return !row.is_open;
+    return true;
+  };
+  const searchTerm = searchQuery.trim().toLowerCase();
+  const displayRows = view.rows.filter((row) => {
+    if (!tabMatches(row)) return false;
+    if (assigneeFilter === 'unassigned' && row.assigned_to) return false;
+    if (assigneeFilter !== 'all' && assigneeFilter !== 'unassigned' && row.assigned_to !== assigneeFilter) return false;
+    if (!searchTerm) return true;
+    return [row.contact_name, row.phone_e164, row.requested_text, row.note, row.assignee_name, row.kind, row.status]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(searchTerm);
+  });
+  const tabCounts = {
+    today: view.rows.filter((row) => row.is_open && (row.overdue || (row.due_label !== null && formatIst(row.due_label).slice(0, 10) === todayKey))).length,
+    upcoming: view.rows.filter((row) => row.is_open && row.due_label !== null && !row.overdue && formatIst(row.due_label).slice(0, 10) > todayKey).length,
+    no_time: view.rows.filter((row) => row.is_open && row.due_label === null).length,
+    missed: view.rows.filter((row) => row.kind === 'missed_call').length,
+    completed: view.rows.filter((row) => !row.is_open).length,
+  };
+  const selectTab = (nextTab) => {
+    setActiveTab(nextTab);
+    if (nextTab === 'missed') {
+      setFilters((current) => ({ ...current, kind: 'missed_call', status: 'open' }));
+    } else if (nextTab === 'completed') {
+      setFilters((current) => ({ ...current, kind: 'all', status: 'all' }));
+    } else {
+      setFilters((current) => ({ ...current, kind: 'all', status: 'open' }));
+    }
+  };
+  const assigneeOptions = profilesList.filter((row) => row && row.active === true);
 
   return (
     <main className="page">
@@ -286,6 +332,59 @@ export default function FollowupsPage() {
           </p>
         ) : null}
       </header>
+
+      <div className="tabs-row" role="tablist" aria-label="Follow-up groups">
+        {[
+          ['today', 'Today'],
+          ['upcoming', 'Upcoming'],
+          ['no_time', 'Needs a time'],
+          ['missed', 'Missed'],
+          ['completed', 'Completed'],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === key}
+            className={activeTab === key ? 'tab-btn is-active' : 'tab-btn'}
+            onClick={() => selectTab(key)}
+          >
+            {label} <span className="tab-btn__count">{tabCounts[key]}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="toolbar">
+        <div className="search-input">
+          <input
+            className="input"
+            type="text"
+            placeholder="Search follow-ups..."
+            aria-label="Search follow-ups"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="followups-filter-assignee">
+            Assigned to
+          </label>
+          <select
+            id="followups-filter-assignee"
+            className="select"
+            value={assigneeFilter}
+            onChange={(event) => setAssigneeFilter(event.target.value)}
+          >
+            <option value="all">All assignees</option>
+            <option value="unassigned">Unassigned</option>
+            {assigneeOptions.map((member) => (
+              <option key={member.id} value={member.id}>
+                {member.full_name || member.id}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
 
       <section
         className={gate.gateOpen ? 'notice stack' : 'notice notice-warn stack'}
@@ -451,88 +550,108 @@ export default function FollowupsPage() {
                     : 'No follow-ups match these filters.'}
                 </strong>
               </div>
+            ) : displayRows.length === 0 ? (
+              <div className="empty-state">
+                <strong className="empty-state-title">No follow-ups match these filters.</strong>
+                <span className="empty-state__text">Try another group, search term or assignee.</span>
+              </div>
             ) : (
-              view.rows.map((row) => (
+              displayRows.map((row) => (
                 <article
                   key={row.id ?? `${row.kind}-${row.created_at}-${row.status}`}
                   className={row.overdue ? 'card queue-card queue-card--danger' : 'card queue-card'}
                 >
-                  <div className="stack">
-                    <div className="row">
-                      <span className="pill">
-                        {FOLLOWUP_KIND_LABELS[row.kind] || row.kind || 'Follow-up'}
-                      </span>
-                      <span className={`pill pill-${row.status || 'closed'}`}>
-                        {FOLLOWUP_STATUS_LABELS[row.status] || row.status || 'Unknown'}
-                      </span>
-                      <span className="pill">
-                        {effectiveModeLabel({ mode: row.mode }, settings)}
-                      </span>
-                      {row.overdue ? <span className="pill pill-urgent">Overdue</span> : null}
-                      {row.adjusted ? <span className="pill pill-warm">Adjusted</span> : null}
-                      {row.needs_review ? (
-                        <span className="pill pill-warm">Needs review</span>
-                      ) : null}
-                    </div>
-
-                    <div className="row">
+                  <div className="followup-row">
+                    <div className="followup-time">
                       {row.due_label === null ? (
-                        <span className="muted">No time set</span>
+                        <span>No time</span>
                       ) : (
-                        <span>Due {formatIst(row.due_at)}</span>
+                        <span>{formatIst(row.due_at).slice(11, 16)}</span>
                       )}
-                      {row.adjusted && row.requested_due_at ? (
-                        <span className="muted small">
-                          Requested for {formatIst(row.requested_due_at)}
+                      <small>
+                        {row.due_label === null
+                          ? 'Needs a time'
+                          : formatIst(row.due_at).slice(0, 10)}
+                      </small>
+                    </div>
+                    <div className="stack">
+                      <div className="row">
+                        <span className="pill">
+                          {FOLLOWUP_KIND_LABELS[row.kind] || row.kind || 'Follow-up'}
                         </span>
+                        <span className={`pill pill-${row.status || 'closed'}`}>
+                          {FOLLOWUP_STATUS_LABELS[row.status] || row.status || 'Unknown'}
+                        </span>
+                        <span className="pill">
+                          {effectiveModeLabel({ mode: row.mode }, settings)}
+                        </span>
+                        {row.overdue ? <span className="pill pill-urgent">Overdue</span> : null}
+                        {row.adjusted ? <span className="pill pill-warm">Adjusted</span> : null}
+                        {row.needs_review ? (
+                          <span className="pill pill-warm">Needs review</span>
+                        ) : null}
+                      </div>
+
+                      <div className="row">
+                        {row.due_label === null ? (
+                          <span className="muted">No time set</span>
+                        ) : (
+                          <span>Due {formatIst(row.due_at)}</span>
+                        )}
+                        {row.adjusted && row.requested_due_at ? (
+                          <span className="muted small">
+                            Requested for {formatIst(row.requested_due_at)}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <p>
+                        <strong>Caller asked for:</strong>{' '}
+                        {typeof row.requested_text === 'string' && row.requested_text.trim() !== ''
+                          ? row.requested_text
+                          : 'No request text'}
+                      </p>
+
+                      <div className="row muted small">
+                        <span>Attempts: {row.attempts}</span>
+                        <span>Assignee: {row.assignee_name || 'Unassigned'}</span>
+                        {row.result_outcome ? (
+                          <span>Callback result: {row.result_outcome}</span>
+                        ) : null}
+                      </div>
+
+                      {row.note ? <p className="small">Note: {row.note}</p> : null}
+
+                      <div className="row small">
+                        {row.contact_id ? (
+                          <Link href={`/contacts?id=${row.contact_id}`}>
+                            {row.contact_name || 'Contact'}
+                          </Link>
+                        ) : row.contact_name ? (
+                          <span>{row.contact_name}</span>
+                        ) : null}
+                        {row.phone_e164 ? <span className="mono">{row.phone_e164}</span> : null}
+                        {row.ticket_id ? <Link href="/tickets">Ticket</Link> : null}
+                        {row.source_call_id ? (
+                          <Link href={`/call?id=${row.source_call_id}`}>Source call</Link>
+                        ) : null}
+                        {row.done_call_id ? (
+                          <Link href={`/call?id=${row.done_call_id}`}>Done call</Link>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="followup-actions">
+                      {canAct ? (
+                        <FollowupActions
+                          client={client}
+                          profile={profile}
+                          followup={row}
+                          settings={settings}
+                          profiles={profilesList}
+                          onChanged={load}
+                        />
                       ) : null}
                     </div>
-
-                    <p>
-                      <strong>Caller asked for:</strong>{' '}
-                      {typeof row.requested_text === 'string' && row.requested_text.trim() !== ''
-                        ? row.requested_text
-                        : 'No request text'}
-                    </p>
-
-                    <div className="row muted small">
-                      <span>Attempts: {row.attempts}</span>
-                      <span>Assignee: {row.assignee_name || 'Unassigned'}</span>
-                      {row.result_outcome ? (
-                        <span>Callback result: {row.result_outcome}</span>
-                      ) : null}
-                    </div>
-
-                    {row.note ? <p className="small">Note: {row.note}</p> : null}
-
-                    <div className="row small">
-                      {row.contact_id ? (
-                        <Link href={`/contacts?id=${row.contact_id}`}>
-                          {row.contact_name || 'Contact'}
-                        </Link>
-                      ) : row.contact_name ? (
-                        <span>{row.contact_name}</span>
-                      ) : null}
-                      {row.phone_e164 ? <span className="mono">{row.phone_e164}</span> : null}
-                      {row.ticket_id ? <Link href="/tickets">Ticket</Link> : null}
-                      {row.source_call_id ? (
-                        <Link href={`/call?id=${row.source_call_id}`}>Source call</Link>
-                      ) : null}
-                      {row.done_call_id ? (
-                        <Link href={`/call?id=${row.done_call_id}`}>Done call</Link>
-                      ) : null}
-                    </div>
-
-                    {canAct ? (
-                      <FollowupActions
-                        client={client}
-                        profile={profile}
-                        followup={row}
-                        settings={settings}
-                        profiles={profilesList}
-                        onChanged={load}
-                      />
-                    ) : null}
                   </div>
                 </article>
               ))

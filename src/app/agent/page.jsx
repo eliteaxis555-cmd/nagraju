@@ -226,6 +226,10 @@ export default function AgentPage() {
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
   const autoSyncRef = useRef('');
+  const [agentTab, setAgentTab] = useState('overview');
+  const [pauseModalOpen, setPauseModalOpen] = useState(false);
+  const pauseModalRef = useRef(null);
+  const pauseButtonRef = useRef(null);
 
   const manageModes = canManage(profile?.role, 'manageAgentModes');
   const manageRelease = canManage(profile?.role, 'manageRelease');
@@ -393,6 +397,17 @@ export default function AgentPage() {
     autoSyncRef.current = key;
     runSync({ manual: false });
   }, [status, client, profile, runSync]);
+
+  useEffect(() => {
+    if (!pauseModalOpen) return undefined;
+    const timer = setTimeout(() => {
+      const first = pauseModalRef.current?.querySelector(
+        'button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (first && typeof first.focus === 'function') first.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [pauseModalOpen]);
 
   useEffect(() => {
     return () => {
@@ -710,6 +725,37 @@ export default function AgentPage() {
   const rollbackTargetVersion = parseVersion(rollbackTarget);
   const rollbackStagingTested = stagingTestedForVersion(publications, rollbackTargetVersion);
 
+  const closePauseModal = () => {
+    setPauseModalOpen(false);
+    const opener = pauseButtonRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  };
+
+  const trapPauseFocus = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closePauseModal();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = event.currentTarget;
+    const nodes = Array.from(
+      root.querySelectorAll(
+        'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
     <main className="page">
       <header className="page-head">
@@ -762,7 +808,75 @@ export default function AgentPage() {
         </div>
       ) : (
         <div className="stack">
-          <section className="card stack" aria-labelledby="deployment-status-heading">
+          <div className="tabs-row" role="tablist" aria-label="Agent sections">
+            {[
+              ['overview', 'Overview'],
+              ['knowledge', 'Knowledge'],
+              ['behaviour', 'Behaviour'],
+              ['versions', 'Versions'],
+              ['advanced', 'Advanced'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={agentTab === key}
+                className={agentTab === key ? 'tab-btn is-active' : 'tab-btn'}
+                onClick={() => setAgentTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <section className="card agent-hero" aria-label="Agent overview">
+            <div className="branch-card__head">
+              <div>
+                <div className="agent-hero__title">
+                  Inbound receptionist
+                  {configured ? (
+                    <span className="badge badge--green">
+                      {deploymentStatusText}
+                    </span>
+                  ) : (
+                    <span className="badge badge--amber">Not configured</span>
+                  )}
+                </div>
+                <p className="card__sub">
+                  Manage the AI assistant answering your business calls.
+                </p>
+              </div>
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setAgentTab('versions')}
+                >
+                  Manage release
+                </button>
+              </div>
+            </div>
+            <div className="agent-meta-grid">
+              <div>
+                <div className="agent-meta__k">Agent version</div>
+                <div className="agent-meta__v">{versionInUseText}</div>
+              </div>
+              <div>
+                <div className="agent-meta__k">Live catalog</div>
+                <div className="agent-meta__v">{publishedVersionText}</div>
+              </div>
+              <div>
+                <div className="agent-meta__k">Last sync</div>
+                <div className="agent-meta__v">{lastSyncText}</div>
+              </div>
+              <div>
+                <div className="agent-meta__k">Deployment status</div>
+                <div className="agent-meta__v">{deploymentStatusText}</div>
+              </div>
+            </div>
+          </section>
+
+          <section className="card stack" aria-labelledby="deployment-status-heading" hidden={agentTab !== 'overview'}>
             <div className="card-head">
               <div>
                 <h2 id="deployment-status-heading" className="section-title">
@@ -824,9 +938,11 @@ export default function AgentPage() {
                   </div>
                   <div className="form-actions">
                     <button
+                      ref={pauseButtonRef}
                       type="button"
                       className="btn"
-                      onClick={handlePause}
+                      aria-haspopup="dialog"
+                      onClick={() => setPauseModalOpen(true)}
                       disabled={actionBusy !== '' || !pauseConfirm || !configured}
                     >
                       {actionBusy === 'pause' ? 'Pausing…' : 'Pause'}
@@ -864,7 +980,7 @@ export default function AgentPage() {
             )}
           </section>
 
-          <section className="card stack" aria-labelledby="knowledge-versions-heading">
+          <section className="card stack" aria-labelledby="knowledge-versions-heading" hidden={agentTab !== 'knowledge'}>
             <div className="card-head">
               <div>
                 <h2 id="knowledge-versions-heading" className="section-title">
@@ -945,7 +1061,7 @@ export default function AgentPage() {
             ) : null}
           </section>
 
-          <section className="card stack" aria-labelledby="switches-heading">
+          <section className="card stack" aria-labelledby="switches-heading" hidden={agentTab !== 'behaviour'}>
             <div className="card-head">
               <div>
                 <h2 id="switches-heading" className="section-title">
@@ -1031,7 +1147,7 @@ export default function AgentPage() {
             )}
           </section>
 
-          <section className="card stack" aria-labelledby="agent-variables-heading">
+          <section className="card stack" aria-labelledby="agent-variables-heading" hidden={agentTab !== 'advanced'}>
             <div className="card-head">
               <div>
                 <h2 id="agent-variables-heading" className="section-title">
@@ -1111,7 +1227,7 @@ export default function AgentPage() {
 
           {manageRelease ? (
             <>
-              <section className="card stack" aria-labelledby="guarded-release-heading">
+              <section className="card stack" aria-labelledby="guarded-release-heading" hidden={agentTab !== 'versions'}>
                 <div className="card-head">
                   <div>
                     <h2 id="guarded-release-heading" className="section-title">
@@ -1261,7 +1377,7 @@ export default function AgentPage() {
                 </form>
               </section>
 
-              <section className="card stack" aria-labelledby="rollback-heading">
+              <section className="card stack" aria-labelledby="rollback-heading" hidden={agentTab !== 'versions'}>
                 <div className="card-head">
                   <div>
                     <h2 id="rollback-heading" className="section-title">
@@ -1363,7 +1479,7 @@ export default function AgentPage() {
                 </form>
               </section>
 
-              <section className="card stack" aria-labelledby="deployment-log-heading">
+              <section className="card stack" aria-labelledby="deployment-log-heading" hidden={agentTab !== 'advanced'}>
                 <div className="card-head">
                   <div>
                     <h2 id="deployment-log-heading" className="section-title">
@@ -1424,6 +1540,60 @@ export default function AgentPage() {
           ) : null}
         </div>
       )}
+
+      {pauseModalOpen ? (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={closePauseModal}
+        >
+          <div
+            ref={pauseModalRef}
+            className="modal modal--sm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pause-modal-title"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={trapPauseFocus}
+          >
+            <div className="modal__head">
+              <div>
+                <h2 className="modal__title" id="pause-modal-title">
+                  Pause incoming calls?
+                </h2>
+                <div className="modal__sub">
+                  The AI agent will stop answering new incoming calls.
+                </div>
+              </div>
+            </div>
+            <div className="modal__body">
+              <p>Existing calls will continue until they finish.</p>
+              <p className="mt-2">You can resume the agent at any time.</p>
+            </div>
+            <div className="modal__foot">
+              <button
+                type="button"
+                className="btn"
+                onClick={closePauseModal}
+                disabled={actionBusy !== ''}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger"
+                disabled={actionBusy !== '' || !configured}
+                onClick={async () => {
+                  await handlePause();
+                  closePauseModal();
+                }}
+              >
+                {actionBusy === 'pause' ? 'Pausing…' : 'Pause agent'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

@@ -372,12 +372,12 @@ function BusinessHoursSection({
               then save.
             </p>
           ) : null}
-          <div className="grid-2">
+          <div className="hours-editor">
             {rows.map((row) => {
               const day = row.day_of_week;
               const dayLabel = DAY_LABELS[day];
               return (
-                <div className="form-section stack" key={day}>
+                <div className="form-section stack hours-row" key={day}>
                   <div className="row wrap">
                     <h3 className="section-title">{dayLabel}</h3>
                     <span className="muted small">
@@ -552,7 +552,7 @@ function HolidaysSection({ client, holidays, canEdit, onChanged, onNotice }) {
           ) : (
             <div className="stack">
               {rows.map((row, index) => (
-                <div className="form-section stack" key={`holiday-${index}`}>
+                <div className="form-section stack holiday-row" key={`holiday-${index}`}>
                   <div className="grid-2">
                     <div className="field">
                       <label
@@ -645,19 +645,23 @@ function RotaSection({
   const [staffForm, setStaffForm] = useState(() => emptyStaffForm());
   const [saving, setSaving] = useState(false);
   const [localError, setLocalError] = useState('');
+  const editorDrawerRef = useRef(null);
+  const editorOpenerRef = useRef(null);
 
   const staffRows = (Array.isArray(staffDirectory) ? staffDirectory : []).filter(
     (row) => row && typeof row.id === 'string',
   );
 
-  const openAdd = () => {
+  const openAdd = (event) => {
+    if (event && typeof event.currentTarget === 'object') editorOpenerRef.current = event.currentTarget;
     setStaffId(null);
     setStaffForm(emptyStaffForm());
     setLocalError('');
     setEditorOpen(true);
   };
 
-  const openEdit = (member) => {
+  const openEdit = (member, event) => {
+    if (event && typeof event.currentTarget === 'object') editorOpenerRef.current = event.currentTarget;
     setStaffId(member.id);
     setStaffForm(staffFormFromRow(member));
     setLocalError('');
@@ -669,6 +673,44 @@ function RotaSection({
     setStaffId(null);
     setStaffForm(emptyStaffForm());
     setLocalError('');
+    const opener = editorOpenerRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  };
+
+  useEffect(() => {
+    if (!editorOpen) return undefined;
+    const timer = setTimeout(() => {
+      const first = editorDrawerRef.current?.querySelector(
+        'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+      );
+      if (first && typeof first.focus === 'function') first.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [editorOpen]);
+
+  const trapEditorFocus = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeEditor();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = event.currentTarget;
+    const nodes = Array.from(
+      root.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
   };
 
   const updateField = (key, value) => {
@@ -752,7 +794,7 @@ function RotaSection({
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={openAdd}
+            onClick={(event) => openAdd(event)}
             disabled={saving}
           >
             Add staff
@@ -761,6 +803,39 @@ function RotaSection({
       </div>
 
       {canEdit && editorOpen ? (
+        <div
+          className="drawer-backdrop"
+          role="presentation"
+          onClick={closeEditor}
+        >
+          <aside
+            ref={editorDrawerRef}
+            className="drawer drawer--wide"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="staff-editor-title"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={trapEditorFocus}
+          >
+            <div className="drawer__head">
+              <div>
+                <h3 className="drawer__title" id="staff-editor-title">
+                  {staffId === null ? 'Add staff member' : 'Edit staff member'}
+                </h3>
+                <div className="drawer__sub">
+                  Staff are matched by IST weekday and time, then rank and name.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close staff editor"
+                onClick={closeEditor}
+              >
+                ×
+              </button>
+            </div>
+            <div className="drawer__body">
         <div className="form-section">
           <div className="form-section-head">
             <h3 className="section-title">
@@ -933,6 +1008,9 @@ function RotaSection({
             </div>
           </form>
         </div>
+            </div>
+          </aside>
+        </div>
       ) : null}
 
       {staffRows.length === 0 ? (
@@ -979,7 +1057,7 @@ function RotaSection({
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => openEdit(member)}
+                        onClick={(event) => openEdit(member, event)}
                         disabled={saving}
                       >
                         Edit
@@ -1006,6 +1084,7 @@ export default function StaffHoursPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [nowMs, setNowMs] = useState(null);
+  const [staffTab, setStaffTab] = useState('directory');
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
   const canEdit = canManage(profile?.role, 'manageStaffHours');
@@ -1142,40 +1221,73 @@ export default function StaffHoursPage() {
         </div>
       ) : (
         <div className="stack">
-          {nowMs === null ? (
-            <p role="status" aria-live="polite">
-              Loading transfer preview…
+          <div className="tabs-row" role="tablist" aria-label="Staff and hours sections">
+            {[
+              ['directory', 'Staff directory'],
+              ['hours', 'Business hours'],
+              ['holidays', 'Holidays'],
+              ['transfers', 'Transfers'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={staffTab === key}
+                className={staffTab === key ? 'tab-btn is-active' : 'tab-btn'}
+                onClick={() => setStaffTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="staff-tab-panel" hidden={staffTab !== 'transfers'}>
+            {nowMs === null ? (
+              <p role="status" aria-live="polite">
+                Loading transfer preview…
+              </p>
+            ) : (
+              <WhoWouldTransferPanel
+                businessHours={businessHours}
+                holidays={holidays}
+                staffDirectory={staffDirectory}
+                settings={settings}
+                nowMs={nowMs}
+              />
+            )}
+            <p className="notice notice-info mt-4">
+              Transfer destination, hours and day settings are configured in Follow-ups by admin
+              and manager accounts. Transfers stay off until configured, and manual callbacks
+              remain the default.
             </p>
-          ) : (
-            <WhoWouldTransferPanel
+          </div>
+          <div className="staff-tab-panel" hidden={staffTab !== 'hours'}>
+            <BusinessHoursSection
+              client={client}
               businessHours={businessHours}
-              holidays={holidays}
-              staffDirectory={staffDirectory}
-              settings={settings}
-              nowMs={nowMs}
+              canEdit={canEdit}
+              onChanged={load}
+              onNotice={setNotice}
             />
-          )}
-          <BusinessHoursSection
-            client={client}
-            businessHours={businessHours}
-            canEdit={canEdit}
-            onChanged={load}
-            onNotice={setNotice}
-          />
-          <HolidaysSection
-            client={client}
-            holidays={holidays}
-            canEdit={canEdit}
-            onChanged={load}
-            onNotice={setNotice}
-          />
-          <RotaSection
-            client={client}
-            staffDirectory={staffDirectory}
-            canEdit={canEdit}
-            onChanged={load}
-            onNotice={setNotice}
-          />
+          </div>
+          <div className="staff-tab-panel" hidden={staffTab !== 'holidays'}>
+            <HolidaysSection
+              client={client}
+              holidays={holidays}
+              canEdit={canEdit}
+              onChanged={load}
+              onNotice={setNotice}
+            />
+          </div>
+          <div className="staff-tab-panel" hidden={staffTab !== 'directory'}>
+            <RotaSection
+              client={client}
+              staffDirectory={staffDirectory}
+              canEdit={canEdit}
+              onChanged={load}
+              onNotice={setNotice}
+            />
+          </div>
         </div>
       )}
     </main>

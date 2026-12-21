@@ -121,6 +121,7 @@ function buildUserDrafts(list) {
 export default function SettingsPage() {
   const { client, profile, status } = useDashboardSession();
   const [form, setForm] = useState(null);
+  const [savedForm, setSavedForm] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [savingSection, setSavingSection] = useState('');
@@ -166,6 +167,7 @@ export default function SettingsPage() {
       const row = result?.data;
       if (!row) throw new Error('load_failed');
       setForm(settingsFormFromRow(row));
+      setSavedForm(settingsFormFromRow(row));
       loadedRef.current = true;
       setLoading(false);
     } catch {
@@ -467,6 +469,43 @@ export default function SettingsPage() {
     }
   };
 
+  const SECTION_FIELDS = {
+    languages: ['languages'],
+    callback: [
+      'callback_auto_enabled',
+      'callback_start',
+      'callback_end',
+      'callback_days',
+      'callback_max_attempts',
+      'callback_gap_minutes',
+      'callback_max_days_ahead',
+      'callback_default_time',
+      'missed_call_task',
+    ],
+    sla: ['sla_hours'],
+    merge: ['merge_tickets_hours'],
+    scoring: ['scoring'],
+    audio: ['audio_mode', 'audio_archive_cap_mb'],
+    notifications: [
+      'digest_enabled',
+      'digest_time',
+      'alert_email',
+      'alert_whatsapp',
+      'low_balance_amount',
+      'negative_grace',
+    ],
+    pii: ['mask_pii'],
+  };
+  const sectionDirty = {};
+  for (const key of Object.keys(SECTION_FIELDS)) {
+    sectionDirty[key] =
+      Boolean(form && savedForm) &&
+      SECTION_FIELDS[key].some(
+        (field) => JSON.stringify(form[field] ?? null) !== JSON.stringify(savedForm[field] ?? null),
+      );
+  }
+  const anyDirty = Object.values(sectionDirty).some(Boolean);
+
   if (status !== 'active') {
     return (
       <main className="page">
@@ -519,6 +558,12 @@ export default function SettingsPage() {
         </p>
         <p className="muted small">Times shown in IST.</p>
       </header>
+
+      {anyDirty ? (
+        <p className="notice notice-warn" role="status">
+          Unsaved changes. Save each changed section before leaving this page.
+        </p>
+      ) : null}
 
       {loading ? (
         <p role="status" aria-live="polite">
@@ -881,7 +926,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'languages' ? 'Saving…' : 'Save Languages'}
                 </button>
               </div>
@@ -1066,7 +1111,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'callback' ? 'Saving…' : 'Save Callback rules'}
                 </button>
               </div>
@@ -1122,7 +1167,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'sla' ? 'Saving…' : 'Save Due times'}
                 </button>
               </div>
@@ -1173,7 +1218,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'merge' ? 'Saving…' : 'Save Merging window'}
                 </button>
               </div>
@@ -1260,7 +1305,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'scoring' ? 'Saving…' : 'Save Scoring weights & bands'}
                 </button>
               </div>
@@ -1343,7 +1388,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'audio' ? 'Saving…' : 'Save Audio'}
                 </button>
               </div>
@@ -1459,7 +1504,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'notifications' ? 'Saving…' : 'Save Notifications'}
                 </button>
               </div>
@@ -1511,11 +1556,43 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== ''}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
                   {savingSection === 'pii' ? 'Saving…' : 'Save PII masking'}
                 </button>
               </div>
             </form>
+          </section>
+
+          <section
+            className="form-section stack settings-danger-zone"
+            id="settings-danger"
+            aria-labelledby="settings-danger-heading"
+          >
+            <div className="form-section-head">
+              <div className="stack">
+                <h2 id="settings-danger-heading">Dangerous actions</h2>
+                <p className="field-hint">
+                  Irreversible or high-impact actions are kept separate from routine settings.
+                  They require a reason and are recorded in the audit log where applicable.
+                </p>
+              </div>
+            </div>
+            <div className="notice notice-warn">
+              Pausing the phone line is performed in the AI agent screen. Erasing a contact and
+              their personal data is performed from the Contacts profile with an explicit DPDP
+              confirmation. Deactivating a staff account is performed in Users &amp; roles above.
+            </div>
+            <div className="row wrap">
+              <a className="btn btn-secondary btn-sm" href="/agent">
+                Open AI agent controls
+              </a>
+              <a className="btn btn-secondary btn-sm" href="/contacts">
+                Open Contacts
+              </a>
+              <a className="btn btn-secondary btn-sm" href="/followups">
+                Open transfer controls
+              </a>
+            </div>
           </section>
         </div>
       ) : null}

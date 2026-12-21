@@ -153,8 +153,15 @@ export default function CatalogPage() {
   const [csvError, setCsvError] = useState('');
   const [importResult, setImportResult] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [catalogTab, setCatalogTab] = useState('all');
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [brandFilter, setBrandFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [editDrawerOpen, setEditDrawerOpen] = useState(false);
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
+  const editOpenerRef = useRef(null);
+  const editDrawerRef = useRef(null);
 
   const load = useCallback(async () => {
     if (!client || status !== 'active') return;
@@ -233,6 +240,48 @@ export default function CatalogPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!editDrawerOpen) return undefined;
+    const timer = setTimeout(() => {
+      const first = editDrawerRef.current?.querySelector(
+        'select, input, textarea, button:not([disabled])',
+      );
+      if (first && typeof first.focus === 'function') first.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [editDrawerOpen]);
+
+  const closeEditDrawer = () => {
+    setEditDrawerOpen(false);
+    const opener = editOpenerRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  };
+
+  const trapEditDrawerFocus = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      handleCancelEdit();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = event.currentTarget;
+    const nodes = Array.from(
+      root.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((node) => !node.hasAttribute('hidden'));
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   if (status !== 'active') {
     return (
       <main className="page">
@@ -268,6 +317,36 @@ export default function CatalogPage() {
     }
   }
 
+  const brandOptions = Array.from(
+    new Set(catalogItems.map((item) => (typeof item.brand === 'string' ? item.brand.trim() : '')).filter(Boolean)),
+  ) .sort((a, b) => a.localeCompare(b));
+  const visibleCatalogItems = catalogItems.filter((item) => {
+    if (catalogTab === 'switches' && item.category !== 'switches') return false;
+    if (catalogTab === 'wires' && item.category !== 'wires') return false;
+    if (catalogTab === 'needs_confirmation' && item.needs_confirmation !== true) return false;
+    if (brandFilter !== 'all' && item.brand !== brandFilter) return false;
+    if (statusFilter === 'confirmed' && item.needs_confirmation !== false) return false;
+    if (statusFilter === 'needs_confirmation' && item.needs_confirmation !== true) return false;
+    if (statusFilter === 'active' && item.active === false) return false;
+    if (statusFilter === 'inactive' && item.active !== false) return false;
+    const term = catalogSearch.trim().toLowerCase();
+    if (!term) return true;
+    return [item.brand, item.series, item.category, item.notes, item.price_unit]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(term);
+  });
+  const openAddItem = (event) => {
+    if (event && typeof event.currentTarget === 'object') editOpenerRef.current = event.currentTarget;
+    setEditingId(null);
+    setForm(emptyCatalogForm());
+    setFormError('');
+    setNotice('');
+    setActionError('');
+    setEditDrawerOpen(true);
+  };
+
   const handleFormFieldChange = (event) => {
     const { name, type, value, checked } = event.target;
     setForm((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }));
@@ -279,17 +358,22 @@ export default function CatalogPage() {
     setFormError('');
   };
 
-  const handleStartEdit = (item) => {
+  const handleStartEdit = (item, event) => {
+    if (event && typeof event.currentTarget === 'object') editOpenerRef.current = event.currentTarget;
     setEditingId(item.id);
     setForm(formFromCatalogItem(item));
     setFormError('');
     setNotice('');
     setActionError('');
+    setEditDrawerOpen(true);
   };
 
   const handleCancelEdit = () => {
     resetForm();
     setActionError('');
+    setEditDrawerOpen(false);
+    const opener = editOpenerRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
   };
 
   const handleSaveItem = async (event) => {
@@ -314,6 +398,7 @@ export default function CatalogPage() {
         setEditingId(null);
         setForm(emptyCatalogForm());
         setFormError('');
+        setEditDrawerOpen(false);
         setNotice('Catalog item saved.');
         await load();
       } else {
@@ -370,11 +455,16 @@ export default function CatalogPage() {
               Maintain brands, series, prices, units and confirmation flags that feed the agent knowledge block.
             </p>
           </div>
-          <div className="row">
+          <div className="page-actions">
             <span className="role-badge">
               {profile?.role === 'viewer' ? 'Viewer · read-only' : profile?.role || 'Staff'}
             </span>
             <span className="pill pill-cold">{catalogItems.length} items</span>
+            {canEditCatalog ? (
+              <button type="button" className="btn btn-primary" onClick={openAddItem}>
+                + Add item
+              </button>
+            ) : null}
           </div>
         </div>
         <p className="muted small">
@@ -443,6 +533,75 @@ export default function CatalogPage() {
             </div>
           </div>
 
+          <div className="tabs-row" role="tablist" aria-label="Catalog views">
+            {[
+              ['all', 'All products'],
+              ['switches', 'Switches'],
+              ['wires', 'Wires'],
+              ['needs_confirmation', 'Needs confirmation'],
+              ['history', 'History'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={catalogTab === key}
+                className={catalogTab === key ? 'tab-btn is-active' : 'tab-btn'}
+                onClick={() => setCatalogTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="toolbar">
+            <div className="search-input">
+              <input
+                className="input"
+                type="text"
+                placeholder="Search brand or series..."
+                aria-label="Search brand or series"
+                value={catalogSearch}
+                onChange={(event) => setCatalogSearch(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="catalog-filter-brand">
+                Brand
+              </label>
+              <select
+                id="catalog-filter-brand"
+                className="select"
+                value={brandFilter}
+                onChange={(event) => setBrandFilter(event.target.value)}
+              >
+                <option value="all">All brands</option>
+                {brandOptions.map((brand) => (
+                  <option key={brand} value={brand}>
+                    {brand}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="catalog-filter-status">
+                Status
+              </label>
+              <select
+                id="catalog-filter-status"
+                className="select"
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+              >
+                <option value="all">All statuses</option>
+                <option value="confirmed">Confirmed</option>
+                <option value="needs_confirmation">Needs confirmation</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+
           {!canEditCatalog ? (
             <p className="notice notice-info">
               Read-only access. Catalog editing, bulk import and change history are limited to admin and manager
@@ -450,7 +609,7 @@ export default function CatalogPage() {
             </p>
           ) : null}
 
-          <section className="card stack" aria-labelledby="catalog-list-heading">
+          <section className="card stack" aria-labelledby="catalog-list-heading" hidden={catalogTab === 'history'}>
             <div className="card-head">
               <h2 id="catalog-list-heading" className="section-title">
                 Catalog items <span className="count-badge">{catalogItems.length}</span>
@@ -467,6 +626,22 @@ export default function CatalogPage() {
                     ? 'Add the first item or bulk import a CSV to build the agent product list.'
                     : 'Catalog items added by an admin or manager will appear here.'}
                 </p>
+              </div>
+            ) : visibleCatalogItems.length === 0 ? (
+              <div className="empty-state">
+                <p className="empty-state-title">No catalog items match these filters.</p>
+                <button
+                  type="button"
+                  className="btn btn-sm mt-2"
+                  onClick={() => {
+                    setCatalogSearch('');
+                    setBrandFilter('all');
+                    setStatusFilter('all');
+                    setCatalogTab('all');
+                  }}
+                >
+                  Clear filters
+                </button>
               </div>
             ) : (
               <div className="table-wrap" tabIndex={0} aria-label="Scrollable catalog table">
@@ -489,7 +664,7 @@ export default function CatalogPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {catalogItems.map((item) => (
+                    {visibleCatalogItems.map((item) => (
                       <tr key={item.id}>
                         <td>{categoryLabel(item.category)}</td>
                         <td>{item.brand || '—'}</td>
@@ -541,7 +716,7 @@ export default function CatalogPage() {
                               type="button"
                               className="btn btn-sm"
                               aria-label={`Edit ${item.brand || 'catalog item'}`}
-                              onClick={() => handleStartEdit(item)}
+                              onClick={(event) => handleStartEdit(item, event)}
                             >
                               Edit
                             </button>
@@ -555,10 +730,21 @@ export default function CatalogPage() {
             )}
           </section>
 
+          {canEditCatalog && editDrawerOpen ? (
+            <div
+              className="drawer-backdrop"
+              role="presentation"
+              onClick={handleCancelEdit}
+            />
+          ) : null}
+
           {canEditCatalog ? (
             <section
               id="catalog-edit-form"
-              className="card stack"
+              hidden={!editDrawerOpen}
+              ref={editDrawerRef}
+              onKeyDown={trapEditDrawerFocus}
+              className="card stack catalog-edit-drawer"
               aria-labelledby="catalog-form-heading"
             >
               <div className="card-head">
@@ -755,6 +941,9 @@ export default function CatalogPage() {
                   </p>
                 ) : null}
                 <div className="form-actions">
+                  <button type="button" className="btn" onClick={handleCancelEdit} disabled={saving}>
+                    Cancel
+                  </button>
                   <button type="submit" className="btn btn-primary" disabled={saving}>
                     {saving ? 'Saving…' : editingId ? 'Save changes' : 'Add item'}
                   </button>

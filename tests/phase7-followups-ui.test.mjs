@@ -438,7 +438,7 @@ test('layout adds Follow-ups nav item and icon additively while preserving all P
     source,
     /const navItems = isManagerOrAdmin\(role\)\s*\?\s*\[\.\.\.NAV_ITEMS,\s*\.\.\.MANAGER_NAV_ITEMS\]\s*:\s*NAV_ITEMS;/,
   );
-  assert.ok(source.includes("const MOBILE_NAV_HREFS = ['/', '/calls', '/contacts', '/tickets'];"));
+  assert.ok(source.includes("const MOBILE_NAV_HREFS = ['/', '/calls', '/tickets', '/followups'];"));
   assert.ok(source.includes('{mobileNavItems.map((item) => {'));
 });
 

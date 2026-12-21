@@ -25,6 +25,10 @@
  *   - SUPABASE_URL
  *   - SUPABASE_SERVICE_ROLE_KEY
  *
+ * Preview and publish also read transfer settings server-side from the
+ * settings columns through the transfer store; disabled or incomplete transfer
+ * settings render TRANSFER_OFF in the generated block.
+ *
  * Thin wiring only: request auth, validation, role gating, preview/publish
  * generation and response shaping live in the tested
  * ../_shared/knowledge-publish-handler.ts module.
@@ -33,6 +37,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.120.1';
 import { createSupabaseDashboardAuth } from '../_shared/dashboard-auth-supabase.ts';
 import { createSupabaseAdminStore } from '../_shared/admin-store-supabase.ts';
+import { createSupabaseTransferStore } from '../_shared/transfer-store-supabase.ts';
 import { createKnowledgePublishHandler } from '../_shared/knowledge-publish-handler.ts';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL');
@@ -75,6 +80,7 @@ if (
   const handler = createKnowledgePublishHandler({
     auth: createSupabaseDashboardAuth(client),
     store: createSupabaseAdminStore(client),
+    transferStore: createSupabaseTransferStore(client),
   });
   Deno.serve((req) => handler(req));
 }

@@ -17,8 +17,10 @@
  *   - validateKnowledgePublishRequest rejects unknown keys, unknown actions
  *     and invalid fields with a fixed 400 response and zero store calls;
  *   - preview and publish load the dataset from getKnowledgeDataset(), build
- *     the confirmed-only block solely with buildKnowledgeBlock (transfer is
- *     null until Phase 7), and return included/excluded/warnings verbatim;
+ *     the confirmed-only block solely with buildKnowledgeBlock (an optional
+ *     injected transferStore supplies the transfer config; absent or failing
+ *     store keeps transfer null so the generator renders TRANSFER_OFF), and
+ *     return included/excluded/warnings verbatim;
  *   - publish rejects a stale catalog_version before any write, then records
  *     the exact generated block and text with the verified profile id actor;
  *   - record_applied records only a developer-reported manual-assisted paste or
@@ -89,9 +91,18 @@ export interface KnowledgePublishStore {
   getAgentAppId(): Promise<AgentAppIdReadResult>;
 }
 
+export type KnowledgeTransferConfigResult =
+  | { ok: true; transfer: { enabled: boolean; number: string; hours: string } }
+  | { ok: false; error: string };
+
+export interface KnowledgeTransferStore {
+  getTransferConfig(): Promise<KnowledgeTransferConfigResult>;
+}
+
 interface HandlerDeps {
   auth: DashboardAuthAdapter;
   store: KnowledgePublishStore;
+  transferStore?: KnowledgeTransferStore;
 }
 
 interface LoadedContext {
@@ -118,13 +129,42 @@ function invalidResponse(): Response {
 }
 
 /**
+ * Read optional transfer config from the injected transfer store. Anything
+ * absent, failing, thrown or malformed fails safe to null so the generator
+ * renders TRANSFER_OFF without changing the response shape.
+ */
+async function readTransferConfig(
+  transferStore: KnowledgeTransferStore | undefined,
+): Promise<KnowledgeDataset['transfer']> {
+  if (!transferStore || typeof transferStore.getTransferConfig !== 'function') {
+    return null;
+  }
+  try {
+    const result = await transferStore.getTransferConfig();
+    if (isPlainObject(result) && result.ok === true && isPlainObject(result.transfer)) {
+      const transfer = result.transfer;
+      return {
+        enabled: transfer.enabled === true,
+        number: typeof transfer.number === 'string' ? transfer.number : '',
+        hours: typeof transfer.hours === 'string' ? transfer.hours : '',
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
  * Load the admin store dataset and run the confirmed-only generator. The
  * dataset always comes from the pinned `dataset` key (never `data`); missing
  * table fields normalise to empty arrays and missing settings to an empty
- * object. `transfer` is null in Phase 6 so the generator warns TRANSFER_OFF.
+ * object. `transfer` comes from the optional injected transfer store and is
+ * null when absent/failing so the generator warns TRANSFER_OFF.
  */
 async function loadContext(
   store: KnowledgePublishStore,
+  transferStore?: KnowledgeTransferStore,
 ): Promise<{ ok: true; context: LoadedContext } | { ok: false; response: Response }> {
   const readResult = await store.getKnowledgeDataset();
   if (!isPlainObject(readResult)) {
@@ -153,13 +193,14 @@ async function loadContext(
     start_hook_mode: rawSettings.start_hook_mode as KnowledgeSettings['start_hook_mode'],
     timezone: rawSettings.timezone as KnowledgeSettings['timezone'],
   };
+  const transfer = await readTransferConfig(transferStore);
   const generatorDataset: KnowledgeDataset = {
     branches: branches as KnowledgeDataset['branches'],
     catalog_items: catalogItems as KnowledgeDataset['catalog_items'],
     business_hours: businessHours as KnowledgeDataset['business_hours'],
     holidays: holidays as KnowledgeDataset['holidays'],
     settings: generatorSettings,
-    transfer: null,
+    transfer,
   };
   const block = buildKnowledgeBlock(generatorDataset);
   return { ok: true, context: { block, settings: rawSettings } };
@@ -177,8 +218,11 @@ function responseFromStoreWrite(
   return jsonResponse(200, shape(data));
 }
 
-async function handlePreview(store: KnowledgePublishStore): Promise<Response> {
-  const loaded = await loadContext(store);
+async function handlePreview(
+  store: KnowledgePublishStore,
+  transferStore?: KnowledgeTransferStore,
+): Promise<Response> {
+  const loaded = await loadContext(store, transferStore);
   if (!loaded.ok) return loaded.response;
   const { block, settings } = loaded.context;
   return jsonResponse(200, {
@@ -199,8 +243,9 @@ async function handlePublish(
   store: KnowledgePublishStore,
   actor: string,
   value: Record<string, unknown>,
+  transferStore?: KnowledgeTransferStore,
 ): Promise<Response> {
-  const loaded = await loadContext(store);
+  const loaded = await loadContext(store, transferStore);
   if (!loaded.ok) return loaded.response;
   const { block, settings } = loaded.context;
   if (value.catalog_version !== settings.catalog_version) {
@@ -277,6 +322,7 @@ export function createKnowledgePublishHandler(
 ): (request: Request) => Promise<Response> {
   const auth = deps.auth;
   const store = deps.store;
+  const transferStore = deps.transferStore;
   return async function knowledgePublishHandler(request: Request): Promise<Response> {
     try {
       if (request && request.method === 'OPTIONS') {
@@ -305,10 +351,10 @@ export function createKnowledgePublishHandler(
       const action = value.action;
 
       if (action === 'preview') {
-        return await handlePreview(store);
+        return await handlePreview(store, transferStore);
       }
       if (action === 'publish') {
-        return await handlePublish(store, actor, value);
+        return await handlePublish(store, actor, value, transferStore);
       }
       if (action === 'record_applied') {
         return await handleRecordApplied(store, actor, value);

@@ -533,17 +533,21 @@ export default function PublishPage() {
   const previewSummaryText =
     previewResult && typeof previewResult.preview === 'string' ? previewResult.preview : '';
   const canMarkStaging = stagingReady(selectedPublication);
+  const stepPreviewDone = Boolean(previewResult);
+  const stepTestDone = Boolean(selectedPublication && isStagingTested(selectedPublication));
+  const stepReleaseDone = Boolean(lastPublish) && !outOfDate.outOfDate;
+  const activeStep = !stepPreviewDone ? 2 : !selectedPublication || !stepTestDone ? 3 : 4;
 
   return (
     <main className="page">
       <header className="page-head">
         <div className="page-head-row">
           <div>
-            <p className="eyebrow">Knowledge</p>
-            <h1>Publish to agent</h1>
+            <p className="eyebrow">Publish to agent</p>
+            <h1>Publish changes to AI agent</h1>
             <p className="page-subtitle">
-              Preview confirmed-only agent knowledge, publish a versioned record, then record the
-              manual paste or MCP apply.
+              Review confirmed-only knowledge, test the agent version, then release it without
+              confusing a saved draft with a live version.
             </p>
           </div>
           <div className="row">
@@ -553,6 +557,41 @@ export default function PublishPage() {
         </div>
         <p className="muted small">Times shown in IST.</p>
       </header>
+
+      <div className="stepper" role="list" aria-label="Publishing steps">
+        {[
+          { n: 1, label: 'Review changes', href: '#catalog-versions-heading', done: true },
+          { n: 2, label: 'Preview agent knowledge', href: '#preview-heading', done: stepPreviewDone },
+          { n: 3, label: 'Test version', href: '#staging-tested-heading', done: stepTestDone },
+          { n: 4, label: 'Release', href: '#publish-heading', done: stepReleaseDone },
+        ].map((step) => (
+          <a
+            key={step.n}
+            className={
+              step.n === activeStep
+                ? 'step is-active'
+                : step.done
+                  ? 'step is-done'
+                  : 'step'
+            }
+            href={step.href}
+            role="listitem"
+          >
+            <span className="step__num">{step.done ? '✓' : step.n}</span>
+            {step.n}. {step.label}
+          </a>
+        ))}
+      </div>
+
+      <div className="row publish-status-legend" aria-label="Publishing states">
+        <span className="badge badge--amber">Needs confirmation</span>
+        <span className="badge badge--green">Confirmed</span>
+        <span className="badge badge--neutral">Draft changes</span>
+        <span className="badge badge--blue">Ready for testing</span>
+        <span className="badge badge--green">Tested</span>
+        <span className="badge badge--blue">Live</span>
+        <span className="badge badge--red">Release failed</span>
+      </div>
 
       {loading ? (
         <p role="status" aria-live="polite">
@@ -569,6 +608,7 @@ export default function PublishPage() {
         <div className="stack">
           <section className="card stack" aria-labelledby="catalog-versions-heading">
             <div className="card-head">
+              <p className="eyebrow">Step 1 · Review changes</p>
               <h2 id="catalog-versions-heading" className="section-title">
                 Catalog versions
               </h2>
@@ -610,6 +650,7 @@ export default function PublishPage() {
           <section className="card stack" aria-labelledby="preview-heading">
             <div className="card-head">
               <div>
+                <p className="eyebrow">Step 2 · Preview agent knowledge</p>
                 <h2 id="preview-heading" className="section-title">
                   Confirmed-only preview
                 </h2>
@@ -781,6 +822,7 @@ export default function PublishPage() {
           <section className="card stack" aria-labelledby="publish-heading">
             <div className="card-head">
               <div>
+                <p className="eyebrow">Step 4 · Release confirmation</p>
                 <h2 id="publish-heading" className="section-title">
                   Publish knowledge record
                 </h2>
@@ -791,6 +833,11 @@ export default function PublishPage() {
               </div>
             </div>
             <form className="stack" onSubmit={handlePublish}>
+              <p className="note-box">
+                Active calls: <strong>Unknown</strong>. The dashboard cannot read a live call count
+                here. Calls already in progress finish normally; new incoming calls may not be
+                answered during a short deployment pause.
+              </p>
               <label className="checkbox-row" htmlFor="publish-confirm">
                 <input
                   id="publish-confirm"
@@ -1022,6 +1069,7 @@ export default function PublishPage() {
           >
             <div className="card-head">
               <div>
+                <p className="eyebrow">Step 3 · Test version</p>
                 <h2 id="staging-tested-heading" className="section-title">
                   Mark staging tested
                 </h2>

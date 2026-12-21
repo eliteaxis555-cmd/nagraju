@@ -301,7 +301,13 @@ test('each section Save validates, invokes settings-update with {patch} once, di
     source.indexOf('validateSettingsForm(section, form)') <
       source.indexOf("invokeDashboardFunction(client, 'settings-update'"),
   );
-  assert.equal((source.match(/disabled=\{savingSection !== ''\}/g) || []).length, 9);
+  // Design §24: the eight section Save buttons stay disabled until that section changes
+  // (and while saving); the reset-to-seed button remains disabled only while saving.
+  assert.equal(
+    (source.match(/disabled=\{savingSection !== '' \|\| !sectionDirty\[section\]\}/g) || []).length,
+    8,
+  );
+  assert.equal((source.match(/disabled=\{savingSection !== ''\}/g) || []).length, 1);
   assert.ok(source.includes('await loadSettings();'));
   assert.ok(source.includes('setSectionNotices((current) => ({'));
   assert.ok(source.includes("`${SECTION_NAMES[section] || 'Settings'} saved.`"));

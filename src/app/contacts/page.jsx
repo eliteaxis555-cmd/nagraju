@@ -397,14 +397,22 @@ function ContactsView() {
   if (!contactId) {
     return (
       <main className="page">
-        <div className="page-head">
-          <h1>Contacts</h1>
-          <p className="muted">
-            Times shown in IST.{' '}
-            {profile?.role === 'viewer' ? 'Phone numbers are masked for viewer accounts.' : ''}
-          </p>
-          <p className="muted">Contacts search and filters are not part of this phase.</p>
-        </div>
+        <header className="page-head">
+          <div>
+            <h1>Contacts</h1>
+            <p className="page-sub">Customer profiles, enquiry scores and recent activity.</p>
+            <p className="muted small">
+              Times shown in IST.{' '}
+              {profile?.role === 'viewer' ? 'Phone numbers are masked for viewer accounts.' : ''}
+            </p>
+            <p className="muted small">Contacts search and filters are not part of this phase.</p>
+          </div>
+          <div className="page-actions">
+            <span className="role-badge">
+              {profile?.role === 'viewer' ? 'Viewer · read-only' : profile?.role || 'Staff'}
+            </span>
+          </div>
+        </header>
         {notice ? <p role="status" aria-live="polite" className="notice-ok">{notice}</p> : null}
         {actionError ? <p role="alert" className="notice-error">{actionError}</p> : null}
         {loading ? (
@@ -463,10 +471,12 @@ function ContactsView() {
 
   return (
     <main className="page">
-      <div>
+      <div className="breadcrumb">
         <Link href="/contacts">← Back to contacts</Link>
+        <span aria-hidden="true">/</span>
+        <span>Customer profile</span>
       </div>
-      <div className="page-head">
+      <div className="page-head page-head--contact">
         <div className="page-head-row">
           <div className="contact-identity">
           <span className="avatar" aria-hidden="true">
@@ -476,7 +486,7 @@ function ContactsView() {
           <h1>{contact?.name || 'Unnamed caller'}</h1>
           {contact?.is_vip ? <span className="pill pill-warm">VIP</span> : null}
           {contact?.blocked ? <span className="pill pill-hot">Blocked</span> : null}
-          {contact?.do_not_call ? <span className="pill pill-hot">Do not call</span> : null}
+          {contact?.do_not_call ? <span className="pill pill-warn">Do not call</span> : null}
           {contact?.band ? (
             <span className={`pill pill-${contact.band}`}>{contact.band}</span>
           ) : null}
@@ -508,8 +518,8 @@ function ContactsView() {
           <Link href="/contacts">Back to contacts</Link>
         </div>
       ) : contact ? (
-        <div className="stack">
-          <section className="card" aria-labelledby="contact-profile">
+        <div className="contact-detail-layout">
+          <section className="card contact-profile-card" aria-labelledby="contact-profile">
             <h2 id="contact-profile" className="section-title">
               Profile
             </h2>
@@ -572,7 +582,7 @@ function ContactsView() {
             ) : null}
           </section>
 
-          <section className="card" aria-labelledby="contact-timeline">
+          <section className="card contact-activity-card" aria-labelledby="contact-timeline">
             <div className="card-head">
               <h2 id="contact-timeline" className="section-title">
                 Timeline
@@ -601,7 +611,7 @@ function ContactsView() {
             )}
           </section>
 
-          <section className="card" aria-labelledby="contact-score">
+          <section className="card lead-score-card" aria-labelledby="contact-score">
             <h2 id="contact-score" className="section-title">
               Enquiry score
             </h2>
@@ -609,14 +619,29 @@ function ContactsView() {
               <p className="muted">No score yet.</p>
             ) : (
               <div className="stack">
-                <div className="row">
-                  <span className="pill">Score {scoreView.score ?? '—'}</span>
+                <div className="profile-score-head">
+                  <strong className="profile-score-value numeric">
+                    {scoreView.score ?? '—'} / 100
+                  </strong>
                   {scoreView.band ? (
                     <span className={`pill pill-${scoreView.band}`}>{scoreView.band}</span>
                   ) : null}
+                </div>
+                <div className="score-bar" aria-hidden="true">
+                  <span
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, Number(scoreView.score) || 0),
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="row">
                   {contact.score_locked ? (
                     <span className="pill pill-warm">Score locked</span>
                   ) : null}
+                  <span className="muted small">Weighted from configured signals.</span>
                 </div>
                 <p className="label">Why-breakdown</p>
                 {scoreView.signals.length > 0 ? (
@@ -663,7 +688,7 @@ function ContactsView() {
             ) : null}
           </section>
 
-          <section className="card" aria-labelledby="contact-notes">
+          <section className="card contact-notes-card" aria-labelledby="contact-notes">
             <h2 id="contact-notes" className="section-title">
               Notes
             </h2>
@@ -710,7 +735,7 @@ function ContactsView() {
           can(profile?.role, 'blockContact') ||
           can(profile?.role, 'lockScore') ||
           can(profile?.role, 'eraseContact') ? (
-            <div className="stack">
+            <div className="stack contact-actions-stack">
               <h2>Actions</h2>
               {can(profile?.role, 'writeContacts') ? (
                 <section className="card" aria-labelledby="contact-edit-profile">

@@ -8,6 +8,7 @@ import { formatIst } from '../lib/ist.mjs';
 import { fetchAllRows } from '../lib/paging.mjs';
 import { useLiveRefresh } from '../lib/use-live-refresh.mjs';
 import FollowupActions from '../components/FollowupActions.jsx';
+import Icon from '../components/Icon.jsx';
 
 const rupeeFormatter = new Intl.NumberFormat('en-IN');
 const formatCurrency = (value) => `₹${rupeeFormatter.format(value)}`;
@@ -29,6 +30,30 @@ const TRANSFER_REASON_LABELS = {
   marked_not_answered: 'Marked not answered',
   rerang_within_30m: 'Caller rang again within 30 minutes',
 };
+
+const PRIORITY_TONES = {
+  urgent: 'red',
+  high: 'amber',
+  normal: 'neutral',
+  low: 'neutral',
+};
+
+function badgeToneForOutcome(outcome) {
+  if (outcome === 'ticket_created') return 'blue';
+  if (outcome === 'visit_planned') return 'green';
+  if (outcome === 'abandoned' || outcome === 'spam') return 'red';
+  return 'neutral';
+}
+
+function TodayItem({ sectionKey, item, view, client, profile, onChanged }) {
+  if (!item) return null;
+  if (item.kind === 'ticket') return <TicketItem item={item} view={view} />;
+  if (item.kind === 'followup') {
+    return <FollowupItem item={item} client={client} profile={profile} onChanged={onChanged} />;
+  }
+  if (item.kind === 'balance') return <BalanceItem item={item} />;
+  return <CallItem item={item} sectionKey={sectionKey} />;
+}
 
 function TicketItem({ item, view }) {
   return (
@@ -111,31 +136,32 @@ function BalanceItem({ item }) {
   );
 }
 
-function TodayItem({ sectionKey, item, view, client, profile, onChanged }) {
-  if (!item) return null;
-  if (item.kind === 'ticket') return <TicketItem item={item} view={view} />;
-  if (item.kind === 'followup') {
-    return <FollowupItem item={item} client={client} profile={profile} onChanged={onChanged} />;
-  }
-  if (item.kind === 'balance') return <BalanceItem item={item} />;
-  return <CallItem item={item} sectionKey={sectionKey} />;
-}
-
 function TodaySection({ section, view, client, profile, onChanged }) {
   return (
     <section
-      className="card"
+      className="card card--flush today-section-card"
       data-section={section.key}
       aria-labelledby={`today-${section.key}`}
     >
-      <div className="card-head">
-        <h2 id={`today-${section.key}`} className="section-title">
-          {section.title} <span className="count-badge">{section.count}</span>
-        </h2>
-        <p className="muted small">{SECTION_DESCRIPTIONS[section.key] || ''}</p>
+      <div className="card__head">
+        <div>
+          <h2 id={`today-${section.key}`} className="section-title">
+            {section.title} <span className="count-badge">{section.count}</span>
+          </h2>
+          <p className="card__sub">{SECTION_DESCRIPTIONS[section.key] || ''}</p>
+        </div>
+        {section.key === 'due_callbacks' ? (
+          <Link className="card__link" href="/followups">
+            View all
+          </Link>
+        ) : (
+          <Link className="card__link" href="/calls">
+            View all
+          </Link>
+        )}
       </div>
       {section.items.length === 0 ? (
-        <p className="empty-quiet">Nothing here right now.</p>
+        <p className="empty-quiet today-section-empty">Nothing here right now.</p>
       ) : (
         <ul className="today-list">
           {section.items.map((item, index) => (
@@ -159,7 +185,11 @@ function TodaySection({ section, view, client, profile, onChanged }) {
 export default function TodayPage() {
   const { client, profile, status } = useDashboardSession();
   const [view, setView] = useState(null);
+  const [recentCalls, setRecentCalls] = useState([]);
+  const [callsToday, setCallsToday] = useState(null);
+  const [attentionTab, setAttentionTab] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [online, setOnline] = useState(true);
   const [error, setError] = useState(null);
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
@@ -215,10 +245,16 @@ export default function TodayPage() {
       ) {
         throw new Error('load_failed');
       }
+      const callRows = Array.isArray(callsRes?.data) ? callsRes.data : [];
+      const todayKey = formatIst(now).slice(0, 10);
+      setCallsToday(
+        callRows.filter((row) => formatIst(row.started_at).slice(0, 10) === todayKey).length,
+      );
+      setRecentCalls(callRows.slice(0, 5));
       const nextView = buildTodayViewModel(
         {
           tickets: ticketsRes?.data ?? [],
-          calls: callsRes?.data ?? [],
+          calls: callRows,
           followups: followupsRes?.data ?? [],
           walletBalance: walletRes?.data?.balance ?? null,
           settings: settingsRes?.data ?? {},
@@ -249,6 +285,18 @@ export default function TodayPage() {
     };
   }, []);
 
+  useEffect(() => {
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) setOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
   useLiveRefresh(client, ['calls', 'tickets', 'followups', 'wallet_entries'], load);
 
   if (status !== 'active') {
@@ -267,30 +315,149 @@ export default function TodayPage() {
     Number.isFinite(view.lowBalanceThreshold) &&
     view.balance <= view.lowBalanceThreshold;
 
+  const sectionMap = {};
+  if (view) {
+    for (const section of view.sections) {
+      sectionMap[section.key] = section;
+    }
+  }
+  const todayKey = view ? formatIst(view.now).slice(0, 10) : '';
+  const countFor = (key) => sectionMap[key]?.count ?? 0;
+  const kpis = [
+    {
+      key: 'inbound_calls',
+      label: 'Inbound calls',
+      value: callsToday !== null ? callsToday : '—',
+      sub: 'Answered today',
+      icon: 'trending-up',
+      href: `/calls?date=${todayKey}`,
+    },
+    {
+      key: 'estimates',
+      label: 'Estimates waiting',
+      value: countFor('estimate_requests'),
+      sub: 'Waiting for staff follow-up',
+      icon: 'file',
+      href: '/tickets',
+    },
+    {
+      key: 'callbacks',
+      label: 'Callbacks due',
+      value: countFor('due_callbacks'),
+      sub: 'Scheduled callbacks due',
+      meta: 'Scheduled callbacks due',
+      icon: 'calendar-clock',
+      href: '/followups',
+    },
+    {
+      key: 'visits',
+      label: 'Planned visits',
+      value: countFor('planned_visits'),
+      sub: 'Callers planning a branch visit',
+      icon: 'store',
+      href: '#today-planned_visits',
+    },
+  ];
+
+  const attentionSections = ['complaints_urgent', 'estimate_requests', 'due_tickets']
+    .map((key) => sectionMap[key])
+    .filter(Boolean);
+  const allAttentionItems = [];
+  for (const section of attentionSections) {
+    for (const item of section.items) {
+      allAttentionItems.push({ ...item, attentionSection: section.key });
+    }
+  }
+  const attentionCounts = {
+    all: allAttentionItems.length,
+    urgent: allAttentionItems.filter(
+      (item) =>
+        item.priority === 'urgent' ||
+        item.attentionSection === 'complaints_urgent',
+    ).length,
+    estimates: allAttentionItems.filter(
+      (item) => item.type === 'estimate_request' || item.attentionSection === 'estimate_requests',
+    ).length,
+    complaints: allAttentionItems.filter(
+      (item) =>
+        item.type === 'complaint' ||
+        (item.attentionSection === 'complaints_urgent' && item.type !== 'estimate_request'),
+    ).length,
+  };
+  const attentionItems = allAttentionItems
+    .filter((item) => {
+      if (attentionTab === 'urgent') {
+        return (
+          item.priority === 'urgent' || item.attentionSection === 'complaints_urgent'
+        );
+      }
+      if (attentionTab === 'estimates') {
+        return (
+          item.type === 'estimate_request' || item.attentionSection === 'estimate_requests'
+        );
+      }
+      if (attentionTab === 'complaints') {
+        return (
+          item.type === 'complaint' ||
+          (item.attentionSection === 'complaints_urgent' && item.type !== 'estimate_request')
+        );
+      }
+      return true;
+    })
+    .slice(0, 5);
+
+  const missedCount = countFor('missed_lost_calls') + countFor('failed_transfers');
+  const unansweredSection = sectionMap.unanswered_questions;
+  const topUnanswered =
+    unansweredSection && unansweredSection.items.length > 0
+      ? unansweredSection.items[0].unanswered_question
+      : null;
+
   return (
     <main className="page">
       <header className="page-head">
-        <div className="page-head-row">
+        <div>
+          <h1>Today</h1>
+          <p className="page-sub">
+            {view ? formatIst(view.now) : 'Operations overview'} · Times shown in IST
+          </p>
+        </div>
+        <div className="page-actions">
+          <Link className="btn" href="/setup">
+            <Icon name="list-checks" size={16} /> Setup checklist
+          </Link>
+          <Link className="btn btn--primary" href="/tickets">
+            <Icon name="tickets" size={16} /> Open tickets
+          </Link>
+        </div>
+      </header>
+
+      {!online ? (
+        <div className="notice notice-warn online-notice" role="status">
           <div>
-            <p className="eyebrow">{view ? formatIst(view.now) : 'Operations overview'}</p>
-            <h1>Today</h1>
+            <strong>Live updates are temporarily unavailable.</strong> Showing the last loaded
+            information. The AI calling line is not affected by this dashboard connection issue.
           </div>
-          <div className="wallet-summary">
-            <span className="muted small">Prepaid wallet</span>
-            <strong className="numeric">
-              {view && Number.isFinite(view.balance) ? formatCurrency(view.balance) : '—'}
-            </strong>
+          <button type="button" className="btn btn--sm" onClick={() => load()}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {lowBalanceAlarm ? (
+        <div className="notice notice-warn" role="status">
+          <Icon name="alert-triangle" />
+          <div className="banner__body">
+            <span className="banner__title">Low balance:</span> {formatCurrency(view.balance)}{' '}
+            is at or below the alert threshold {formatCurrency(view.lowBalanceThreshold)}.
+            <div className="banner__actions">
+              <Link className="btn btn--sm" href="/credit">
+                View billing
+              </Link>
+            </div>
           </div>
         </div>
-        <p className="page-subtitle">A clear view of the calls and follow-ups that need the team’s attention.</p>
-        <p className="muted small">Times shown in IST</p>
-        {lowBalanceAlarm ? (
-          <p className="notice notice-warn" role="status">
-            Low balance: {formatCurrency(view.balance)} is at or below the alert threshold{' '}
-            {formatCurrency(view.lowBalanceThreshold)}.
-          </p>
-        ) : null}
-      </header>
+      ) : null}
 
       {loading ? (
         <p role="status" aria-live="polite">
@@ -304,37 +471,241 @@ export default function TodayPage() {
           </button>
         </div>
       ) : view ? (
-        <div className="stack">
+        <>
           <section className="kpi-grid" aria-label="Today overview">
-            {[
-              { key: 'estimate_requests', label: 'Estimate requests', meta: 'Waiting for staff follow-up' },
-              { key: 'complaints_urgent', label: 'Complaints & urgent', meta: 'Needs staff attention' },
-              { key: 'due_callbacks', label: 'Callbacks due', meta: 'Scheduled callbacks due' },
-              { key: 'missed_lost_calls', label: 'Missed & lost calls', meta: 'Review and follow up' },
-            ].map((stat) => {
-              const section = view.sections.find((item) => item.key === stat.key);
-              return (
-                <article className="stat-card" key={stat.key}>
-                  <span className="stat-card-label">{stat.label}</span>
-                  <strong className="stat-card-value">{section?.count ?? 0}</strong>
-                  <span className="stat-card-meta">{stat.meta}</span>
-                </article>
-              );
-            })}
-          </section>
-          <div className="today-layout">
-            {view.sections.map((section) => (
-              <TodaySection
-                key={section.key}
-                section={section}
-                view={view}
-                client={client}
-                profile={profile}
-                onChanged={load}
-              />
+            {kpis.map((stat) => (
+              <Link className="card kpi" key={stat.key} href={stat.href}>
+                <div className="kpi__top">
+                  <span className="kpi__label">{stat.label}</span>
+                  <span className="kpi__icon">
+                    <Icon name={stat.icon} size={18} />
+                  </span>
+                </div>
+                <div className="kpi__value">{stat.value}</div>
+                <div className="kpi__sub">{stat.sub}</div>
+              </Link>
             ))}
+          </section>
+
+          <div className="today-grid">
+            <div className="col-8 stack-gap">
+              <section className="card card--flush" aria-label="Needs attention">
+                <div className="card__head">
+                  <div>
+                    <h2 className="card__title">Needs attention</h2>
+                    <p className="card__sub">
+                      Priority work queue · open a ticket to work it
+                    </p>
+                  </div>
+                  <Link className="card__link" href="/tickets">
+                    View all <Icon name="arrow-right" size={13} />
+                  </Link>
+                </div>
+                <div className="attention-tabs" role="tablist" aria-label="Attention filters">
+                  {[
+                    ['all', 'All'],
+                    ['urgent', 'Urgent'],
+                    ['estimates', 'Estimates'],
+                    ['complaints', 'Complaints'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={attentionTab === key}
+                      className={attentionTab === key ? 'tab-btn is-active' : 'tab-btn'}
+                      onClick={() => setAttentionTab(key)}
+                    >
+                      {label}{' '}
+                      <span className="tab-btn__count">{attentionCounts[key]}</span>
+                    </button>
+                  ))}
+                </div>
+                {attentionItems.length === 0 ? (
+                  <p className="empty-quiet today-section-empty">
+                    Nothing here right now.
+                  </p>
+                ) : (
+                  <div className="attention-list">
+                    {attentionItems.map((item) => (
+                      <Link
+                        key={`${item.attentionSection}-${item.id ?? item.ticket_number}`}
+                        className="attention-row"
+                        href="/tickets"
+                      >
+                        <span className="attention-row__icon" aria-hidden="true">
+                          <Icon
+                            name={
+                              item.priority === 'urgent' || item.type === 'complaint'
+                                ? 'alert-triangle'
+                                : 'file'
+                            }
+                            size={17}
+                          />
+                        </span>
+                        <div>
+                          <div className="attention-row__title">
+                            {item.summary || item.type || 'Ticket'}
+                          </div>
+                          <div className="attention-row__meta">
+                            <span className="mono">{item.ticket_number}</span>
+                            <span className="muted">·</span>
+                            <span>{item.status || 'open'}</span>
+                            {view.slaConfigured && item.due_at ? (
+                              <>
+                                <span className="muted">·</span>
+                                <span>Due {formatIst(item.due_at)}</span>
+                              </>
+                            ) : null}
+                            {view.slaConfigured && item.due_at && item.overdue ? (
+                              <span className="pill pill-urgent">Overdue</span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="attention-row__right">
+                          {item.created_at ? (
+                            <span className="attention-row__time">
+                              {formatIst(item.created_at)}
+                            </span>
+                          ) : null}
+                          {item.priority ? (
+                            <span
+                              className={`badge badge--${
+                                PRIORITY_TONES[item.priority] || 'neutral'
+                              }`}
+                            >
+                              {item.priority}
+                            </span>
+                          ) : null}
+                          <Icon name="chevron-right" size={16} className="chevron" />
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className="card card--flush" aria-labelledby="today-recent-calls">
+                <div className="card__head card__head--border">
+                  <div>
+                    <h2 className="card__title" id="today-recent-calls">
+                      Recent calls
+                    </h2>
+                    <p className="card__sub">Most recent completed calls in the last 14 days</p>
+                  </div>
+                  <Link className="card__link" href="/calls">
+                    All calls <Icon name="arrow-right" size={13} />
+                  </Link>
+                </div>
+                {recentCalls.length === 0 ? (
+                  <p className="empty-quiet today-section-empty">
+                    Nothing here right now.
+                  </p>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Caller</th>
+                          <th scope="col">Enquiry</th>
+                          <th scope="col">Outcome</th>
+                          <th scope="col">Time (IST)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {recentCalls.map((row) => (
+                          <tr key={row.id}>
+                            <td>
+                              <Link className="cell-main" href={`/call?id=${row.id}`}>
+                                {row.contact_id ? 'Customer' : 'Unknown caller'}
+                              </Link>
+                              {row.contact_id ? (
+                                <>
+                                  {' '}
+                                  <Link
+                                    className="cell-sub"
+                                    href={`/contacts?id=${row.contact_id}`}
+                                  >
+                                    Contact
+                                  </Link>
+                                </>
+                              ) : null}
+                            </td>
+                            <td>
+                              <span className="clip-2">{row.summary || '—'}</span>
+                            </td>
+                            <td>
+                              <span className={`badge badge--${badgeToneForOutcome(row.outcome)}`}>
+                                {row.outcome ? String(row.outcome).replace(/_/g, ' ') : '—'}
+                              </span>
+                            </td>
+                            <td className="muted numeric">{formatIst(row.started_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <div className="today-compact-grid">
+                <Link className="card compact-card" href="/review">
+                  <div className="compact-card__title">
+                    <Icon name="list-checks" size={16} /> Call review
+                  </div>
+                  <div className="compact-card__stat">{countFor('flagged_calls')}</div>
+                  <div className="compact-card__text">
+                    Calls flagged for negative sentiment in the last 7 days.
+                  </div>
+                  <span className="compact-card__link">
+                    Open review queue <Icon name="arrow-right" size={13} />
+                  </span>
+                </Link>
+                <Link className="card compact-card" href="/calls">
+                  <div className="compact-card__title">
+                    <Icon name="arrow-right" size={16} /> Missed &amp; transfers
+                  </div>
+                  <div className="compact-card__stat">{missedCount}</div>
+                  <div className="compact-card__text">
+                    Abandoned calls, missed-call tasks and possible failed transfers.
+                  </div>
+                  <span className="compact-card__link">
+                    Review calls <Icon name="arrow-right" size={13} />
+                  </span>
+                </Link>
+                <Link className="card compact-card" href="/reports">
+                  <div className="compact-card__title">
+                    <Icon name="file" size={16} /> Unanswered questions
+                  </div>
+                  <div className="compact-card__stat">{countFor('unanswered_questions')}</div>
+                  <div className="compact-card__text">
+                    {topUnanswered
+                      ? `Top: ${topUnanswered}`
+                      : 'Questions the AI could not answer.'}
+                  </div>
+                  <span className="compact-card__link">
+                    Open reports <Icon name="arrow-right" size={13} />
+                  </span>
+                </Link>
+              </div>
+            </div>
+
+            <div className="col-4 stack-gap">
+              {view.sections.map((section) => (
+                section.key === 'planned_visits' || section.key === 'due_callbacks' ? (
+                  <TodaySection
+                    key={section.key}
+                    section={section}
+                    view={view}
+                    client={client}
+                    profile={profile}
+                    onChanged={load}
+                  />
+                ) : null
+              ))}
+            </div>
           </div>
-        </div>
+        </>
       ) : null}
     </main>
   );

@@ -271,6 +271,8 @@ function BranchEditForm({ client, branch, onDone, onCancel, onNotice }) {
 
 function BranchCard({ client, branch, canEdit, onChanged, onNotice }) {
   const [editing, setEditing] = useState(false);
+  const editButtonRef = useRef(null);
+  const editDrawerRef = useRef(null);
   const sells = Array.isArray(branch.sells)
     ? branch.sells.filter(
         (item) => typeof item === 'string' && item.trim() !== '',
@@ -278,17 +280,59 @@ function BranchCard({ client, branch, canEdit, onChanged, onNotice }) {
     : [];
   const hoursText = branchHoursText(branch.hours);
 
+  useEffect(() => {
+    if (!editing) return undefined;
+    const timer = setTimeout(() => {
+      const first = editDrawerRef.current?.querySelector(
+        'input, select, textarea, button:not([disabled])',
+      );
+      if (first && typeof first.focus === 'function') first.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [editing]);
+
+  const closeEditor = () => {
+    setEditing(false);
+    const opener = editButtonRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  };
+
+  const trapEditorFocus = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeEditor();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = event.currentTarget;
+    const nodes = Array.from(
+      root.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   const handleSaved = async () => {
     if (typeof onChanged === 'function') await onChanged();
-    setEditing(false);
+    closeEditor();
   };
 
   return (
-    <article className="card stack">
-      <div className="card-head">
-        <div className="stack">
-          <div className="row wrap">
-            <h2 className="section-title">{branch.name || 'Unnamed branch'}</h2>
+    <article className="card branch-card">
+      <div className="branch-card__head">
+        <div>
+          <h2 className="branch-card__name">{branch.name || 'Unnamed branch'}</h2>
+          <div className="row wrap mt-1">
             {branch.is_head_office === true ? (
               <span className="pill pill-open">Head office</span>
             ) : null}
@@ -303,13 +347,10 @@ function BranchCard({ client, branch, canEdit, onChanged, onNotice }) {
               <span className="pill pill-warm">Needs confirmation</span>
             )}
           </div>
-          <span className="muted small">
-            Branch code <span className="mono">{branch.code}</span> · Sort{' '}
-            {branch.sort ?? '—'} · Updated {formatIst(branch.updated_at)}
-          </span>
         </div>
         {canEdit && !editing ? (
           <button
+            ref={editButtonRef}
             type="button"
             className="btn btn-secondary btn-sm"
             aria-expanded={editing}
@@ -319,52 +360,73 @@ function BranchCard({ client, branch, canEdit, onChanged, onNotice }) {
           </button>
         ) : null}
       </div>
-      <dl className="detail-grid">
-        <div className="detail-row">
-          <dt className="detail-label">Sells</dt>
-          <dd className="detail-value">
-            {sells.length > 0 ? sells.join(', ') : '—'}
-          </dd>
-        </div>
-        <div className="detail-row">
-          <dt className="detail-label">Phone</dt>
-          <dd className="detail-value mono">{branch.phone_e164 || '—'}</dd>
-        </div>
-        <div className="detail-row">
-          <dt className="detail-label">Address</dt>
-          <dd className="detail-value">{branch.address || '—'}</dd>
-        </div>
-        <div className="detail-row">
-          <dt className="detail-label">Landmark</dt>
-          <dd className="detail-value">{branch.landmark || '—'}</dd>
-        </div>
-        <div className="detail-row">
-          <dt className="detail-label">Hours</dt>
-          <dd className="detail-value">{hoursText || '—'}</dd>
-        </div>
-        <div className="detail-row">
-          <dt className="detail-label">Head office</dt>
-          <dd className="detail-value">
-            {branch.is_head_office === true ? 'Yes' : 'No'}
-          </dd>
-        </div>
-        <div className="detail-row">
-          <dt className="detail-label">Sort</dt>
-          <dd className="detail-value numeric">{branch.sort ?? '—'}</dd>
-        </div>
+      <dl className="branch-card__dl">
+        <dt>Sells</dt>
+        <dd>{sells.length > 0 ? sells.join(', ') : '—'}</dd>
+        <dt>Phone</dt>
+        <dd className="mono">{branch.phone_e164 || '—'}</dd>
+        <dt>Address</dt>
+        <dd>{branch.address || '—'}</dd>
+        <dt>Landmark</dt>
+        <dd>{branch.landmark || '—'}</dd>
+        <dt>Hours</dt>
+        <dd>{hoursText || 'Opening hours not configured'}</dd>
+        <dt>Head office</dt>
+        <dd>{branch.is_head_office === true ? 'Yes' : 'No'}</dd>
+        <dt>Sort</dt>
+        <dd className="numeric">{branch.sort ?? '—'}</dd>
       </dl>
+      <div className="branch-card__foot">
+        <span className="muted small">
+          Branch code <span className="mono">{branch.code}</span>
+        </span>
+        <span className="muted small">
+          Sort {branch.sort ?? '—'} · Updated {formatIst(branch.updated_at)}
+        </span>
+      </div>
       {canEdit && editing ? (
-        <div className="form-section">
-          <h3 className="section-title">
-            Edit {branch.name || branch.code}
-          </h3>
-          <BranchEditForm
-            client={client}
-            branch={branch}
-            onDone={handleSaved}
-            onCancel={() => setEditing(false)}
-            onNotice={onNotice}
-          />
+        <div
+          className="drawer-backdrop"
+          role="presentation"
+          onClick={closeEditor}
+        >
+          <aside
+            ref={editDrawerRef}
+            className="drawer drawer--wide"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit ${branch.name || branch.code}`}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={trapEditorFocus}
+          >
+            <div className="drawer__head">
+              <div>
+                <h3 className="drawer__title">
+                  Edit {branch.name || branch.code}
+                </h3>
+                <div className="drawer__sub">
+                  Branch details stay unconfirmed until reviewed and saved.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close branch editor"
+                onClick={closeEditor}
+              >
+                ×
+              </button>
+            </div>
+            <div className="drawer__body">
+              <BranchEditForm
+                client={client}
+                branch={branch}
+                onDone={handleSaved}
+                onCancel={closeEditor}
+                onNotice={onNotice}
+              />
+            </div>
+          </aside>
         </div>
       ) : null}
     </article>
@@ -529,7 +591,7 @@ export default function BranchesPage() {
           </span>
         </div>
       ) : (
-        <div className="grid-2">
+        <div className="branch-grid grid-2">
           {branches.map((branch) => (
             <BranchCard
               key={branch.id}

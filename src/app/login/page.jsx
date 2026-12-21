@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useDashboardSession } from '../../lib/session-context.jsx';
+import Icon from '../../components/Icon.jsx';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -46,19 +48,18 @@ export default function LoginPage() {
         : null;
 
   return (
-    <main className="login-page">
+    <main className="login-wrap login-page">
       <section className="login-card" aria-labelledby="login-title">
         <div className="login-brand">
-          <span className="brand-mark" aria-hidden="true">N</span>
+          <span className="brand-mark" aria-hidden="true">
+            <Icon name="audio-lines" size={20} />
+          </span>
           <div>
-            <strong>Inbound operations</strong>
+            <h1 className="login-title" id="login-title">
+              Sign in to your workspace
+            </h1>
             <p className="muted small">AI Inbound Call Dashboard</p>
           </div>
-        </div>
-        <div className="page-head">
-          <p className="eyebrow">Staff access only</p>
-          <h1 id="login-title">Sign in</h1>
-          <p className="page-subtitle">Use your staff account to review calls, contacts, and store follow-ups.</p>
         </div>
         {configError ? (
           <p className="notice notice-error" role="alert">
@@ -73,7 +74,7 @@ export default function LoginPage() {
         <form onSubmit={handleSubmit} className="stack login-form">
           <div className="field">
             <label className="label" htmlFor="login-email">
-              Email
+              Email address
             </label>
             <input
               id="login-email"
@@ -81,6 +82,7 @@ export default function LoginPage() {
               type="email"
               name="email"
               autoComplete="username"
+              placeholder="name@business.in"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               required
@@ -103,11 +105,14 @@ export default function LoginPage() {
               disabled={submitting}
             />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
+          <p className="muted small">
+            Staff access only. <Link href="/login/forgot-password">Forgot password?</Link>
+          </p>
+          <button type="submit" className="btn btn-primary btn--block" disabled={submitting}>
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
-        <p className="login-footnote">Staff access only · Times shown in IST</p>
+        <p className="login-footnote">Times shown in IST · Staff access only</p>
       </section>
     </main>
   );

@@ -7,6 +7,7 @@ import { invokeDashboardFunction } from '../../lib/edge-client.mjs';
 import { formatIst } from '../../lib/ist.mjs';
 import { fetchAllRows } from '../../lib/paging.mjs';
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
+import Icon from '../../components/Icon.jsx';
 import {
   TICKET_TYPES,
   ESTIMATE_OUTCOMES,
@@ -283,7 +284,10 @@ export default function TicketsPage() {
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [view, setView] = useState('board');
+  const [view, setView] = useState('list');
+  const [selectedId, setSelectedId] = useState('');
+  const ticketDrawerRef = useRef(null);
+  const ticketOpenerRef = useRef(null);
   const [typeFilter, setTypeFilter] = useState('');
   const [notice, setNotice] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -360,6 +364,55 @@ export default function TicketsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const timer = setTimeout(() => {
+      const first = ticketDrawerRef.current?.querySelector(
+        'button:not([disabled]), a[href], select:not([disabled]), input:not([disabled]), textarea:not([disabled])',
+      );
+      if (first && typeof first.focus === 'function') first.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [selectedId]);
+
+  const openTicket = (id, event) => {
+    if (event && typeof event.currentTarget === 'object') {
+      ticketOpenerRef.current = event.currentTarget;
+    }
+    setSelectedId(id);
+  };
+
+  const closeTicket = () => {
+    setSelectedId('');
+    const opener = ticketOpenerRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  };
+
+  const trapTicketFocus = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeTicket();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = event.currentTarget;
+    const nodes = Array.from(
+      root.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   useLiveRefresh(client, ['tickets'], load);
 
   if (status !== 'active') {
@@ -380,75 +433,74 @@ export default function TicketsPage() {
   }
   const filtered = filterTicketsByType(tickets, typeFilter);
   const columns = groupTicketsByStatus(filtered);
+  const selectedTicket = tickets.find((ticket) => ticket.id === selectedId) || null;
+  const selectedDetails = selectedTicket ? estimateTicketDetails(selectedTicket) : null;
 
   return (
     <main className="page">
       <header className="page-head">
-        <div className="page-head-row">
-          <div>
-            <h1>Tickets</h1>
-            <p className="page-subtitle">Move each request through the agreed status flow.</p>
-          </div>
-          <div className="row">
-            {profile ? (
-              <span className="role-badge">
-                {profile.role === 'viewer' ? 'Viewer · read-only' : profile.role}
-              </span>
-            ) : null}
-            <span className="pill pill-cold">{tickets.length} total</span>
-          </div>
+        <div>
+          <h1>Tickets</h1>
+          <p className="page-subtitle">Move each request through the agreed status flow.</p>
+          <p className="muted small">Times shown in IST.</p>
         </div>
-        <p className="muted small">Times shown in IST.</p>
+        <div className="page-actions">
+          {profile ? (
+            <span className="role-badge">
+              {profile.role === 'viewer' ? 'Viewer · read-only' : profile.role}
+            </span>
+          ) : null}
+          <span className="pill pill-cold">{tickets.length} total</span>
+        </div>
       </header>
 
-      <div className="filter-toolbar">
-        <div className="row wrap">
-          <div className="field">
-            <label className="label" htmlFor="ticket-type-filter">
-              Filter by type
-            </label>
-            <select
-              id="ticket-type-filter"
-              className="select"
-              value={typeFilter}
-              onChange={(event) => setTypeFilter(event.target.value)}
-            >
-              <option value="">All types</option>
-              {TICKET_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {typeLabel(type)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="segmented" role="group" aria-label="Ticket view">
-            <button
-              type="button"
-              className="btn"
-              aria-pressed={view === 'board'}
-              onClick={() => setView('board')}
-            >
-              Board
-            </button>
-            <button
-              type="button"
-              className="btn"
-              aria-pressed={view === 'list'}
-              onClick={() => setView('list')}
-            >
-              List
-            </button>
-          </div>
+      <div className="toolbar">
+        <div className="field">
+          <label className="label" htmlFor="ticket-type-filter">
+            Filter by type
+          </label>
+          <select
+            id="ticket-type-filter"
+            className="select"
+            value={typeFilter}
+            onChange={(event) => setTypeFilter(event.target.value)}
+          >
+            <option value="">All types</option>
+            {TICKET_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {typeLabel(type)}
+              </option>
+            ))}
+          </select>
         </div>
-        <p className="muted">
-          Unassigned tickets wait here; tickets assigned to a deactivated user return
-          automatically.
-        </p>
+        <span className="toolbar__spacer" />
+        <div className="segmented" role="group" aria-label="Ticket view">
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={view === 'list'}
+            onClick={() => setView('list')}
+          >
+            <Icon name="list" size={14} /> List
+          </button>
+          <button
+            type="button"
+            className="btn"
+            aria-pressed={view === 'board'}
+            onClick={() => setView('board')}
+          >
+            <Icon name="columns" size={14} /> Board
+          </button>
+        </div>
       </div>
+      <p className="muted small">
+        Unassigned tickets wait here; tickets assigned to a deactivated user return
+        automatically.
+      </p>
 
       {can(profile?.role, 'readManagerAlerts') && alerts.length > 0 ? (
         <section className="notice notice-warn stack" aria-label="Manager alerts">
-          <h2>Manager alerts</h2>
+          <h2 className="card__title">Manager alerts</h2>
           <ul className="stack">
             {alerts.map((alert) => (
               <li key={alert.id}>
@@ -471,9 +523,11 @@ export default function TicketsPage() {
       ) : null}
 
       {loading ? (
-        <p role="status" aria-live="polite">
-          Loading tickets…
-        </p>
+        <div className="card card--pad stack" role="status" aria-live="polite">
+          <span className="skeleton" style={{ width: '28%', height: 18 }} />
+          <span className="skeleton" style={{ width: '100%', height: 140 }} />
+          <span className="sr-only">Loading tickets…</span>
+        </div>
       ) : error ? (
         <div className="notice notice-error" role="alert">
           <p>{error}</p>
@@ -484,9 +538,14 @@ export default function TicketsPage() {
       ) : (
         <div className="stack">
           {filtered.length === 0 ? (
-            <p className="muted">
-              {typeFilter ? 'No tickets of this type.' : 'No tickets yet.'}
-            </p>
+            <div className="empty-state">
+              <div className="empty-state__icon">
+                <Icon name="tickets" size={20} />
+              </div>
+              <strong className="empty-state-title">
+                {typeFilter ? 'No tickets of this type.' : 'No tickets yet.'}
+              </strong>
+            </div>
           ) : view === 'board' ? (
             <div className="ticket-board grid-3">
               {columns.map((column) => (
@@ -495,16 +554,27 @@ export default function TicketsPage() {
                   aria-labelledby={`ticket-column-${column.status}`}
                   className="ticket-column stack"
                 >
-                  <h2 id={`ticket-column-${column.status}`} className="section-title">
-                    {statusLabel(column.status)}{' '}
+                  <div className="board-col__head">
+                    <h2 id={`ticket-column-${column.status}`} className="section-title">
+                      {statusLabel(column.status)}
+                    </h2>
                     <span className="count-badge">{column.tickets.length}</span>
-                  </h2>
+                  </div>
                   {column.tickets.length === 0 ? (
-                    <p className="muted">No tickets.</p>
+                    <p className="muted small">No tickets.</p>
                   ) : (
                     column.tickets.map((ticket) => (
                       <article key={ticket.id} className="card">
-                        <TicketMeta ticket={ticket} profileMap={profileMap} />
+                        <div className="row row--between">
+                          <TicketMeta ticket={ticket} profileMap={profileMap} />
+                          <button
+                            type="button"
+                            className="btn btn--link btn--sm"
+                            onClick={(event) => openTicket(ticket.id, event)}
+                          >
+                            Open
+                          </button>
+                        </div>
                         <TicketActions
                           client={client}
                           profile={profile}
@@ -520,84 +590,206 @@ export default function TicketsPage() {
               ))}
             </div>
           ) : (
-            <div className="table-wrap" tabIndex={0} aria-label="Scrollable tickets table">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th scope="col">Ticket</th>
-                    <th scope="col">Type</th>
-                    <th scope="col">Priority</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Summary</th>
-                    <th scope="col">Assignee</th>
-                    <th scope="col">Due</th>
-                    <th scope="col">Outcome</th>
-                    <th scope="col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((ticket) => (
-                    <tr key={ticket.id}>
-                      <td className="mono">{ticketNumberLabel(ticket.number)}</td>
-                      <td>{typeLabel(ticket.type)}</td>
-                      <td>
-                        <span className={`pill pill-${ticket.priority}`}>
-                          {ticket.priority}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`pill pill-${ticket.status}`}>
-                          {statusLabel(ticket.status)}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="stack">
-                          <p>{ticket.summary}</p>
-                          {ticket.repeat_count > 0 ? (
-                            <p className="muted">Repeats: {ticket.repeat_count}</p>
-                          ) : null}
-                          {ticket.type === 'estimate_request' ? (
-                            <EstimateDetails ticket={ticket} />
-                          ) : null}
-                        </div>
-                      </td>
-                      <td>
-                        {profileMap[ticket.assigned_to]?.full_name || 'Unassigned'}
-                      </td>
-                      <td>{ticket.due_at ? formatIst(ticket.due_at) : '—'}</td>
-                      <td>
-                        {ticket.status === 'closed' || ticket.outcome ? (
-                          <div className="stack">
-                            <p>
-                              Outcome:{' '}
-                              {ticket.outcome ? outcomeLabel(ticket.outcome) : '—'}
-                            </p>
-                            {ticket.resolution_note ? (
-                              <p>Resolution: {ticket.resolution_note}</p>
+            <div className="card card--flush table-card">
+              <div className="table-wrap" tabIndex={0} aria-label="Scrollable tickets table">
+                <table className="table data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Ticket</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Priority</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Summary</th>
+                      <th scope="col">Assignee</th>
+                      <th scope="col">Due</th>
+                      <th scope="col">Outcome</th>
+                      <th scope="col">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((ticket) => (
+                      <tr key={ticket.id}>
+                        <td className="mono">
+                          <button
+                            type="button"
+                            className="btn btn--link mono"
+                            onClick={(event) => openTicket(ticket.id, event)}
+                          >
+                            {ticketNumberLabel(ticket.number)}
+                          </button>
+                        </td>
+                        <td>{typeLabel(ticket.type)}</td>
+                        <td>
+                          <span className={`pill pill-${ticket.priority}`}>
+                            {ticket.priority}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`pill pill-${ticket.status}`}>
+                            {statusLabel(ticket.status)}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="stack" style={{ gap: 6 }}>
+                            <p className="clip-2">{ticket.summary}</p>
+                            {ticket.repeat_count > 0 ? (
+                              <p className="muted small">
+                                Repeats: {ticket.repeat_count}
+                              </p>
+                            ) : null}
+                            {ticket.type === 'estimate_request' ? (
+                              <EstimateDetails ticket={ticket} />
                             ) : null}
                           </div>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td>
-                        <TicketActions
-                          client={client}
-                          profile={profile}
-                          ticket={ticket}
-                          onChanged={load}
-                          onNotice={setNotice}
-                          onError={setActionError}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        </td>
+                        <td>
+                          {profileMap[ticket.assigned_to]?.full_name || 'Unassigned'}
+                        </td>
+                        <td>{ticket.due_at ? formatIst(ticket.due_at) : '—'}</td>
+                        <td>
+                          {ticket.status === 'closed' || ticket.outcome ? (
+                            <div className="stack" style={{ gap: 4 }}>
+                              <p>
+                                Outcome:{' '}
+                                {ticket.outcome ? outcomeLabel(ticket.outcome) : '—'}
+                              </p>
+                              {ticket.resolution_note ? (
+                                <p className="small">Resolution: {ticket.resolution_note}</p>
+                              ) : null}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td>
+                          <TicketActions
+                            client={client}
+                            profile={profile}
+                            ticket={ticket}
+                            onChanged={load}
+                            onNotice={setNotice}
+                            onError={setActionError}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
       )}
+
+      {selectedTicket ? (
+        <div
+          className="drawer-backdrop"
+          role="presentation"
+          onClick={closeTicket}
+        >
+          <aside
+            ref={ticketDrawerRef}
+            className="drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Ticket ${ticketNumberLabel(selectedTicket.number)}`}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={trapTicketFocus}
+          >
+            <div className="drawer__head">
+              <div>
+                <div className="row">
+                  <span className="mono">{ticketNumberLabel(selectedTicket.number)}</span>
+                  <span className={`pill pill-${selectedTicket.priority}`}>
+                    {selectedTicket.priority}
+                  </span>
+                  <span className={`pill pill-${selectedTicket.status}`}>
+                    {statusLabel(selectedTicket.status)}
+                  </span>
+                </div>
+                <h2 className="drawer__title mt-2">
+                  {typeLabel(selectedTicket.type) || 'Ticket'}
+                </h2>
+                <div className="drawer__sub">
+                  {profileMap[selectedTicket.assigned_to]?.full_name || 'Unassigned'}
+                  {selectedTicket.due_at
+                    ? ` · Due ${formatIst(selectedTicket.due_at)}`
+                    : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close ticket details"
+                onClick={closeTicket}
+              >
+                <Icon name="x" />
+              </button>
+            </div>
+            <div className="drawer__body">
+              {selectedDetails && selectedTicket.type === 'estimate_request' &&
+              selectedDetails.site_in_vizag === 'no' ? (
+                <div className="info-banner mb-3">
+                  <Icon name="alert-triangle" size={18} />
+                  <div>
+                    <b>Site outside Vizag</b>
+                    This enquiry requires a staff decision. The customer has not been refused
+                    service.
+                  </div>
+                </div>
+              ) : null}
+              <div className="drawer-section">
+                <div className="drawer-label">Summary</div>
+                <p>{selectedTicket.summary || '—'}</p>
+              </div>
+              {selectedTicket.type === 'estimate_request' ? (
+                <div className="drawer-section">
+                  <div className="drawer-label">Estimate details</div>
+                  <EstimateDetails ticket={selectedTicket} />
+                </div>
+              ) : null}
+              {selectedTicket.status === 'closed' || selectedTicket.outcome ? (
+                <div className="drawer-section">
+                  <div className="drawer-label">Resolution</div>
+                  <p>Outcome: {selectedTicket.outcome ? outcomeLabel(selectedTicket.outcome) : '—'}</p>
+                  {selectedTicket.resolution_note ? (
+                    <p>Resolution: {selectedTicket.resolution_note}</p>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="drawer-section">
+                <div className="drawer-label">Ticket actions</div>
+                <TicketActions
+                  client={client}
+                  profile={profile}
+                  ticket={selectedTicket}
+                  onChanged={load}
+                  onNotice={setNotice}
+                  onError={setActionError}
+                />
+              </div>
+            </div>
+            <div className="drawer__foot">
+              <button
+                type="button"
+                className="btn"
+                onClick={closeTicket}
+              >
+                Close
+              </button>
+              {selectedTicket.contact_id ? (
+                <Link
+                  className="btn btn-primary"
+                  href={`/contacts?id=${selectedTicket.contact_id}`}
+                >
+                  View customer
+                </Link>
+              ) : null}
+            </div>
+          </aside>
+        </div>
+      ) : null}
     </main>
   );
 }
+

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useDashboardSession } from '../../lib/session-context.jsx';
 import Icon from '../../components/Icon.jsx';
@@ -105,7 +106,7 @@ export default function LoginPage() {
             />
           </div>
           <p className="muted small">
-            Staff access only. Forgot password? Contact your administrator to reset access.
+            Staff access only. <Link href="/login/forgot-password">Forgot password?</Link>
           </p>
           <button type="submit" className="btn btn-primary btn--block" disabled={submitting}>
             {submitting ? 'Signing in…' : 'Sign in'}

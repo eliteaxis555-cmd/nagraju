@@ -286,6 +286,8 @@ export default function TicketsPage() {
   const [error, setError] = useState(null);
   const [view, setView] = useState('list');
   const [selectedId, setSelectedId] = useState('');
+  const ticketDrawerRef = useRef(null);
+  const ticketOpenerRef = useRef(null);
   const [typeFilter, setTypeFilter] = useState('');
   const [notice, setNotice] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -361,6 +363,55 @@ export default function TicketsPage() {
       requestSeqRef.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const timer = setTimeout(() => {
+      const first = ticketDrawerRef.current?.querySelector(
+        'button:not([disabled]), a[href], select:not([disabled]), input:not([disabled]), textarea:not([disabled])',
+      );
+      if (first && typeof first.focus === 'function') first.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [selectedId]);
+
+  const openTicket = (id, event) => {
+    if (event && typeof event.currentTarget === 'object') {
+      ticketOpenerRef.current = event.currentTarget;
+    }
+    setSelectedId(id);
+  };
+
+  const closeTicket = () => {
+    setSelectedId('');
+    const opener = ticketOpenerRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  };
+
+  const trapTicketFocus = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeTicket();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = event.currentTarget;
+    const nodes = Array.from(
+      root.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   useLiveRefresh(client, ['tickets'], load);
 
@@ -519,7 +570,7 @@ export default function TicketsPage() {
                           <button
                             type="button"
                             className="btn btn--link btn--sm"
-                            onClick={() => setSelectedId(ticket.id)}
+                            onClick={(event) => openTicket(ticket.id, event)}
                           >
                             Open
                           </button>
@@ -562,7 +613,7 @@ export default function TicketsPage() {
                           <button
                             type="button"
                             className="btn btn--link mono"
-                            onClick={() => setSelectedId(ticket.id)}
+                            onClick={(event) => openTicket(ticket.id, event)}
                           >
                             {ticketNumberLabel(ticket.number)}
                           </button>
@@ -634,14 +685,16 @@ export default function TicketsPage() {
         <div
           className="drawer-backdrop"
           role="presentation"
-          onClick={() => setSelectedId('')}
+          onClick={closeTicket}
         >
           <aside
+            ref={ticketDrawerRef}
             className="drawer"
             role="dialog"
             aria-modal="true"
             aria-label={`Ticket ${ticketNumberLabel(selectedTicket.number)}`}
             onClick={(event) => event.stopPropagation()}
+            onKeyDown={trapTicketFocus}
           >
             <div className="drawer__head">
               <div>
@@ -668,7 +721,7 @@ export default function TicketsPage() {
                 type="button"
                 className="icon-btn"
                 aria-label="Close ticket details"
-                onClick={() => setSelectedId('')}
+                onClick={closeTicket}
               >
                 <Icon name="x" />
               </button>
@@ -720,7 +773,7 @@ export default function TicketsPage() {
               <button
                 type="button"
                 className="btn"
-                onClick={() => setSelectedId('')}
+                onClick={closeTicket}
               >
                 Close
               </button>

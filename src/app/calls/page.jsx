@@ -78,9 +78,12 @@ function CallsView() {
   const [rows, setRows] = useState([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [online, setOnline] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const requestSeqRef = useRef(0);
+  const filterButtonRef = useRef(null);
+  const filterDrawerRef = useRef(null);
 
   const load = useCallback(
     async (pageIndex, filters, options = {}) => {
@@ -152,6 +155,60 @@ function CallsView() {
       requestSeqRef.current += 1;
     };
   }, []);
+
+  useEffect(() => {
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) setOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!filtersOpen) return undefined;
+    const timer = setTimeout(() => {
+      const first = filterDrawerRef.current?.querySelector(
+        'select:not([disabled]), input:not([disabled]), button:not([disabled])',
+      );
+      if (first && typeof first.focus === 'function') first.focus();
+    }, 20);
+    return () => clearTimeout(timer);
+  }, [filtersOpen]);
+
+  const closeFilters = () => {
+    setFiltersOpen(false);
+    const opener = filterButtonRef.current;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  };
+
+  const trapFilterFocus = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeFilters();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const root = event.currentTarget;
+    const nodes = Array.from(
+      root.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (nodes.length === 0) return;
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   useLiveRefresh(client, ['calls'], () => load(page, applied, { background: true }));
 
@@ -297,6 +354,18 @@ function CallsView() {
         </div>
       </header>
 
+      {!online ? (
+        <div className="notice notice-warn online-notice" role="status">
+          <div>
+            <strong>Live updates are temporarily unavailable.</strong> Showing the last loaded
+            information. The phone agent is not affected by this dashboard connection issue.
+          </div>
+          <button type="button" className="btn btn--sm" onClick={() => load(page, applied)}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+
       <div className="tabs-row" role="tablist" aria-label="Call views">
         {CALL_TABS.map((item) => (
           <button
@@ -325,9 +394,11 @@ function CallsView() {
           />
         </div>
         <button
+          ref={filterButtonRef}
           type="button"
           className="btn"
           aria-expanded={filtersOpen}
+          aria-haspopup="dialog"
           onClick={() => setFiltersOpen(true)}
         >
           <Icon name="filter" size={16} /> Filters
@@ -364,16 +435,18 @@ function CallsView() {
 
       {filtersOpen ? (
         <div
-          className="drawer-backdrop"
+          className="drawer-backdrop filter-drawer-backdrop"
           role="presentation"
-          onClick={() => setFiltersOpen(false)}
+          onClick={closeFilters}
         >
           <aside
+            ref={filterDrawerRef}
             className="drawer drawer--narrow filter-drawer"
             role="dialog"
             aria-modal="true"
             aria-label="Filters"
             onClick={(event) => event.stopPropagation()}
+            onKeyDown={trapFilterFocus}
           >
             <div className="drawer__head">
               <div>
@@ -384,7 +457,7 @@ function CallsView() {
                 type="button"
                 className="icon-btn"
                 aria-label="Close filters"
-                onClick={() => setFiltersOpen(false)}
+                onClick={closeFilters}
               >
                 <Icon name="x" />
               </button>
@@ -576,7 +649,7 @@ function CallsView() {
                 <button type="button" className="btn" onClick={handleClear}>
                   Clear
                 </button>
-                <button type="button" className="btn" onClick={() => setFiltersOpen(false)}>
+                <button type="button" className="btn" onClick={closeFilters}>
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary">

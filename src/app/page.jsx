@@ -189,6 +189,7 @@ export default function TodayPage() {
   const [callsToday, setCallsToday] = useState(null);
   const [attentionTab, setAttentionTab] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [online, setOnline] = useState(true);
   const [error, setError] = useState(null);
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
@@ -281,6 +282,18 @@ export default function TodayPage() {
   useEffect(() => {
     return () => {
       requestSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) setOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
     };
   }, []);
 
@@ -418,6 +431,18 @@ export default function TodayPage() {
           </Link>
         </div>
       </header>
+
+      {!online ? (
+        <div className="notice notice-warn online-notice" role="status">
+          <div>
+            <strong>Live updates are temporarily unavailable.</strong> Showing the last loaded
+            information. The AI calling line is not affected by this dashboard connection issue.
+          </div>
+          <button type="button" className="btn btn--sm" onClick={() => load()}>
+            Retry
+          </button>
+        </div>
+      ) : null}
 
       {lowBalanceAlarm ? (
         <div className="notice notice-warn" role="status">

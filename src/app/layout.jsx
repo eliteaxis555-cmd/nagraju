@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { DashboardSessionProvider, useDashboardSession } from '../lib/session-context.jsx';
 import { isManagerOrAdmin } from '../lib/admin-capabilities.mjs';
 import './globals.css';
+import '../styles/phase8.css';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Today' },
@@ -17,6 +18,8 @@ const NAV_ITEMS = [
   { href: '/branches', label: 'Branches' },
   { href: '/staff-hours', label: 'Staff & hours' },
   { href: '/agent', label: 'Agent' },
+  { href: '/reports', label: 'Reports' },
+  { href: '/credit', label: 'Credit' },
 ];
 
 const MANAGER_NAV_ITEMS = [
@@ -100,6 +103,21 @@ const ICON_PATHS = {
       <circle cx="12" cy="3" r="1" />
       <path d="M9 13h.01" />
       <path d="M15 13h.01" />
+    </>
+  ),
+  reports: (
+    <>
+      <path d="M4 20V10" />
+      <path d="M10 20V4" />
+      <path d="M16 20v-8" />
+      <path d="M22 20H2" />
+    </>
+  ),
+  credit: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v10" />
+      <path d="M15.5 9.5a3 3 0 0 0-3-1.5c-1.6 0-3 .9-3 2 0 2.8 6 1.2 6 4 0 1.1-1.4 2-3 2a3 3 0 0 1-3-1.5" />
     </>
   ),
   publish: (

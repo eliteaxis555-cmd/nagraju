@@ -29,6 +29,7 @@ import {
   validateCloseNote,
   validateTransferSettingsForm,
   validateTransferEnableIntent,
+  transferFormFromRow,
   buildFollowupUpdateBody,
   buildFollowupCallBody,
   buildTransferSettingsBody,
@@ -441,6 +442,50 @@ test('validateTransferSettingsForm normalises provided fields and rejects unknow
     ok: true,
     patch: { transfer_days: null },
   });
+});
+
+test('transferFormFromRow preserves stored HH:MM:SS times and normalises defaults', () => {
+  const row = {
+    transfer_enabled: true,
+    transfer_number: '+919000000001',
+    transfer_start: '09:00:30',
+    transfer_end: '18:15:45',
+    transfer_days: [1, 2, 5],
+    large_order_rule_confirmed: true,
+  };
+  const form = transferFormFromRow(row);
+  assert.deepEqual(form, {
+    transfer_enabled: true,
+    transfer_number: '+919000000001',
+    transfer_start: '09:00:30',
+    transfer_end: '18:15:45',
+    transfer_days: [1, 2, 5],
+    large_order_rule_confirmed: true,
+  });
+  assert.notEqual(form.transfer_days, row.transfer_days, 'transfer_days is copied');
+  assert.equal(transferFormFromRow({ transfer_start: '09:00', transfer_end: '18:00' }).transfer_start, '09:00');
+  assert.equal(transferFormFromRow({ transfer_start: '09:00', transfer_end: '18:00' }).transfer_end, '18:00');
+
+  const defaults = {
+    transfer_enabled: false,
+    transfer_number: '',
+    transfer_start: '',
+    transfer_end: '',
+    transfer_days: [],
+    large_order_rule_confirmed: false,
+  };
+  assert.deepEqual(transferFormFromRow(null), defaults);
+  assert.deepEqual(
+    transferFormFromRow({
+      transfer_enabled: 'true',
+      transfer_number: 42,
+      transfer_start: 5,
+      transfer_end: null,
+      transfer_days: 'Mon',
+      large_order_rule_confirmed: 1,
+    }),
+    defaults,
+  );
 });
 
 test('validateTransferSettingsForm and validateTransferEnableIntent enforce the enable completeness gate', () => {
@@ -1200,6 +1245,7 @@ test('src/lib/followups.mjs is dependency-free and free of framework, env, netwo
     'validateCloseNote',
     'validateTransferSettingsForm',
     'validateTransferEnableIntent',
+    'transferFormFromRow',
     'buildFollowupUpdateBody',
     'buildFollowupCallBody',
     'buildTransferSettingsBody',

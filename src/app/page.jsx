@@ -309,7 +309,7 @@ export default function TodayPage() {
             {[
               { key: 'estimate_requests', label: 'Estimate requests', meta: 'Waiting for staff follow-up' },
               { key: 'complaints_urgent', label: 'Complaints & urgent', meta: 'Needs staff attention' },
-              { key: 'due_callbacks', label: 'Callbacks due', meta: 'Manual tasks · no auto-dial' },
+              { key: 'due_callbacks', label: 'Callbacks due', meta: 'Scheduled callbacks due' },
               { key: 'missed_lost_calls', label: 'Missed & lost calls', meta: 'Review and follow up' },
             ].map((stat) => {
               const section = view.sections.find((item) => item.key === stat.key);

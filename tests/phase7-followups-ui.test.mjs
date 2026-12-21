@@ -385,6 +385,8 @@ test('Today page keeps Phase 5 forbidden-token hygiene and never handles phone/c
   assert.ok(!source.includes('payload'));
   assert.ok(!source.includes('transcript'));
   assert.ok(!source.includes('variables'));
+  assert.ok(!source.includes('Manual tasks · no auto-dial'), 'Today KPI meta must not always claim manual/no auto-dial');
+  assert.ok(source.includes("meta: 'Scheduled callbacks due'"), 'Today KPI meta uses neutral honest wording');
   for (const writeCall of ['.insert(', '.update(', '.delete(', '.upsert(', '.rpc(']) {
     assert.ok(!source.includes(writeCall), `Today must not call ${writeCall}`);
   }
@@ -989,6 +991,44 @@ test('/followups page admin/manager transfer panel uses gated view fields, valid
   // Only admin/manager view data feeds the panel (base settings never carries restricted fields).
   assert.ok(source.includes('transferFormFromRow(transferRow)'));
   assert.ok(!source.includes('transfer_number') || source.indexOf("from('v_transfer_settings_admin')") < source.indexOf('transferFormFromRow(transferRow)'));
+});
+
+test('/followups page preserves unsaved transfer form edits across follow-up-only refreshes and saves', () => {
+  const source = read(FOLLOWUPS_PATH);
+  assert.ok(source.includes('const transferDirtyRef = useRef(false);'));
+  assert.ok(source.includes('const transferSeedRoleRef = useRef(null);'));
+  assert.ok(source.includes('const transferSeedRequestedRef = useRef(false);'));
+  assert.ok(source.includes('const updateTransferForm = (updater) => {'));
+  assert.ok(source.includes('transferDirtyRef.current = true;'));
+  assert.ok(source.includes('const shouldSeedTransfer ='));
+  assert.ok(source.includes('transferSeedRoleRef.current !== roleKey'));
+  assert.ok(source.includes('transferSeedRequestedRef.current === true'));
+  assert.ok(source.includes('if (shouldSeedTransfer) {'));
+  const seedIndex = source.indexOf('if (shouldSeedTransfer) {');
+  const seedSetIndex = source.indexOf('setTransferForm(transferFormFromRow(transferRow));');
+  assert.ok(seedIndex >= 0 && seedSetIndex > seedIndex, 'transfer form seeding must be gated');
+  assert.ok(source.includes('transferSeedRequestedRef.current = true;'));
+  assert.ok(
+    source.indexOf('transferSeedRequestedRef.current = true;') <
+      source.indexOf('await load();'),
+    'successful save requests a seed before reloading',
+  );
+  assert.ok(source.includes("useLiveRefresh(client, ['followups'], load)"));
+  assert.ok(source.includes('onClick={() => load()}'));
+  assert.ok(source.includes('onChanged={load}'));
+  assert.ok(!source.includes('setTransferForm((current)'), 'edits must go through dirty tracking');
+  assert.equal((source.match(/updateTransferForm\(/g) || []).length, 6, 'six transfer field handlers mark dirty');
+  assert.equal((source.match(/setTransferForm\(/g) || []).length, 2, 'only the dirty helper and gated seed set the form');
+});
+
+test('/followups page preserves full transfer times without silent truncation', () => {
+  const source = read(FOLLOWUPS_PATH);
+  assert.ok(!source.includes('.slice(0, 5)'));
+  assert.ok(!source.includes('transfer_start.slice'));
+  assert.ok(!source.includes('transfer_end.slice'));
+  assert.ok(source.includes('step="1"'));
+  assert.ok(source.includes('transferFormFromRow'));
+  assert.ok(source.includes("from '../../lib/followups.mjs'"));
 });
 
 test('/followups page keeps hygiene: no direct writes, logging, storage, injection, secrets, env, image or new dependencies', () => {

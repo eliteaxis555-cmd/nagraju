@@ -452,6 +452,23 @@ function normaliseTransferDays(raw) {
 }
 
 /**
+ * Build the admin/manager transfer form state from a restricted transfer
+ * settings row. Stored HH:MM:SS times are preserved verbatim (IN-04) so
+ * saving unrelated changes never silently truncates seconds.
+ */
+export function transferFormFromRow(row) {
+  const safe = isPlainObject(row) ? row : {};
+  return {
+    transfer_enabled: safe.transfer_enabled === true,
+    transfer_number: typeof safe.transfer_number === 'string' ? safe.transfer_number : '',
+    transfer_start: typeof safe.transfer_start === 'string' ? safe.transfer_start : '',
+    transfer_end: typeof safe.transfer_end === 'string' ? safe.transfer_end : '',
+    transfer_days: Array.isArray(safe.transfer_days) ? safe.transfer_days.slice() : [],
+    large_order_rule_confirmed: safe.large_order_rule_confirmed === true,
+  };
+}
+
+/**
  * Check whether the effective transfer values (provided patch merged over
  * current settings) satisfy the enable-completeness gate. Completeness only
  * applies when the effective transfer_enabled value is true.

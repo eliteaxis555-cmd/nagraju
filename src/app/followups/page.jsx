@@ -25,6 +25,7 @@ import {
   validateTransferSettingsForm,
   buildTransferSettingsBody,
   mapFollowupActionError,
+  transferFormFromRow,
 } from '../../lib/followups.mjs';
 
 const TRANSFER_DAY_LABELS = Object.freeze([
@@ -36,19 +37,6 @@ const TRANSFER_DAY_LABELS = Object.freeze([
   'Fri',
   'Sat',
 ]);
-
-function transferFormFromRow(row) {
-  const safe = row && typeof row === 'object' ? row : {};
-  return {
-    transfer_enabled: safe.transfer_enabled === true,
-    transfer_number: typeof safe.transfer_number === 'string' ? safe.transfer_number : '',
-    transfer_start:
-      typeof safe.transfer_start === 'string' ? safe.transfer_start.slice(0, 5) : '',
-    transfer_end: typeof safe.transfer_end === 'string' ? safe.transfer_end.slice(0, 5) : '',
-    transfer_days: Array.isArray(safe.transfer_days) ? safe.transfer_days.slice() : [],
-    large_order_rule_confirmed: safe.large_order_rule_confirmed === true,
-  };
-}
 
 export default function FollowupsPage() {
   const { client, profile, status } = useDashboardSession();
@@ -67,6 +55,14 @@ export default function FollowupsPage() {
   const [transferSuccess, setTransferSuccess] = useState('');
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
+  const transferDirtyRef = useRef(false);
+  const transferSeedRoleRef = useRef(null);
+  const transferSeedRequestedRef = useRef(false);
+
+  const updateTransferForm = (updater) => {
+    transferDirtyRef.current = true;
+    setTransferForm(updater);
+  };
 
   const load = useCallback(async () => {
     if (!client || status !== 'active') return;
@@ -148,8 +144,18 @@ export default function FollowupsPage() {
       setSettings(settingsRes?.data && typeof settingsRes.data === 'object' ? settingsRes.data : {});
       const transferRow =
         transferRes?.data && typeof transferRes.data === 'object' ? transferRes.data : null;
+      const roleKey = typeof profile?.role === 'string' ? profile.role : '';
+      const shouldSeedTransfer =
+        !loadedRef.current ||
+        transferSeedRoleRef.current !== roleKey ||
+        transferSeedRequestedRef.current === true;
       setTransferAdmin(transferRow);
-      setTransferForm(transferFormFromRow(transferRow));
+      if (shouldSeedTransfer) {
+        setTransferForm(transferFormFromRow(transferRow));
+        transferSeedRoleRef.current = roleKey;
+        transferDirtyRef.current = false;
+        transferSeedRequestedRef.current = false;
+      }
       loadedRef.current = true;
       setLoading(false);
     } catch {
@@ -176,7 +182,7 @@ export default function FollowupsPage() {
   useLiveRefresh(client, ['followups'], load);
 
   const toggleTransferDay = (dayIndex, checked) => {
-    setTransferForm((current) => {
+    updateTransferForm((current) => {
       const currentDays = Array.isArray(current.transfer_days) ? current.transfer_days : [];
       const kept = checked
         ? [...currentDays, dayIndex]
@@ -217,6 +223,7 @@ export default function FollowupsPage() {
     try {
       const result = await invokeDashboardFunction(client, 'transfer-settings-update', body);
       if (result && result.ok) {
+        transferSeedRequestedRef.current = true;
         setTransferSuccess(
           'Transfer settings saved. Changes apply to new calls and the next knowledge publish.',
         );
@@ -575,7 +582,7 @@ export default function FollowupsPage() {
                       checked={transferForm.transfer_enabled}
                       disabled={transferSaving}
                       onChange={(event) =>
-                        setTransferForm((current) => ({
+                        updateTransferForm((current) => ({
                           ...current,
                           transfer_enabled: event.target.checked,
                         }))
@@ -603,7 +610,7 @@ export default function FollowupsPage() {
                       disabled={transferSaving}
                       placeholder="+91..."
                       onChange={(event) =>
-                        setTransferForm((current) => ({
+                        updateTransferForm((current) => ({
                           ...current,
                           transfer_number: event.target.value,
                         }))
@@ -618,10 +625,11 @@ export default function FollowupsPage() {
                       id="followups-transfer-start"
                       className="input"
                       type="time"
+                      step="1"
                       value={transferForm.transfer_start}
                       disabled={transferSaving}
                       onChange={(event) =>
-                        setTransferForm((current) => ({
+                        updateTransferForm((current) => ({
                           ...current,
                           transfer_start: event.target.value,
                         }))
@@ -636,10 +644,11 @@ export default function FollowupsPage() {
                       id="followups-transfer-end"
                       className="input"
                       type="time"
+                      step="1"
                       value={transferForm.transfer_end}
                       disabled={transferSaving}
                       onChange={(event) =>
-                        setTransferForm((current) => ({
+                        updateTransferForm((current) => ({
                           ...current,
                           transfer_end: event.target.value,
                         }))
@@ -688,7 +697,7 @@ export default function FollowupsPage() {
                       checked={transferForm.large_order_rule_confirmed}
                       disabled={transferSaving}
                       onChange={(event) =>
-                        setTransferForm((current) => ({
+                        updateTransferForm((current) => ({
                           ...current,
                           large_order_rule_confirmed: event.target.checked,
                         }))

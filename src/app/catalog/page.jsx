@@ -248,6 +248,18 @@ export default function CatalogPage() {
     settings ? settings.catalog_version : null,
     settings ? settings.published_catalog_version : null,
   );
+  const confirmedCatalogCount = catalogItems.filter(
+    (item) => item.needs_confirmation === false && item.active !== false,
+  ).length;
+  const unconfirmedCatalogCount = catalogItems.filter(
+    (item) => item.needs_confirmation !== false,
+  ).length;
+  const draftCatalogChanges = banner.outOfDate
+    ? Math.max(
+        0,
+        Number(settings?.catalog_version || 0) - Number(settings?.published_catalog_version || 0),
+      )
+    : 0;
   const profileNameMap = {};
   for (const profileRow of profiles) {
     if (profileRow && typeof profileRow.id === 'string') {
@@ -412,6 +424,25 @@ export default function CatalogPage() {
         </div>
       ) : (
         <div className="stack">
+          <div className="summary-strip catalog-summary-strip" aria-label="Catalog summary">
+            <div className="summary-cell">
+              <div className="summary-cell__label">Total items</div>
+              <div className="summary-cell__value">{catalogItems.length}</div>
+            </div>
+            <div className="summary-cell">
+              <div className="summary-cell__label">Confirmed</div>
+              <div className="summary-cell__value">{confirmedCatalogCount}</div>
+            </div>
+            <div className="summary-cell">
+              <div className="summary-cell__label">Need confirmation</div>
+              <div className="summary-cell__value">{unconfirmedCatalogCount}</div>
+            </div>
+            <div className="summary-cell">
+              <div className="summary-cell__label">Draft changes</div>
+              <div className="summary-cell__value">{draftCatalogChanges}</div>
+            </div>
+          </div>
+
           {!canEditCatalog ? (
             <p className="notice notice-info">
               Read-only access. Catalog editing, bulk import and change history are limited to admin and manager

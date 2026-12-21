@@ -1464,8 +1464,8 @@ test('10. reconcile configured path backfills missing interactions, skips existi
   assert.deepEqual(existingCall.args[0], [INT_1, INT_2, INT_4]);
 
   const applyCalls = storeCalls.filter((c) => c.method === 'applyReconciledResult');
-  assert.equal(applyCalls.length, 3);
-  assert.deepEqual(applyCalls.map((c) => c.args[0]), [INT_1, INT_4, INT_4]);
+  assert.equal(applyCalls.length, 2);
+  assert.deepEqual(applyCalls.map((c) => c.args[0]), [INT_1, INT_4]);
   const appliedPayload = applyCalls[0].args[1];
   assert.equal(appliedPayload.interaction_id, INT_1);
   assert.equal(appliedPayload.app_id, 'synthetic-app');
@@ -1477,11 +1477,6 @@ test('10. reconcile configured path backfills missing interactions, skips existi
   assert.equal(appliedPayload.withheld, false);
   assert.equal(appliedPayload.transcript[0].en_text, 'synthetic transcript');
   assert.equal(appliedPayload.review_flags.length >= 0, true);
-
-  // wait: INT_4 appears twice in provider list only once after dedupe? The
-  // fixture has a malformed element (no id) and one INT_4; mapped = [INT_1,
-  // INT_2, INT_4]. Existing includes INT_2, so apply runs for INT_1 and INT_4.
-  assert.equal(applyCalls.length, 2);
 });
 
 test('11. reconcile handler per-interaction apply failures do not abort remaining work', async () => {
@@ -1669,7 +1664,7 @@ test('14. lost-call-rules CSV parser handles RFC4180 quotes, aliases, filters, d
   assert.equal(LOST_CALL_MAX_CSV_ROWS, 5000);
 
   const parsedCsv = parseCsvRows(
-    'a,b,c\r\n"hello, world","line1\nline2","quote ""x""""\n',
+    'a,b,c\r\n"hello, world","line1\nline2","quote ""x"""\n',
   );
   assert.equal(parsedCsv.ok, true);
   assert.deepEqual(parsedCsv.rows, [
@@ -1680,8 +1675,7 @@ test('14. lost-call-rules CSV parser handles RFC4180 quotes, aliases, filters, d
 
   const csv = [
     'call_id,from_number,to_number,started_at,duration_sec,direction,notes',
-    'uuid-1,9876543210,' + BUSINESS + ',2026-12-21 10:00:00,45,inbound,"hello, ""world""',
-    'second line of note"',
+    'uuid-1,9876543210,' + BUSINESS + ',2026-12-21 10:00:00,45,inbound,"hello, ""world""\nsecond line of note"',
     'uuid-2,9876543210,' + BUSINESS + ',2026-12-21 10:05:00,45,inbound,duplicate',
     'uuid-1,9876543210,' + BUSINESS + ',2026-12-21 10:10:00,45,inbound,dup key',
     'uuid-3,, ' + BUSINESS + ',2026-12-21 10:15:00,45,inbound,missing phone',
@@ -1694,18 +1688,19 @@ test('14. lost-call-rules CSV parser handles RFC4180 quotes, aliases, filters, d
   const parsed = parseLostCallCsv(csv, { businessNumber: BUSINESS });
   assert.equal(parsed.ok, true);
   assert.equal(parsed.totalRows, 9);
-  assert.equal(parsed.invalidRows, 6);
+  assert.equal(parsed.invalidRows, 5);
   assert.equal(parsed.duplicateRows, 1);
-  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.rows.length, 3);
   assert.deepEqual(parsed.rows[0], {
     phone: '+919876543210',
     started_at: '2026-12-21 10:00:00',
     source_key: 'uuid-1',
     duration_sec: 45,
   });
-  assert.equal(parsed.rows[1].phone, '+919876543212');
-  assert.ok(parsed.rows[1].source_key.startsWith('lostcall_'));
-  assert.equal(parsed.rows[1].source_key, fallbackLostCallSourceKey('+919876543212', '2026-12-21 10:35:00', BUSINESS));
+  assert.equal(parsed.rows[1].source_key, 'uuid-2');
+  assert.equal(parsed.rows[2].phone, '+919876543212');
+  assert.ok(parsed.rows[2].source_key.startsWith('lostcall_'));
+  assert.equal(parsed.rows[2].source_key, fallbackLostCallSourceKey('+919876543212', '2026-12-21 10:35:00', BUSINESS));
 
   // Second alias set (uuid/caller/destination/start_time/billsec/call_direction).
   const aliasesCsv =

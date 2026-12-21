@@ -340,6 +340,14 @@ begin
      '+919000000863', now() - interval '1 minute', 60, 'branch_info', 'info_given',
      '   ', '{}'::text[], 'none')$q$;
 
+  -- Reason helper determinism: mismatch amount is flagged, published amount is null.
+  if public.phase8_quoted_mismatch_reason('SynthP8Brand ₹999.00') = 'quoted_amount_not_published'
+     and public.phase8_quoted_mismatch_reason('SynthP8Brand ₹123.45') is null then
+    raise notice 'PASS: phase8_quoted_mismatch_reason recomputes deterministic mismatch reasons';
+  else
+    raise exception 'FAIL: phase8_quoted_mismatch_reason result wrong';
+  end if;
+
   -- p_limit 0 clamps to 1: only the newest unflagged mismatch call (A2) is scanned.
   v_res := public.phase8_quote_mismatch_backfill(0, 30);
   if (v_res ->> 'ok')::boolean = true

@@ -163,7 +163,14 @@ Plans:
   3. When the gated settings are complete, a due callback is resolved (datetime, else parsed IST text, else a needs-a-time manual task), validated at least 5 minutes ahead and within the horizon, adjusted to the next open slot outside hours, claimed once, checked for do-not-call/hours/wallet/open-call, and dialled about 1-2 minutes after due; connected callbacks complete and update the ticket, failures retry to the maximum then land as missed with staff notified
   4. A transfer happens only when a destination number and transfer hours exist and someone is available (hook-full rota picking the destination when on); outside hours or with no number the agent takes a message, creates a ticket and promises no time, and price/address/estimate/visit callers are never transferred
   5. Transfer outcomes are recorded, a caller re-ringing within 30 minutes of a transfer is flagged as a possible failed transfer, and the answered/failed truth is enriched from analytics with the staff yes/no button as the override
-**Plans**: TBD
+**Plans**: 0/7 plans executed
+- [ ] 07-01-PLAN.md
+- [ ] 07-02-PLAN.md
+- [ ] 07-03-PLAN.md
+- [ ] 07-04-PLAN.md
+- [ ] 07-05-PLAN.md
+- [ ] 07-06-PLAN.md
+- [ ] 07-07-PLAN.md
 **UI hint**: yes
 
 ### Phase 8: Safety-Net Jobs, Wallet & Billing, Reports & Alerts
@@ -205,6 +212,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 4. Live Ticket Tool, Hook Shell & Call-Path Safety | 4/4 | Complete (verifier passed code/hosted-endpoint level; review 7/7 fixed; 13 BLOCKED manual items tracked: Sarvam console credential + version commits/audits, Vobiz real calls) | 2026-12-20 |
 | 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 9/9 | Complete (verifier passed 5/5 criteria, 11/11 reqs, 0 code gaps; review 13/13 resolved; 258 Phase 5 tests + 603 full suite; hosted 013 re-applied/verified + 8 functions deployed v4 ACTIVE; 4 BLOCKED manual rows: W5-10 hosted deploy key fix pending, W5-15 real audio, W5-19 provider-side DPDP, W5-23 partial Realtime probes) | 2026-12-20 |
 | 6. Editors, Knowledge Publish & Guarded Release | 14/14 | In Progress (14 plans + UI-SPEC committed; plan-check/recheck fixes applied; Wave 1 executing 06-01/06-02/06-03 + parallel UI/UX redesign design track) | - |
-| 7. Follow-ups, Callbacks & Transfers | 0/TBD | Not started | - |
+| 7. Follow-ups, Callbacks & Transfers | 0/7 | In Progress (7 plans + UI-SPEC committed after plan-check fixes and recheck PASS; ready for execution) | - |
 | 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 0/TBD | Not started | - |
 | 9. Hardening, Launch Acceptance & Go-Live | 0/TBD | Not started | - |

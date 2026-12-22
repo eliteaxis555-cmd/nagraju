@@ -990,5 +990,37 @@ begin
 end
 $$;
 
+-- ----------------------------------------------------------------------------
+-- 6d. Capacity watch ongoing rows: a null-ended call with null duration counts
+--     through the watch instant (p_to) instead of collapsing to zero length.
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  v_res jsonb;
+begin
+  execute $q$delete from public.notifications$q$;
+  execute $q$delete from public.calls$q$;
+  execute $q$update public.settings set purchased_concurrency_limit = 10 where id = 1$q$;
+
+  execute $q$insert into public.calls
+    (id, direction, purpose, started_at, ended_at, duration_sec)
+    values
+    ('00000000-0000-4000-8000-000000008547', 'inbound', 'inbound',
+     '2030-06-15T11:58:00.000Z'::timestamptz, null, null),
+    ('00000000-0000-4000-8000-000000008548', 'inbound', 'inbound',
+     '2030-06-15T11:59:00.000Z'::timestamptz, null, 0)$q$;
+
+  v_res := public.phase8_capacity_watch_cycle('2030-06-15T12:05:00.000Z'::timestamptz);
+  if (v_res->>'configured')::boolean is true
+     and (v_res->>'peak')::int = 2
+     and (v_res->>'limit')::int = 10
+     and (v_res->>'status') = 'within' then
+    raise notice 'PASS: capacity watch counts ongoing null-ended/null-duration calls through the watch instant';
+  else
+    raise exception 'FAIL: capacity watch ongoing null-ended call wrong (%)', v_res;
+  end if;
+end
+$$;
+
 -- Final rollback discards every synthetic fixture and mutation above.
 rollback;

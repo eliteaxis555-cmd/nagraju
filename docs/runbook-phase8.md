@@ -260,6 +260,8 @@ Every row starts `Pending` with an empty Reported result cell; columns are `| ID
 
 **Procedure only when prerequisites exist:** observe reconcile backfill/delivery retry counts and `provider_configured` honesty; lost-call correlated missed-call followups/duplicates/do-not-call; audio archive copy/eviction under cap with starred protection; daily digest provider status and weekly/manual backup storage copy statuses (4 copies kept, developer email status) without claiming inbox delivery; external monitor reachability only as reported. If a check cannot run, record Pending/BLOCKED honestly with the missing prerequisite; fallback upload remains fallback only; gates stay off by default.
 
+**Capacity measurement limitation (honest):** `phase8_capacity_peak` counts inbound call intervals from `public.calls`; rows with `ended_at` null are treated as ongoing through the window end (`p_to`), including null `duration_sec`, so they never collapse to zero length. However the only call INSERT path (`apply_inbound_result`) writes a call row after the call result is applied, so genuinely in-progress live calls are not present in `public.calls` until then and peak concurrency can be understated during a real overload. Treat capacity-watch/report peaks as a floor from recorded calls until a live call-start signal is added; do not describe a "within" status as proof of live concurrency.
+
 ---
 
 ## Step 7 - Read-only verification queries (test project, synthetic ids only)

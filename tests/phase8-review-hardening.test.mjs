@@ -112,6 +112,51 @@ test('HI-01: 017 restricts wallet_entries ledger reads to admin/manager/viewer a
   );
 });
 
+test('HI-02: capacity peak counts null-ended ongoing calls through the window end', () => {
+  const m019 = stripSqlComments(read('supabase/migrations/019_phase8_reports.sql'));
+  const m021 = stripSqlComments(read('supabase/migrations/021_phase8_guard_jobs.sql'));
+  const verification = read('supabase/tests/phase8_guards_verification.sql');
+
+  const peakFn = m019.slice(
+    m019.indexOf('create or replace function public.phase8_capacity_peak('),
+    m019.indexOf('revoke all on function public.phase8_capacity_peak('),
+  );
+  assert.ok(peakFn.includes('else p_to'), 'null-ended/null-duration rows end at p_to');
+  assert.ok(
+    peakFn.includes('when coalesce(c.duration_sec, 0) > 0'),
+    'positive-duration rows use started_at + duration_sec',
+  );
+  assert.ok(
+    peakFn.includes('make_interval(secs => c.duration_sec::double precision)'),
+    'duration_sec converted to interval safely',
+  );
+  assert.ok(!peakFn.includes('coalesce(c.ended_at, c.started_at + make_interval'), 'old zero-length collapse removed');
+  assert.ok(
+    /apply_inbound_result[\s\S]{0,120}after the call/i.test(
+      read('supabase/migrations/019_phase8_reports.sql'),
+    ),
+    '019 header documents the live-concurrency limitation honestly',
+  );
+  assert.ok(
+    /truly live in-progress calls are not visible/i.test(
+      read('supabase/migrations/021_phase8_guard_jobs.sql'),
+    ),
+    '021 header documents the live-concurrency limitation honestly',
+  );
+  assert.ok(!m021.includes('coalesce(ended_at, started_at + duration_sec)'), 'old 021 wording removed');
+  for (const marker of [
+    'ongoing null-ended',
+    '2030-06-15T11:58:00.000Z',
+    'null, null',
+    'null, 0',
+  ]) {
+    assert.ok(verification.includes(marker), `guard verification must cover ${marker}`);
+  }
+  const runbook = read('docs/runbook-phase8.md');
+  assert.ok(runbook.includes('Capacity measurement limitation (honest)'));
+  assert.ok(runbook.includes('genuinely in-progress live calls are not present'));
+});
+
 test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functions/v1 suffix', () => {
   const runbook = read('docs/runbook-phase8.md');
   const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');

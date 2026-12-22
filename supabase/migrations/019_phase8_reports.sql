@@ -51,13 +51,20 @@
 --      Internal service-role-only SECURITY DEFINER helper. Candidate instants
 --      are the window start plus each overlapping inbound call start within
 --      the window; a call counts at an instant when started_at <= instant and
---      coalesce(ended_at, started_at + duration_sec) > instant, only for
---      positive-length intervals. Peak is the maximum count with the earliest
---      instant on ties; peak_hour is the IST hour of peak_at. Null peak fields
---      when no overlapping positive-length call exists. report_capacity
---      compares peaks with 70 percent of settings.purchased_concurrency_limit
---      (status within/near/at_limit) and reports unconfigured when the limit
---      is null, never inventing a limit.
+--      its effective end > instant, only for positive-length intervals. The
+--      effective end is ended_at when set, else started_at + duration_sec
+--      when duration_sec > 0, else p_to for an ongoing row with ended_at null
+--      (so null-ended live/unknown-end rows count through the window end and
+--      never collapse to zero length). Limitation: the only call INSERT path
+--      (migration 011 apply_inbound_result) writes a call row after the call
+--      result is applied, so genuinely in-progress calls are not present in
+--      public.calls until then; peak reads of completed/ongoing rows are
+--      still bounded by the call data the schema records. Peak is the maximum
+--      count with the earliest instant on ties; peak_hour is the IST hour of
+--      peak_at. Null peak fields when no overlapping positive-length call
+--      exists. report_capacity compares peaks with 70 percent of
+--      settings.purchased_concurrency_limit (status within/near/at_limit) and
+--      reports unconfigured when the limit is null, never inventing a limit.
 --
 -- Security: every function here is SECURITY DEFINER with pinned
 -- search_path = '' and schema-qualified references. EXECUTE is revoked from
@@ -284,8 +291,24 @@ begin
            and c.started_at is not null
            and c.started_at >= p_from
            and c.started_at < p_to
-           and coalesce(c.ended_at, c.started_at + make_interval(secs => coalesce(c.duration_sec, 0)::double precision)) > c.started_at
-           and coalesce(c.ended_at, c.started_at + make_interval(secs => coalesce(c.duration_sec, 0)::double precision)) > p_from
+           and coalesce(
+                 c.ended_at,
+                 case
+                   when coalesce(c.duration_sec, 0) > 0
+                     then c.started_at
+                          + make_interval(secs => c.duration_sec::double precision)
+                   else p_to
+                 end
+               ) > c.started_at
+           and coalesce(
+                 c.ended_at,
+                 case
+                   when coalesce(c.duration_sec, 0) > 0
+                     then c.started_at
+                          + make_interval(secs => c.duration_sec::double precision)
+                   else p_to
+                 end
+               ) > p_from
       ) cand
      order by cand.instant asc
   loop
@@ -295,10 +318,34 @@ begin
      where c.direction = 'inbound'
        and c.started_at is not null
        and c.started_at <= v_instant
-       and coalesce(c.ended_at, c.started_at + make_interval(secs => coalesce(c.duration_sec, 0)::double precision)) > v_instant
-       and coalesce(c.ended_at, c.started_at + make_interval(secs => coalesce(c.duration_sec, 0)::double precision)) > c.started_at
+       and coalesce(
+             c.ended_at,
+             case
+               when coalesce(c.duration_sec, 0) > 0
+                 then c.started_at
+                      + make_interval(secs => c.duration_sec::double precision)
+               else p_to
+             end
+           ) > v_instant
+       and coalesce(
+             c.ended_at,
+             case
+               when coalesce(c.duration_sec, 0) > 0
+                 then c.started_at
+                      + make_interval(secs => c.duration_sec::double precision)
+               else p_to
+             end
+           ) > c.started_at
        and c.started_at < p_to
-       and coalesce(c.ended_at, c.started_at + make_interval(secs => coalesce(c.duration_sec, 0)::double precision)) > p_from;
+       and coalesce(
+             c.ended_at,
+             case
+               when coalesce(c.duration_sec, 0) > 0
+                 then c.started_at
+                      + make_interval(secs => c.duration_sec::double precision)
+               else p_to
+             end
+           ) > p_from;
 
     if v_count > v_peak then
       v_peak := v_count;

@@ -73,10 +73,14 @@
 --        status: unconfigured, alerts_created: 0 } with zero notifications
 --      and never invents a limit. Otherwise measures peak simultaneous
 --      inbound calls over [p_now - 15 minutes, p_now] using the shared
---      public.phase8_capacity_peak helper (positive-length intervals
---      coalesce(ended_at, started_at + duration_sec), candidate instants =
---      window start plus inbound call starts inside the window, earliest
---      instant on ties). Status is at_limit when peak >= limit, near when
+--      public.phase8_capacity_peak helper (positive-length intervals: ended_at
+--      when set, else started_at + duration_sec when duration_sec > 0, else
+--      p_to for ongoing null-ended rows; candidate instants = window start
+--      plus inbound call starts inside the window, earliest instant on ties).
+--      Limitation: public.calls is written by apply_inbound_result after a
+--      call ends, so truly live in-progress calls are not visible until then;
+--      null-ended ongoing rows are counted through p_now, not silently
+--      ignored. Status is at_limit when peak >= limit, near when
 --      peak >= 0.7 * limit, else within. For near or at_limit only, inserts
 --      one pending capacity_alert notification with ref_id = status, a
 --      constant body naming peak and limit only, sent false, delivery_status

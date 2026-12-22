@@ -1074,6 +1074,49 @@ function RotaSection({
   );
 }
 
+function MetricGlyph({ name }) {
+  const paths = {
+    users: (
+      <>
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+      </>
+    ),
+    'user-plus': (
+      <>
+        <circle cx="9" cy="7" r="4" />
+        <path d="M2 21c.8-4 3.5-6 7-6s6.2 2 7 6M19 8v6M16 11h6" />
+      </>
+    ),
+    calendar: (
+      <>
+        <rect x="3" y="5" width="18" height="16" rx="2" />
+        <path d="M16 3v4M8 3v4M3 10h18" />
+      </>
+    ),
+    'phone-forwarded': (
+      <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7A2 2 0 0 1 22 16.9z" />
+    ),
+  };
+  return (
+    <svg
+      className="icon"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name] || paths.users}
+    </svg>
+  );
+}
+
 export default function StaffHoursPage() {
   const { client, profile, status } = useDashboardSession();
   const [businessHours, setBusinessHours] = useState([]);
@@ -1171,6 +1214,43 @@ export default function StaffHoursPage() {
     );
   }
 
+  const staffCount = Array.isArray(staffDirectory) ? staffDirectory.length : 0;
+  const activeStaffCount = Array.isArray(staffDirectory)
+    ? staffDirectory.filter((member) => member && member.active === true).length
+    : 0;
+  const holidayCount = Array.isArray(holidays) ? holidays.length : 0;
+  const transfersOn = Boolean(settings && settings.transfer_enabled === true);
+  const staffMetrics = [
+    {
+      key: 'members',
+      icon: 'users',
+      label: 'Team members',
+      value: staffCount,
+      sub: 'In the staff directory',
+    },
+    {
+      key: 'active',
+      icon: 'user-plus',
+      label: 'Active',
+      value: activeStaffCount,
+      sub: 'Available for transfers',
+    },
+    {
+      key: 'holidays',
+      icon: 'calendar',
+      label: 'Holidays',
+      value: holidayCount,
+      sub: 'Configured holidays',
+    },
+    {
+      key: 'transfers',
+      icon: 'phone-forwarded',
+      label: 'Transfers',
+      value: transfersOn ? 'On' : 'Off',
+      sub: transfersOn ? 'Transfer routing enabled' : 'Manual callbacks remain default',
+    },
+  ];
+
   return (
     <main className="page">
       <header className="page-head">
@@ -1189,11 +1269,24 @@ export default function StaffHoursPage() {
           </div>
         </div>
         <p className="page-subtitle">
-          Business hours, holidays and the transfer rota, plus a preview of who
-          a transfer would go to right now.
+          Manage your team, business availability and transfer schedules.
         </p>
         <p className="muted small">Times shown in IST.</p>
       </header>
+
+      <div className="card metrics staff-metrics" aria-label="Staff and hours summary">
+        {staffMetrics.map((metric) => (
+          <div className="metric" key={metric.key}>
+            <div className="metric-label">
+              <MetricGlyph name={metric.icon} /> {metric.label}
+            </div>
+            <div className="metric-data">
+              <div className="metric-number">{metric.value}</div>
+            </div>
+            <div className="metric-sub">{metric.sub}</div>
+          </div>
+        ))}
+      </div>
 
       {notice ? (
         <p className="notice notice-ok" role="status" aria-live="polite">

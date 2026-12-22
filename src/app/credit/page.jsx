@@ -398,8 +398,8 @@ export default function CreditPage() {
         {skipLink}
         <main id="main-content" className="p8-page">
           <header className="p8-header">
-            <h1 className="p8-page-title">Credit</h1>
-            <p className="p8-subtitle">Balance, charges and top-ups for the phone line.</p>
+            <h1 className="p8-page-title">Billing</h1>
+            <p className="p8-subtitle">Track your prepaid balance, call charges and usage.</p>
           </header>
           <p className="p8-banner p8-banner-warning" role="alert">
             {NO_PERMISSION_COPY}
@@ -415,8 +415,8 @@ export default function CreditPage() {
       {skipLink}
       <main id="main-content" className="p8-page">
         <header className="p8-header">
-          <h1 className="p8-page-title">Credit</h1>
-          <p className="p8-subtitle">Balance, charges and top-ups for the phone line.</p>
+          <h1 className="p8-page-title">Billing</h1>
+          <p className="p8-subtitle">Track your prepaid balance, call charges and usage.</p>
         </header>
         <div className="p8-skeleton p8-skeleton-hero" aria-hidden="true" />
         <div className="p8-skeleton p8-skeleton-card" aria-hidden="true" />
@@ -438,8 +438,8 @@ export default function CreditPage() {
         {skipLink}
         <main id="main-content" className="p8-page">
           <header className="p8-header">
-            <h1 className="p8-page-title">Credit</h1>
-            <p className="p8-subtitle">Balance, charges and top-ups for the phone line.</p>
+            <h1 className="p8-page-title">Billing</h1>
+            <p className="p8-subtitle">Track your prepaid balance, call charges and usage.</p>
           </header>
           <div className="p8-banner p8-banner-danger" role="alert">
             <p>{LOAD_ERROR_COPY}</p>
@@ -493,8 +493,8 @@ export default function CreditPage() {
         <header className="p8-header">
           <div className="p8-header-row">
             <div>
-              <h1 className="p8-page-title">Credit</h1>
-              <p className="p8-subtitle">Balance, charges and top-ups for the phone line.</p>
+              <h1 className="p8-page-title">Billing</h1>
+              <p className="p8-subtitle">Track your prepaid balance, call charges and usage.</p>
             </div>
             <div className="p8-header-meta">
               {lastLoadedAt !== null ? (

@@ -474,7 +474,7 @@ test('Recent deployment log renders allowlisted audit rows safely in IST with an
 
 test('Agent page has semantic headings, labelled controls, loading/error/status states and IST note', () => {
   assertIncludes(page, [
-    '<h1>Agent</h1>',
+    '<h1>AI receptionist</h1>',
     'Times shown in IST',
     "Checking session…",
     'Loading agent screen…',

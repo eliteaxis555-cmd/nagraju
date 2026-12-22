@@ -463,7 +463,7 @@ test('Catalog page renders out-of-date banner, rows, badges, IST timestamps and 
   assert.ok(source.includes('Times shown in IST'));
 
   for (const needle of [
-    '<h1>Catalog</h1>',
+    '<h1>Product catalog</h1>',
     'className="table-wrap"',
     'scope="col"',
     'Category',

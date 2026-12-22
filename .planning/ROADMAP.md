@@ -194,7 +194,7 @@ Plans:
 - [x] 08-07-PLAN.md — Daily digest and weekly/manual backup migration 023, digest/backup handlers, stores and Edge entries, verification SQL and tests (complete; commits 5129926..07fc91f; hosted apply/deploy pending 08-10)
 - [x] 08-08-PLAN.md — Reports/Credit nav, Phase 8 token stylesheet, full Credit screen roles/ledger/top-up/alerts and UI/helper tests (complete; 96/96 targeted, full suite 1291 at completion, build 16 pages; hosted browser walkthrough pending 08-10)
 - [x] 08-09-PLAN.md — Pure reports/safety-net helpers, complete Reports screen and admin/manager Safety net & exports zone, static UI and helper tests (complete; commits 3b42262..12df421; 58/58 reports/helpers/credit tests, full suite 1389 after design merge and layout test fix 8a5b0f8, build 24 static pages; browser walkthrough pending 08-10)
-- [ ] 08-10-PLAN.md — Task 1 complete (docs/runbook-phase8.md, synthetic browser fixture/cleanup SQL, tests/phase8-runbook.test.mjs; authoring gate 11/11, full suite 1389; commits e20df4b..87a8341); **Task 2 blocking human hosted/browser/provider checkpoint pending** (W8-01..W8-37 all Pending; migrations 017-023/21 functions/hosted verification not yet applied)
+- [ ] 08-10-PLAN.md - Task 1 complete (runbook, synthetic fixture/cleanup, phase8-runbook tests; commits e20df4b..87a8341); hosted setup portion of Task 2 completed via Supabase Management API (migrations 017-024 applied, all 7 Phase 8 verification SQLs pass after fixes, 21 Edge Functions deployed JWT-off / 52 total, Vault secret + runtime base URL set, 12 cron jobs active, health 200, live CORS/cron auth observed, fixture load/cleanup zero leftovers; W8-01..07/09/20 marked pass, W8-21/31/32/34 BLOCKED; browser role walkthrough and remaining provider rows Pending/human). Code review 20 findings: 19 fixed + disposition e2321f9; 08-10 remains in progress at human browser/provider checkpoint.
 **UI hint**: yes
 
 ### Phase 9: Hardening, Launch Acceptance & Go-Live
@@ -208,10 +208,10 @@ Plans:
   3. Every Edge Function group from the plan's API surface exists with its documented authentication, all endpoints are idempotent, and a bundle sweep proves no secret ships in the browser code
   4. The audit log shows score overrides, wallet entries, settings changes, releases, exports and erasures, and a DPDP walkthrough passes: recording notice played, do-not-call honoured, callback hours kept, personal data deletable on request, and no card/OTP/password ever requested
 **Plans**: 4 plans (planned, not executed; plan-check PASS after revision; execution waits for Phase 8 completion)
-- [ ] 09-01-PLAN.md
-- [ ] 09-02-PLAN.md
-- [ ] 09-03-PLAN.md
-- [ ] 09-04-PLAN.md
+- [x] 09-01-PLAN.md - API surface audit CLI (52 functions/11 groups/auth+idempotency evidence/bundle secret sweep), docs and fail-closed tests (complete; commits 0de36bc..54e236a; 18/18 tests; audit exit 0)
+- [x] 09-02-PLAN.md - Migration 024 audit hardening (PII-free wallet-entry and backup-export audit triggers), rollback verification SQL and coverage tests (complete; commits 6726702..78a62dd; 9/9 tests; hosted 024 + verification applied HTTP 201 after unqualified trigger name fix cd30e19)
+- [x] 09-03-PLAN.md - DPDP checker CLI, rollback DPDP verification SQL and contract tests (complete; commits c5341b4..9b1ac82; 15/15 tests; hosted phase9_dpdp_verification.sql HTTP 201)
+- [ ] 09-04-PLAN.md - Task 1 complete (docs/runbook-phase9.md, tests/phase9-runbook.test.mjs, W9-01..W9-44 all Pending; commits 5133294..230048f; 12/12 tests; full suite 1461). Task 3 blocking human acceptance/go-live checkpoint pending (real phones/Vobiz/Sarvam/Resend/browser/client sign-off)
 
 ## Progress
 
@@ -227,5 +227,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 →
 | 5. Dashboard Reads - Today, Calls, Contacts & Tickets | 9/9 | Complete (verifier passed 5/5 criteria, 11/11 reqs, 0 code gaps; review 13/13 resolved; 258 Phase 5 tests + 603 full suite; hosted 013 re-applied/verified + 8 functions deployed v4 ACTIVE; 3 BLOCKED manual rows remain: W5-15 real audio, W5-19 provider-side DPDP, W5-23 partial Realtime probes; W5-10 hosted Vercel env key fixed and verified 2026-12-21) | 2026-12-20 |
 | 6. Editors, Knowledge Publish & Guarded Release | 14/14 | Complete (verifier status passed: 5/5 criteria & 11/11 reqs code/local, 0 code gaps; review 16 findings 10 fixed/6 accepted documented, 0 open critical/high/medium; 312 Phase 6 tests + 915 full suite; 014 + 015 security hardening applied/verified HTTP 201; 13 functions ACTIVE; local build 14 pages + bundle sweep clean; 8 honest BLOCKED manual/hosted/provider rows: W6-05 hosted Phase 6 redeploy pending local push, W6-16/17 Sarvam apply/staging, W6-22/23/25/26/32 live provider release/rollback/version checks) | 2026-12-21 |
 | 7. Follow-ups, Callbacks & Transfers | 7/7 | Complete (verifier status passed: 5/5 criteria & 9/9 reqs code/local, 0 code gaps; review 9/9 fixed/dispositioned; 234 Phase 7 tests + 1149 full suite; build 15 pages + bundle sweep clean; 016 + verification SQL applied/re-applied HTTP 201; 6 Phase 7 functions ACTIVE; 6 honest BLOCKED manual/hosted/provider rows: W7-06 hosted redeploy, W7-19 authenticated dispatch-due, W7-24/W7-34/W7-35 real provider/phone, W7-31 provider transfer-sync) | 2026-12-21 |
-| 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 9/10 | In Progress (08-01..08-09 complete; 08-10 Task 1 runbook/fixture/tests complete; blocking human hosted/browser/provider checkpoint pending; migrations 017-023 local; Quiet Intelligence 2.0 design merged into main ada1059) | - |
-| 9. Hardening, Launch Acceptance & Go-Live | 0/4 | Planned (4 plans plan-check PASS after revision; execution waits for Phase 8 completion) | - |
+| 8. Safety-Net Jobs, Wallet & Billing, Reports & Alerts | 9/10 | In Progress (08-01..08-09 complete; 08-10 Task 1 complete and hosted SQL/deploy/fixture verified via Management API; browser role walkthrough + provider checks pending at human checkpoint; code review 19/20 fixed + disposition; Quiet Intelligence 2.0 merged + Reports/Credit restyled) | - |
+| 9. Hardening, Launch Acceptance & Go-Live | 3/4 | In Progress (09-01..09-03 complete and hosted migration 024 + verification SQL applied; 09-04 runbook/tests authored, blocking real-phone/browser/provider acceptance checkpoint pending) | - |

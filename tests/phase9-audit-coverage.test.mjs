@@ -83,6 +83,10 @@ const SECRET_LITERAL_PATTERNS = [
 
 const migration = existsSync(path.join(root, MIGRATION_PATH)) ? read(MIGRATION_PATH) : '';
 const cleanedMigration = stripSqlComments(migration);
+const verificationSql = existsSync(path.join(root, VERIFICATION_PATH))
+  ? read(VERIFICATION_PATH)
+  : '';
+const verificationCleaned = stripSqlComments(verificationSql);
 
 function fnBlock(sql, name) {
   const marker = `create or replace function public.${name}(`;
@@ -412,4 +416,181 @@ test('3. migration 024 trigger timing, WHEN clause and strict PII-free allowlist
     );
   }
   assert.ok(!/update\s+public\.audit_log|delete\s+from\s+public\.audit_log/i.test(cleanedMigration));
+});
+
+test('4. Phase 9 audit verification SQL is NOT A MIGRATION, rollback-only and synthetic-only', () => {
+  assert.ok(existsSync(path.join(root, VERIFICATION_PATH)), 'verification SQL must exist');
+  assert.ok(verificationSql.length > 0, 'verification SQL must be non-empty');
+  assert.ok(
+    !existsSync(path.join(root, 'supabase/migrations/phase9_audit_coverage_verification.sql')),
+    'verification SQL must live under supabase/tests/, not supabase/migrations/',
+  );
+
+  assert.match(verificationSql, /NOT A MIGRATION/i);
+  assert.match(verificationSql, /Test-project-only/i);
+  assert.match(verificationSql, /synthetic-only/i);
+  assert.match(verificationSql, /001-024/i);
+  assert.match(verificationSql, /SEC-04/);
+  assert.match(verificationSql, /ROLLBACK/i);
+  assert.ok(verificationSql.includes('Synthetic'), 'verification fixtures must be labelled synthetic');
+
+  const nonEmpty = verificationCleaned
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.equal(nonEmpty[0], 'begin;', 'first SQL statement must be begin;');
+  assert.equal(nonEmpty[nonEmpty.length - 1], 'rollback;', 'last SQL statement must be rollback;');
+  assert.equal((verificationCleaned.match(/^\s*begin\s*;/gim) ?? []).length, 1, 'exactly one begin;');
+  assert.equal((verificationCleaned.match(/^\s*rollback\s*;/gim) ?? []).length, 1, 'exactly one rollback;');
+  assert.ok(!/^\s*commit\s*;/im.test(verificationCleaned), 'verification SQL must never commit');
+
+  assert.ok(verificationSql.includes('+9190000000'), 'must use synthetic +9190000000xx phones');
+  const phones = verificationSql.match(/\+[1-9][0-9]{7,14}/g) ?? [];
+  assert.ok(phones.length > 0, 'verification SQL must use synthetic phones');
+  for (const phone of phones) {
+    assert.ok(
+      phone.startsWith('+9190000000'),
+      `verification SQL phone literal must be synthetic +9190000000xx, got ${phone}`,
+    );
+  }
+
+  const uuids =
+    verificationSql.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi) ?? [];
+  assert.ok(uuids.length > 0, 'verification SQL must use fixed synthetic UUIDs');
+  for (const uuid of uuids) {
+    assert.ok(
+      uuid.toLowerCase().startsWith('00000000-0000-4000-8000-0000000009'),
+      `verification SQL UUID literal must be a synthetic 9xx fixture, got ${uuid}`,
+    );
+  }
+
+  const emails = verificationSql.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g) ?? [];
+  for (const email of emails) {
+    assert.ok(
+      email.endsWith('@example.invalid'),
+      `verification SQL email literal must be synthetic @example.invalid, got ${email}`,
+    );
+  }
+
+  assert.ok(!/\bcron\.schedule\b/i.test(verificationCleaned), 'verification SQL must not schedule cron jobs');
+  assert.ok(!verificationSql.includes('.env.local'), 'verification SQL must not reference env files');
+  assert.ok(
+    !verificationSql.includes('SUPABASE_SERVICE_ROLE_KEY'),
+    'verification SQL must not reference service-role env names',
+  );
+  for (const pattern of SECRET_LITERAL_PATTERNS) {
+    assert.ok(
+      !pattern.test(verificationSql),
+      `verification SQL must not contain secret-shaped literal ${pattern}`,
+    );
+  }
+  assert.ok(!/sk_[A-Za-z0-9]{10,}/.test(verificationSql), 'verification SQL must not contain sk_ literals');
+  assert.ok(
+    !/whsec_[A-Za-z0-9]{10,}/.test(verificationSql),
+    'verification SQL must not contain whsec_ literals',
+  );
+  assert.ok(
+    !/Bearer\s+[A-Za-z0-9._-]{10,}/.test(verificationSql),
+    'verification SQL must not contain bearer token literals',
+  );
+
+  const passCount = (verificationSql.match(/raise notice 'PASS:/gi) || []).length;
+  assert.ok(passCount >= 20, `expected many PASS notices, got ${passCount}`);
+  assert.ok(
+    (verificationCleaned.match(/\bdo \$\$/gi) || []).length >= 5,
+    'expected at least five DO blocks covering every verification section',
+  );
+  assert.ok(
+    (verificationSql.match(/--\s*Expected output:/gi) || []).length >= 5,
+    'expected an Expected output comment per section',
+  );
+});
+
+test('5. Phase 9 audit verification SQL has zero bare DDL/DML outside DO blocks and proves every required case', () => {
+  const lines = verificationCleaned.split(/\r?\n/);
+  const offenders = [];
+  let inDo = false;
+  const dmlRe = /^(insert|update|delete|create|alter|drop|grant|revoke|truncate|select)\b/i;
+  const topRe = /^(begin|rollback)\s*;$/i;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed === '') continue;
+
+    if (!inDo) {
+      if (/^do\s+\$\$/i.test(trimmed)) {
+        inDo = true;
+        continue;
+      }
+      if (topRe.test(trimmed)) continue;
+      if (dmlRe.test(trimmed)) {
+        offenders.push({ line: i + 1, text: trimmed });
+      } else if (!/^do\s+\$/i.test(trimmed)) {
+        offenders.push({ line: i + 1, text: trimmed });
+      }
+    } else if (/^\$\$\s*;$/i.test(trimmed) || /^end\s*\$\$\s*;$/i.test(trimmed)) {
+      inDo = false;
+    }
+  }
+
+  assert.equal(inDo, false, 'every DO block must be closed');
+  assert.deepEqual(offenders, [], `unexpected top-level SQL lines: ${JSON.stringify(offenders)}`);
+
+  for (const needle of [
+    'phase9_audit_wallet_entry',
+    'phase9_audit_backup_export',
+    'phase9_wallet_entry_audit',
+    'phase9_backup_export_audit',
+    'SECURITY DEFINER',
+    'search_path',
+    'has_function_privilege',
+    'aclexplode',
+    'anon',
+    'authenticated',
+    'public.audit_log',
+    'public.phase8_safe_job_detail(new.detail)',
+    "phase9_audit_backup_export filters detail through schema-qualified public.phase8_safe_job_detail",
+    "'topup'",
+    "'usage'",
+    "'adjustment'",
+    "'refund'",
+    'PHASE9-AUDIT-SYNTHETIC',
+    'Synthetic Phase 9 audit',
+    'phase9-synthetic-key-0001',
+    'phase9-synthetic-call-901',
+    '00000000-0000-4000-8000-000000000901',
+    '900841',
+    '900846',
+    '9000901',
+    '9000904',
+    'wallet_entry',
+    'backup_export',
+    'job_run',
+    '"trigger":"manual"',
+    '"trigger":"weekly"',
+    'ticket-sla',
+    'call_id_present',
+    'reference_present',
+    'has_note',
+    'idempotency_key_present',
+    'copies_kept',
+    'storage_copy',
+    'email_copy',
+    'transcript',
+    'contact_phone',
+    'export_payload',
+    'has_table_privilege',
+    'pg_policies',
+    'relrowsecurity',
+    'audit_log_select_managers',
+    'cron.job',
+    'provider cost or margin',
+    "raise notice 'PASS:",
+  ]) {
+    assert.ok(verificationSql.includes(needle), `verification SQL must prove: ${needle}`);
+  }
+  assert.ok(
+    !/\bTODO\b|\bFIXME\b/i.test(verificationSql),
+    'verification SQL must not leave TODO/FIXME placeholders',
+  );
 });

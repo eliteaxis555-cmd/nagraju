@@ -13,13 +13,17 @@ Marked down **2026-12-22** from the Phase 8/9 handover state. These are the only
 
 ## The 5 manual items
 
+**Update 2026-12-22 (later session): items 1-3 are now DONE through the Sarvam MCP.** Vobiz is not a separate manual step: the Sarvam workspace already has a successful telephony connection and an active inbound deployment with the signed webhook attached. The old Vobiz checklist below is kept only for reference.
+
 | # | Item | Owner / where | Status | What blocks testing |
 |---|---|---|---|---|
-| 1 | **Vobiz -> Sarvam connection + business number** | Vobiz account + Supabase Edge secrets + Sarvam connection setup | Open | No live inbound number; no telephony; no real test calls |
-| 2 | **Sarvam staging deployment** | Sarvam console/API after item 1 | Open | Agent is not deployed on a number; no webhook deliveries from real calls |
-| 3 | **Sarvam `create_ticket` tool + prompt/disclosure/knowledge sign-off** | Sarvam console (one-time secret selection) + client sign-off | Open | Ticket creation from live call not proven; disclosure and confirmed-only knowledge still need approval |
+| 1 | **Vobiz -> Sarvam connection + business number** | Sarvam workspace connection + number | **DONE** — connection `e1877d5d-ba-994a4980-7199` is `connection_successful`; number `+917965864577` is attached. No separate Vobiz secrets needed. | Nothing; live inbound number is ready |
+| 2 | **Sarvam staging deployment** | Sarvam workspace | **DONE** — deployment `nagraju-4175b3dc-7e79` is `active`, agent `AI-Inbound--c6b96606-9b6e` version 7, 24/7 Asia/Kolkata, signed webhook `ai-inbound--31666032-3218` attached. | Nothing; webhook smoke test returned `processed` |
+| 3 | **Sarvam `create_ticket` tool + prompt overlay** | Sarvam workspace + Supabase | **DONE** — `create_ticket` tool enabled on agent v7 with dynamic ticket fields, 10s timeout, x-tool-secret header, `ticket_number` read-back, and prompt overlay. Tested with Sarvam chat: ticket T-0180 created with correct complaint fields, read back to caller; smoke rows cleaned afterwards. | Tool works; client disclosure/knowledge wording can still be refined later if wanted |
 | 4 | **Browser test login/role walkthrough** | Supabase Auth synthetic profiles or user-driven login | Open | Admin/manager/agent/viewer browser walkthrough and mobile checks cannot be run by the agent |
 | 5 | **Production Mumbai (`ap-south-1`) Supabase project** | Client-owned Supabase org at launch | Open (not needed for testing) | Final production launch only; current project is Singapore `ap-southeast-1` and is a test project |
+
+**Current live state after re-check:** hosted settings point to deployment `nagraju-4175b3dc-7e79` / status `active` / version `7`; test Supabase is clean of synthetic calls, tickets and contacts (0 calls, 0 tickets, 0 contacts, 0 webhook_events, 0 tool_requests) so the next real call starts the dashboard fresh.
 
 ## 1. Vobiz connection and number
 

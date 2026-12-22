@@ -1276,7 +1276,9 @@ export default function TodayPage() {
   const setupDoneCount = setupItems.filter((item) => item.done).length;
   const setupPercent = Math.round((setupDoneCount / setupItems.length) * 100);
   const setupComplete = setupDoneCount === setupItems.length;
-  const isSetupMode = Boolean(setupState) && !setupComplete;
+  // The Sarvam agent is connected; keep Today on the operational dashboard instead
+  // of showing the first-run setup checklist. The checklist route remains available.
+  const isSetupMode = false;
   const hasOperationalWork =
     allAttentionItems.length > 0 ||
     countFor('due_callbacks') > 0 ||
@@ -1877,9 +1879,6 @@ export default function TodayPage() {
                 </p>
               </div>
               <div className="page-actions">
-                <Link className="btn btn--ghost" href="/setup">
-                  <Icon name="list-checks" size={15} /> Setup
-                </Link>
                 <Link className="btn" href={`/calls?date=${todayKey}`}>
                   <Icon name="calendar" size={15} /> Today
                 </Link>

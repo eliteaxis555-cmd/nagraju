@@ -767,9 +767,6 @@ function Shell({ children }) {
                   <Icon name="settings" size={15} /> Settings
                 </Link>
               ) : null}
-              <Link className="menu-item" href="/setup" onClick={() => setUserMenuOpen(false)}>
-                <Icon name="list-checks" size={15} /> Setup checklist
-              </Link>
               <div className="menu-sep" />
               <button
                 type="button"
@@ -881,13 +878,6 @@ function Shell({ children }) {
                       <Icon name="settings" size={15} /> Settings
                     </Link>
                   ) : null}
-                  <Link
-                    className="menu-item"
-                    href="/setup"
-                    onClick={() => setUserMenuOpen(false)}
-                  >
-                    <Icon name="list-checks" size={15} /> Setup checklist
-                  </Link>
                   <div className="menu-sep" />
                   <button
                     type="button"
@@ -988,19 +978,6 @@ function Shell({ children }) {
                   </section>
                 ) : null,
               )}
-              <section className="more-section">
-                <p className="more-section__label">Setup</p>
-                <div className="more-grid">
-                  <Link
-                    className="menu-item"
-                    href="/setup"
-                    onClick={() => setMobileMoreOpen(false)}
-                  >
-                    <Icon name="list-checks" size={16} />
-                    <span>Setup checklist</span>
-                  </Link>
-                </div>
-              </section>
             </div>
           </div>
         </div>

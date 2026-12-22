@@ -14109,97 +14109,58 @@ code {
   margin-top: 8px;
 }
 
-/* Call detail: keep recording and transcript in one desktop screen with internal scroll. */
+/* Call detail: normal page scrolling stays enabled; recording is sticky and
+   the transcript scrolls inside its own panel. */
 @media (min-width: 1025px) {
   .call-page {
-    height: calc(100vh - var(--header-height));
-    max-height: calc(100vh - var(--header-height));
-    padding-top: 14px;
-    padding-bottom: 14px;
-    gap: 10px;
-    overflow: hidden;
-  }
-
-  .call-nav {
-    flex: none;
-    margin-bottom: 0;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-top: 18px;
+    padding-bottom: 32px;
+    gap: var(--grid-gap);
   }
 
   .call-hero {
-    flex: none;
+    padding: 18px 20px;
     margin-bottom: 0;
-    padding: 14px 18px;
-  }
-
-  .call-hero__summary {
-    margin-top: 8px;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .call-hero__chips {
-    margin-top: 8px;
-  }
-
-  .call-hero__stats {
-    gap: 8px;
-  }
-
-  .call-stat {
-    padding: 8px 12px;
   }
 
   .call-workspace {
-    flex: 1 1 auto;
-    min-height: 0;
-    height: auto;
-    overflow: hidden;
     grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
-    gap: 14px;
+    gap: 16px;
+    align-items: start;
+    overflow: visible;
   }
 
   .call-primary {
     display: flex;
     flex-direction: column;
+    gap: 14px;
+    height: auto;
     min-height: 0;
-    height: 100%;
-    overflow: hidden;
-    gap: 12px;
+    overflow: visible;
   }
 
   .call-primary .audio-card {
-    flex: none;
     position: sticky;
-    top: 0;
+    top: calc(var(--header-height) + 12px);
     z-index: 2;
   }
 
   .call-primary .transcript-card {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
     overflow: hidden;
   }
 
-  .transcript-card .card__head,
-  .transcript-card .transcript-tools {
-    flex: none;
-  }
-
   .call-primary .transcript--chat {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
+    max-height: min(52vh, 520px);
     overflow-y: auto;
   }
 
   .call-rail {
-    height: 100%;
+    height: auto;
     min-height: 0;
-    overflow-y: auto;
-    padding-right: 4px;
+    overflow: visible;
+    padding-right: 0;
   }
 }

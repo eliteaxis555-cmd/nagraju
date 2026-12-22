@@ -460,7 +460,9 @@ function AgentCard({ agentSettings, balance, setupMode = false }) {
         <span>Available balance</span>
         <strong className="numeric">{hasBalance ? formatCurrency(balance) : '—'}</strong>
       </div>
-      <div className="agent-card__manage">Connected to dashboard</div>
+      <Link className="agent-card__manage" href="/credit#credit-topup-heading">
+        Add top-up <Icon name="arrow-right" size={14} />
+      </Link>
     </section>
   );
 }

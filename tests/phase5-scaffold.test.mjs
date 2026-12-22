@@ -1020,7 +1020,11 @@ test('globals.css defines 05-UI-SPEC tokens and utility classes with no external
   assert.ok(css.includes('font-size: 15px'));
   assert.ok(!/https?:\/\//.test(css), 'no external URLs in CSS');
   assert.ok(!/@import/.test(css), 'no CSS imports');
-  assert.ok(!/url\(/.test(css), 'no url() assets in CSS');
+  assert.ok(
+    !/url\((?!["']?\/fonts\/)/.test(css),
+    'CSS may only reference local bundled /fonts/ assets',
+  );
+  assert.ok(css.includes('url("/fonts/geist-latin.woff2")'), 'bundled Geist font is declared');
 });
 
 test('login page has labelled email/password form, no self-signup, inactive handling and no direct auth calls', () => {
@@ -1095,7 +1099,9 @@ test('Today page builds view model once and renders sections in returned order w
   assert.ok(source.includes('{view.sections.map((section) => ('));
 
   assert.ok(source.includes('SECTION_DESCRIPTIONS'));
-  assert.ok(source.includes('Nothing here right now.'));
+  assert.ok(source.includes('No callbacks due'));
+  assert.ok(source.includes('No visits planned'));
+  assert.ok(source.includes('No conversations yet'));
   assert.ok(source.includes('Times shown in IST'));
   assert.ok(source.includes('Wallet balance'));
   assert.ok(source.includes('formatIst('));
@@ -1136,7 +1142,8 @@ test('Today page renders loading, error/Retry, empty and low-balance/SLA conditi
   assert.ok(source.includes('className="today-list"'));
   assert.ok(source.includes('className="today-item"'));
   assert.ok(source.includes('className="clip-2"'));
-  assert.ok(source.includes('<h1>Today</h1>'));
+  assert.ok(source.includes('>Overview</h1>'));
+  assert.ok(source.includes('>Welcome to CallDesk</h1>'));
   assert.ok(source.includes('<h2 '));
   assert.ok(source.includes('type="button"'));
 
@@ -1280,5 +1287,5 @@ test('Today page and globals.css keep write-free, secret-free, static-export-saf
   }
   assert.ok(!/https?:\/\//.test(css));
   assert.ok(!/@import/.test(css));
-  assert.ok(!/url\(/.test(css));
+  assert.ok(!/url\((?!["']?\/fonts\/)/.test(css));
 });

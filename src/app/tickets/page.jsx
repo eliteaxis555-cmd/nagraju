@@ -435,13 +435,48 @@ export default function TicketsPage() {
   const columns = groupTicketsByStatus(filtered);
   const selectedTicket = tickets.find((ticket) => ticket.id === selectedId) || null;
   const selectedDetails = selectedTicket ? estimateTicketDetails(selectedTicket) : null;
+  const activeStatuses = ['open', 'in_progress', 'waiting_customer'];
+  const ticketMetrics = [
+    {
+      key: 'open',
+      icon: 'inbox',
+      label: 'Open tickets',
+      value: tickets.filter((ticket) => activeStatuses.includes(ticket.status)).length,
+      sub: 'Awaiting resolution',
+    },
+    {
+      key: 'urgent',
+      icon: 'circle-alert',
+      label: 'Urgent',
+      value: tickets.filter(
+        (ticket) => ticket.priority === 'urgent' && activeStatuses.includes(ticket.status),
+      ).length,
+      sub: 'Immediate attention',
+    },
+    {
+      key: 'estimates',
+      icon: 'file-text',
+      label: 'Estimates',
+      value: tickets.filter(
+        (ticket) => ticket.type === 'estimate_request' && activeStatuses.includes(ticket.status),
+      ).length,
+      sub: 'Customer quotations',
+    },
+    {
+      key: 'resolved',
+      icon: 'check-check',
+      label: 'Resolved',
+      value: tickets.filter((ticket) => ['resolved', 'closed'].includes(ticket.status)).length,
+      sub: 'Resolved or closed',
+    },
+  ];
 
   return (
     <main className="page">
       <header className="page-head">
         <div>
           <h1>Tickets</h1>
-          <p className="page-subtitle">Move each request through the agreed status flow.</p>
+          <p className="page-subtitle">Manage customer enquiries, complaints and estimates.</p>
           <p className="muted small">Times shown in IST.</p>
         </div>
         <div className="page-actions">
@@ -453,6 +488,22 @@ export default function TicketsPage() {
           <span className="pill pill-cold">{tickets.length} total</span>
         </div>
       </header>
+
+      {view === 'list' ? (
+        <div className="card metrics tickets-metrics" aria-label="Ticket summary">
+          {ticketMetrics.map((metric) => (
+            <div className="metric" key={metric.key}>
+              <div className="metric-label">
+                <Icon name={metric.icon} size={16} /> {metric.label}
+              </div>
+              <div className="metric-data">
+                <div className="metric-number">{metric.value}</div>
+              </div>
+              <div className="metric-sub">{metric.sub}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       <div className="toolbar">
         <div className="field">
@@ -575,14 +626,21 @@ export default function TicketsPage() {
                             Open
                           </button>
                         </div>
-                        <TicketActions
-                          client={client}
-                          profile={profile}
-                          ticket={ticket}
-                          onChanged={load}
-                          onNotice={setNotice}
-                          onError={setActionError}
-                        />
+                        <details className="row-actions">
+                          <summary className="row-actions__summary">
+                            Actions <Icon name="chevron-down" size={13} />
+                          </summary>
+                          <div className="row-actions__panel">
+                            <TicketActions
+                              client={client}
+                              profile={profile}
+                              ticket={ticket}
+                              onChanged={load}
+                              onNotice={setNotice}
+                              onError={setActionError}
+                            />
+                          </div>
+                        </details>
                       </article>
                     ))
                   )}
@@ -637,9 +695,6 @@ export default function TicketsPage() {
                                 Repeats: {ticket.repeat_count}
                               </p>
                             ) : null}
-                            {ticket.type === 'estimate_request' ? (
-                              <EstimateDetails ticket={ticket} />
-                            ) : null}
                           </div>
                         </td>
                         <td>
@@ -661,15 +716,22 @@ export default function TicketsPage() {
                             '—'
                           )}
                         </td>
-                        <td>
-                          <TicketActions
-                            client={client}
-                            profile={profile}
-                            ticket={ticket}
-                            onChanged={load}
-                            onNotice={setNotice}
-                            onError={setActionError}
-                          />
+                        <td className="ticket-actions-cell">
+                          <details className="row-actions">
+                            <summary className="btn btn--sm btn--ghost">
+                              Actions <Icon name="chevron-down" size={13} />
+                            </summary>
+                            <div className="row-actions__panel">
+                              <TicketActions
+                                client={client}
+                                profile={profile}
+                                ticket={ticket}
+                                onChanged={load}
+                                onNotice={setNotice}
+                                onError={setActionError}
+                              />
+                            </div>
+                          </details>
                         </td>
                       </tr>
                     ))}

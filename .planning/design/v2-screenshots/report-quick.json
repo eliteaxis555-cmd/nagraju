@@ -1,0 +1,363 @@
+{
+  "generatedAt": "2026-12-22T01:30:11.069Z",
+  "loginOk": true,
+  "errors": [],
+  "fontsLoadedFromLocal": [
+    "/fonts/geist-latin.woff2",
+    "/fonts/geist-latin-ext.woff2",
+    "/fonts/geist-mono-latin.woff2"
+  ],
+  "report": [
+    {
+      "name": "overview-1366x768",
+      "route": "/",
+      "viewport": "1366x768",
+      "h1": "Overview",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "overview-1366x768.png"
+    },
+    {
+      "name": "calls-1366x768",
+      "route": "/calls",
+      "viewport": "1366x768",
+      "h1": "Calls",
+      "docScrollW": 1366,
+      "innerW": 1366,
+      "overflows": [
+        "TABLE.table.data-table:150",
+        "THEAD:150",
+        "TR:150",
+        "TH:150",
+        "TBODY:150",
+        "TR.call-row:150",
+        "TD:150",
+        "DIV.row:129",
+        "A:74",
+        "A:129"
+      ],
+      "file": "calls-1366x768.png"
+    },
+    {
+      "name": "tickets-1366x768",
+      "route": "/tickets",
+      "viewport": "1366x768",
+      "h1": "Tickets",
+      "docScrollW": 1366,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "tickets-1366x768.png"
+    },
+    {
+      "name": "followups-1366x768",
+      "route": "/followups",
+      "viewport": "1366x768",
+      "h1": "Follow-ups",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "followups-1366x768.png"
+    },
+    {
+      "name": "contacts-1366x768",
+      "route": "/contacts",
+      "viewport": "1366x768",
+      "h1": "Contacts",
+      "docScrollW": 1366,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "contacts-1366x768.png"
+    },
+    {
+      "name": "review-1366x768",
+      "route": "/review",
+      "viewport": "1366x768",
+      "h1": "Review queue",
+      "docScrollW": 1366,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "review-1366x768.png"
+    },
+    {
+      "name": "reports-1366x768",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "h1": "Analytics",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "reports-1366x768.png"
+    },
+    {
+      "name": "catalog-1366x768",
+      "route": "/catalog",
+      "viewport": "1366x768",
+      "h1": "Product catalog",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [
+        "TABLE.table:461",
+        "THEAD:461",
+        "TR:461",
+        "TH:108",
+        "TH:200",
+        "TH:374",
+        "TH:461",
+        "TBODY:461",
+        "TR:461",
+        "TD:108",
+        "SPAN.pill.pill-resolved:85",
+        "TD:200",
+        "SPAN.pill.pill-open:179"
+      ],
+      "file": "catalog-1366x768.png"
+    },
+    {
+      "name": "branches-1366x768",
+      "route": "/branches",
+      "viewport": "1366x768",
+      "h1": "Branches",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "branches-1366x768.png"
+    },
+    {
+      "name": "publish-1366x768",
+      "route": "/publish",
+      "viewport": "1366x768",
+      "h1": "Publish changes to AI agent",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "publish-1366x768.png"
+    },
+    {
+      "name": "agent-1366x768",
+      "route": "/agent",
+      "viewport": "1366x768",
+      "h1": "AI receptionist",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "agent-1366x768.png"
+    },
+    {
+      "name": "staff-hours-1366x768",
+      "route": "/staff-hours",
+      "viewport": "1366x768",
+      "h1": "Staff & hours",
+      "docScrollW": 1366,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "staff-hours-1366x768.png"
+    },
+    {
+      "name": "credit-1366x768",
+      "route": "/credit",
+      "viewport": "1366x768",
+      "h1": "Billing",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "credit-1366x768.png"
+    },
+    {
+      "name": "settings-1366x768",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "h1": "Settings",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "settings-1366x768.png"
+    },
+    {
+      "name": "setup-1366x768",
+      "route": "/setup",
+      "viewport": "1366x768",
+      "h1": "Let's get your AI receptionist ready",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "setup-1366x768.png"
+    },
+    {
+      "name": "overview-390x844",
+      "route": "/",
+      "viewport": "390x844",
+      "h1": "Overview",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "overview-390x844.png"
+    },
+    {
+      "name": "calls-390x844",
+      "route": "/calls",
+      "viewport": "390x844",
+      "h1": "Calls",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "calls-390x844.png"
+    },
+    {
+      "name": "tickets-390x844",
+      "route": "/tickets",
+      "viewport": "390x844",
+      "h1": "Tickets",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "tickets-390x844.png"
+    },
+    {
+      "name": "followups-390x844",
+      "route": "/followups",
+      "viewport": "390x844",
+      "h1": "Follow-ups",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "followups-390x844.png"
+    },
+    {
+      "name": "contacts-390x844",
+      "route": "/contacts",
+      "viewport": "390x844",
+      "h1": "Contacts",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "contacts-390x844.png"
+    },
+    {
+      "name": "review-390x844",
+      "route": "/review",
+      "viewport": "390x844",
+      "h1": "Review queue",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "review-390x844.png"
+    },
+    {
+      "name": "reports-390x844",
+      "route": "/reports",
+      "viewport": "390x844",
+      "h1": "Analytics",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "reports-390x844.png"
+    },
+    {
+      "name": "catalog-390x844",
+      "route": "/catalog",
+      "viewport": "390x844",
+      "h1": "Product catalog",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "catalog-390x844.png"
+    },
+    {
+      "name": "branches-390x844",
+      "route": "/branches",
+      "viewport": "390x844",
+      "h1": "Branches",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "branches-390x844.png"
+    },
+    {
+      "name": "publish-390x844",
+      "route": "/publish",
+      "viewport": "390x844",
+      "h1": "Publish changes to AI agent",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "publish-390x844.png"
+    },
+    {
+      "name": "agent-390x844",
+      "route": "/agent",
+      "viewport": "390x844",
+      "h1": "AI receptionist",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "agent-390x844.png"
+    },
+    {
+      "name": "staff-hours-390x844",
+      "route": "/staff-hours",
+      "viewport": "390x844",
+      "h1": "Staff & hours",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "staff-hours-390x844.png"
+    },
+    {
+      "name": "credit-390x844",
+      "route": "/credit",
+      "viewport": "390x844",
+      "h1": "Billing",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "credit-390x844.png"
+    },
+    {
+      "name": "settings-390x844",
+      "route": "/settings",
+      "viewport": "390x844",
+      "h1": "Settings",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [
+        "A:63",
+        "A:246",
+        "A:311",
+        "A:419",
+        "A:520"
+      ],
+      "file": "settings-390x844.png"
+    },
+    {
+      "name": "setup-390x844",
+      "route": "/setup",
+      "viewport": "390x844",
+      "h1": "Let's get your AI receptionist ready",
+      "docScrollW": 390,
+      "innerW": 390,
+      "overflows": [],
+      "file": "setup-390x844.png"
+    },
+    {
+      "name": "call-detail-1366",
+      "route": "/call/?id=6865aecf-26bd-4d08-9e11-36f0f59e7427",
+      "viewport": "1366x768",
+      "h1": "Call — 2026-12-18 09:30 IST",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "call-1366x768.png"
+    },
+    {
+      "name": "contact-detail-1366",
+      "route": "/contacts/?id=dae0afd4-dd88-4b7f-8989-456007c1c7a3",
+      "viewport": "1366x768",
+      "h1": "Synthetic Probe Caller",
+      "docScrollW": 1356,
+      "innerW": 1366,
+      "overflows": [],
+      "file": "contact-1366x768.png"
+    }
+  ]
+}

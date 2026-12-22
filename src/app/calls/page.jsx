@@ -336,8 +336,7 @@ function CallsView() {
         <div>
           <h1>Calls</h1>
           <p className="page-subtitle">
-            Filter the call log and open a call to review its conversation, quote, and
-            follow-up.
+            Explore conversations handled by your AI receptionist.
           </p>
           <p className="muted small">
             Times shown in IST.{' '}

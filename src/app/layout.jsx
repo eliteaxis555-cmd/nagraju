@@ -34,19 +34,19 @@ const MOBILE_NAV_HREFS = ['/', '/calls', '/tickets', '/followups'];
 
 const NAV_GROUPS = [
   { label: 'Workspace', hrefs: ['/', '/calls', '/tickets', '/followups', '/contacts'] },
-  { label: 'Intelligence', hrefs: ['/review', '/reports'] },
+  { label: 'Insights', hrefs: ['/review', '/reports'] },
   { label: 'Knowledge', hrefs: ['/catalog', '/branches', '/publish'] },
   { label: 'Management', hrefs: ['/agent', '/staff-hours', '/credit', '/settings'] },
 ];
 
 const DISPLAY_LABELS = {
-  '/': 'Today',
+  '/': 'Overview',
   '/calls': 'Calls',
   '/tickets': 'Tickets',
   '/followups': 'Follow-ups',
   '/contacts': 'Contacts',
   '/review': 'Review queue',
-  '/reports': 'Reports',
+  '/reports': 'Analytics',
   '/catalog': 'Product catalog',
   '/branches': 'Branches',
   '/publish': 'Publish',
@@ -54,7 +54,49 @@ const DISPLAY_LABELS = {
   '/staff-hours': 'Staff & hours',
   '/credit': 'Billing',
   '/settings': 'Settings',
+  '/setup': 'Setup checklist',
 };
+
+function notificationHref(kind) {
+  const key = String(kind || '').toLowerCase();
+  if (key.includes('wallet') || key.includes('balance') || key.includes('credit')) return '/credit';
+  if (key.includes('catalog') || key.includes('knowledge') || key.includes('publish')) {
+    return '/catalog';
+  }
+  if (key.includes('callback') || key.includes('followup') || key.includes('follow_up')) {
+    return '/followups';
+  }
+  if (
+    key.includes('review') ||
+    key.includes('flag') ||
+    key.includes('mismatch') ||
+    key.includes('sentiment')
+  ) {
+    return '/review';
+  }
+  if (key.includes('ticket') || key.includes('complaint') || key.includes('urgent')) {
+    return '/tickets';
+  }
+  if (key.includes('deploy') || key.includes('agent')) return '/agent';
+  return '/';
+}
+
+function notificationIcon(kind) {
+  const key = String(kind || '').toLowerCase();
+  if (key.includes('wallet') || key.includes('balance') || key.includes('credit')) return 'wallet';
+  if (key.includes('catalog') || key.includes('knowledge') || key.includes('publish')) {
+    return 'package';
+  }
+  if (key.includes('callback') || key.includes('followup')) return 'calendar-clock';
+  if (key.includes('review') || key.includes('flag') || key.includes('mismatch')) {
+    return 'list-checks';
+  }
+  if (key.includes('ticket') || key.includes('complaint') || key.includes('urgent')) {
+    return 'alert-triangle';
+  }
+  if (key.includes('deploy') || key.includes('agent')) return 'audio-lines';
+  return 'bell';
+}
 
 const ROLE_LABELS = {
   admin: 'Administrator',
@@ -89,6 +131,10 @@ function initialsFor(name) {
   if (parts.length === 0) return 'S';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function humaniseLabel(value) {
+  return String(value || '').replace(/_/g, ' ');
 }
 
 const ICON_PATHS = {
@@ -242,6 +288,7 @@ function Shell({ children }) {
   const router = useRouter();
   const { client, profile, status, signOut, configError } = useDashboardSession();
   const [collapsed, setCollapsed] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -258,6 +305,7 @@ function Shell({ children }) {
     branches: [],
   });
   const [wallet, setWallet] = useState(null);
+  const [walletThreshold, setWalletThreshold] = useState(null);
   const [counts, setCounts] = useState({ tickets: null, followups: null, review: null });
   const [agentInfo, setAgentInfo] = useState({
     available: false,
@@ -317,7 +365,7 @@ function Shell({ children }) {
         const reads = [
           client
             .from('settings')
-            .select('deployment_status, deployment_app_version')
+            .select('deployment_status, deployment_app_version, low_balance_amount')
             .eq('id', 1)
             .maybeSingle(),
           client
@@ -374,11 +422,20 @@ function Shell({ children }) {
             ? Number(rawBalance)
             : null,
         );
+        const rawThreshold = settingsRow?.low_balance_amount;
+        setWalletThreshold(
+          rawThreshold !== null &&
+            rawThreshold !== undefined &&
+            Number.isFinite(Number(rawThreshold))
+            ? Number(rawThreshold)
+            : null,
+        );
         setNotifications(Array.isArray(notifRes?.data) ? notifRes.data : []);
       } catch {
         if (cancelled) return;
         setAgentInfo({ available: false, status: '', version: null });
         setWallet(null);
+        setWalletThreshold(null);
         setNotifications([]);
       }
     })();
@@ -494,6 +551,8 @@ function Shell({ children }) {
   const displayName = (profile && profile.full_name) || 'Staff';
   const role = (profile && profile.role) || 'viewer';
   const roleLabel = ROLE_LABELS[role] || 'Staff';
+  const roleText = role === 'viewer' ? 'Viewer · read-only' : role;
+  const roleDisplayLabel = role === 'viewer' ? roleText : roleLabel;
   const navItems = isManagerOrAdmin(role)
     ? [...NAV_ITEMS, ...MANAGER_NAV_ITEMS]
     : NAV_ITEMS;
@@ -515,7 +574,14 @@ function Shell({ children }) {
   }));
   const currentItem =
     allNavItems.find((item) => isActivePath(currentPath, item.href)) || null;
-  const displayTitle = currentItem ? DISPLAY_LABELS[currentItem.href] || pageTitle : 'Operations';
+  const displayTitle =
+    currentPath === '/call'
+      ? 'Conversation details'
+      : currentPath === '/agent'
+        ? 'AI receptionist'
+        : currentItem
+          ? DISPLAY_LABELS[currentItem.href] || pageTitle
+          : DISPLAY_LABELS[currentPath] || 'Operations';
   const unreadCount = notifications.filter((item) => item && item.sent !== true).length;
   const visibleNotifications = notifications.filter((item) => {
     if (!item) return false;
@@ -548,6 +614,15 @@ function Shell({ children }) {
       : agentInfo.status === 'paused'
         ? 'AI agent paused'
         : `AI agent ${agentInfo.status || 'status unavailable'}`;
+
+  const walletIsLow =
+    wallet !== null && walletThreshold !== null && Number.isFinite(walletThreshold)
+      ? wallet <= walletThreshold
+      : wallet !== null && wallet <= 0;
+
+  const toggleGroup = (label) => {
+    setCollapsedGroups((current) => ({ ...current, [label]: !current[label] }));
+  };
 
   const closeMenu = () => {
     setMenuOpen(false);
@@ -597,59 +672,73 @@ function Shell({ children }) {
         <div className="sidebar__top">
           <Link className="brand-lockup brand" href="/" onClick={() => setMenuOpen(false)}>
             <span className="brand-mark" aria-hidden="true">
-              <Icon name="audio-lines" size={18} />
+              <Icon name="audio-lines" size={17} />
             </span>
             <span className="brand-text">
               <span className="brand-name">CallDesk</span>
-              <span className="brand-caption">Inbound operations · AI Inbound Call Dashboard</span>
+              <span className="brand-caption sr-only">
+                Inbound operations · AI Inbound Call Dashboard
+              </span>
             </span>
           </Link>
         </div>
         <nav className="sidebar__nav" aria-label="Primary">
-          {sidebarGroups.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <div className="nav-group__label">{group.label}</div>
-              {group.items.map((item) => {
-                const active = isActivePath(currentPath, item.href);
-                const badge = badgeFor(item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={
-                      active
-                        ? 'nav-item nav-link nav-link-active is-active'
-                        : 'nav-item nav-link'
-                    }
-                    aria-current={active ? 'page' : undefined}
-                    title={DISPLAY_LABELS[item.href] || item.label}
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    <NavIcon name={item.label.toLowerCase()} />
-                    <span className="nav-item__label">
-                      {DISPLAY_LABELS[item.href] || item.label}
-                    </span>
-                    {badge !== null ? (
-                      <span className="nav-item__badge">{badge}</span>
-                    ) : null}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+          {sidebarGroups.map((group) => {
+            const groupCollapsed = Boolean(collapsedGroups[group.label]);
+            return (
+              <div
+                className={groupCollapsed ? 'nav-group is-collapsed' : 'nav-group'}
+                key={group.label}
+              >
+                <button
+                  type="button"
+                  className="nav-group__label"
+                  aria-expanded={!groupCollapsed}
+                  onClick={() => toggleGroup(group.label)}
+                >
+                  <span>{group.label}</span>
+                  <Icon name="chevron-down" size={12} />
+                </button>
+                {groupCollapsed
+                  ? null
+                  : group.items.map((item) => {
+                      const active = isActivePath(currentPath, item.href);
+                      const badge = badgeFor(item.href);
+                      const showBadge = badge !== null && badge > 0;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          className={
+                            active
+                              ? 'nav-item nav-link nav-link-active is-active'
+                              : 'nav-item nav-link'
+                          }
+                          aria-current={active ? 'page' : undefined}
+                          title={DISPLAY_LABELS[item.href] || item.label}
+                          onClick={() => setMenuOpen(false)}
+                        >
+                          <NavIcon name={item.label.toLowerCase()} />
+                          <span className="nav-item__label">
+                            {DISPLAY_LABELS[item.href] || item.label}
+                          </span>
+                          {showBadge ? (
+                            <span className="nav-item__badge">{badge}</span>
+                          ) : null}
+                        </Link>
+                      );
+                    })}
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar__bottom">
-          <Link className="agent-status" href="/agent">
-            <span className={agentDot} aria-hidden="true" />
-            <span className="agent-status__text">
-              <b>{agentTitle}</b>
-              <small>
-                {agentInfo.available && agentInfo.version
-                  ? `Version ${agentInfo.version}`
-                  : 'Deployment status not verified'}
-              </small>
-            </span>
-          </Link>
+          {agentInfo.available && agentInfo.status === 'paused' ? (
+            <Link className="sidebar__alert" href="/agent">
+              <span className="status-dot status-dot--warning" aria-hidden="true" />
+              <span>AI agent paused</span>
+            </Link>
+          ) : null}
           <button
             type="button"
             className="user-card"
@@ -662,9 +751,9 @@ function Shell({ children }) {
             </span>
             <span className="user-card__text">
               <b>{displayName}</b>
-              <span>{role === 'viewer' ? 'Viewer · read-only' : role}</span>
+              <span>{roleDisplayLabel}</span>
             </span>
-            <Icon name="chevron-down" size={14} />
+            <Icon name="chevrons-up-down" size={15} />
           </button>
           {userMenuOpen ? (
             <div className="menu-popover sidebar-menu" role="menu">
@@ -672,7 +761,7 @@ function Shell({ children }) {
                 Signed in as {displayName}
               </div>
               <div className="menu-label" style={{ paddingTop: 0 }}>
-                {role === 'viewer' ? 'Viewer · read-only' : role}
+                {roleDisplayLabel}
               </div>
               <div className="menu-sep" />
               {isManagerOrAdmin(role) ? (
@@ -704,7 +793,7 @@ function Shell({ children }) {
             aria-pressed={collapsed}
             onClick={() => setCollapsed((value) => !value)}
           >
-            <Icon name="menu" size={20} />
+            <Icon name="menu" size={19} />
           </button>
           <button
             ref={menuButtonRef}
@@ -717,20 +806,36 @@ function Shell({ children }) {
           >
             <Icon name="menu" size={20} />
           </button>
-          <button
-            type="button"
-            className="topbar__search"
-            aria-label="Search calls, contacts, tickets"
-            onClick={() => setSearchOpen(true)}
-          >
-            <Icon name="search" size={16} />
-            <span>Search calls, contacts, tickets...</span>
-            <span className="kbd">Ctrl K</span>
-          </button>
+          <nav className="topbar__crumbs" aria-label="Breadcrumb">
+            <span className="topbar__crumb-root">Workspace</span>
+            <span className="topbar__crumb-sep" aria-hidden="true">
+              /
+            </span>
+            <span className="topbar__crumb-current" aria-current="page">
+              {displayTitle}
+            </span>
+          </nav>
+          <span className="sr-only">
+            AI Inbound Call Dashboard · Inbound operations · Times shown in IST
+          </span>
           <div className="topbar__right">
+            <button
+              type="button"
+              className="topbar__search"
+              aria-label="Search calls, contacts, tickets"
+              onClick={() => setSearchOpen(true)}
+            >
+              <Icon name="search" size={15} />
+              <span>Search anything...</span>
+              <span className="kbd">Ctrl K</span>
+            </button>
             {role !== 'viewer' ? (
-              <Link href="/credit" className="topbar__wallet" title="Prepaid wallet balance">
-                <Icon name="wallet" size={15} />
+              <Link
+                href="/credit"
+                className={walletIsLow ? 'topbar__wallet is-low' : 'topbar__wallet'}
+                title="Prepaid wallet balance"
+              >
+                <span className="topbar__wallet-label">Balance</span>
                 <span className="numeric">{wallet !== null ? formatMoney(wallet) : '—'}</span>
               </Link>
             ) : null}
@@ -744,7 +849,7 @@ function Shell({ children }) {
               }
               onClick={() => setNotifOpen(true)}
             >
-              <Icon name="bell" size={18} />
+              <Icon name="bell" size={17} />
               {unreadCount > 0 ? <span className="notif-dot" aria-hidden="true" /> : null}
             </button>
             <div className="relative">
@@ -759,7 +864,6 @@ function Shell({ children }) {
                 <span className="avatar avatar--sm" aria-hidden="true">
                   {initialsFor(displayName)}
                 </span>
-                <Icon name="chevron-down" size={14} />
               </button>
               {userMenuOpen ? (
                 <div className="menu-popover" role="menu">
@@ -767,7 +871,7 @@ function Shell({ children }) {
                     Signed in as {displayName}
                   </div>
                   <div className="menu-label" style={{ paddingTop: 0 }}>
-                    {role === 'viewer' ? 'Viewer · read-only' : role}
+                    {roleDisplayLabel}
                   </div>
                   <div className="menu-sep" />
                   {isManagerOrAdmin(role) ? (
@@ -805,10 +909,6 @@ function Shell({ children }) {
         <div id="main-content" className="main-content" tabIndex={-1}>
           {children}
         </div>
-        <footer className="page-foot">
-          <span>Times shown in IST · AI Inbound Call Dashboard</span>
-          <span>CallDesk · Quiet Intelligence</span>
-        </footer>
       </div>
 
       <nav className="mobile-nav mobile-bottom-nav" aria-label="Primary mobile navigation">
@@ -1157,23 +1257,27 @@ function Shell({ children }) {
                   </p>
                 </div>
               ) : (
-                <div className="timeline">
+                <div className="notification-list">
                   {visibleNotifications.map((item) => (
-                    <div className="tl-item" key={item.id}>
-                      <span
-                        className={
-                          item.sent === true
-                            ? 'tl-dot'
-                            : 'tl-dot tl-dot--unread'
-                        }
-                        aria-hidden="true"
-                      />
-                      <div className="tl-body">
-                        <b>{item.kind ? String(item.kind).replace(/_/g, ' ') : 'Notification'}</b>
+                    <Link
+                      className="notification-row"
+                      key={item.id}
+                      href={notificationHref(item.kind)}
+                      onClick={() => setNotifOpen(false)}
+                    >
+                      <span className="icon-box" aria-hidden="true">
+                        <Icon name={notificationIcon(item.kind)} size={17} />
+                      </span>
+                      <span className="notification-row__body">
+                        <b>
+                          {item.sent === true ? '' : <span className="notification-unread" aria-hidden="true" />}
+                          {item.kind ? humaniseLabel(item.kind) : 'Notification'}
+                        </b>
                         <span>{item.body || 'No details provided.'}</span>
-                        <div className="tl-time">{formatIst(item.created_at)}</div>
-                      </div>
-                    </div>
+                        <small>{formatIst(item.created_at)}</small>
+                      </span>
+                      <Icon name="chevron-right" size={15} className="chevron" />
+                    </Link>
                   ))}
                 </div>
               )}

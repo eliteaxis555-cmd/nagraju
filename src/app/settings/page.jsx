@@ -553,8 +553,7 @@ export default function SettingsPage() {
           </span>
         </div>
         <p className="page-subtitle">
-          Manage staff access and the rules that shape callbacks, tickets, scoring, audio and
-          privacy.
+          Manage workspace preferences and business rules.
         </p>
         <p className="muted small">Times shown in IST.</p>
       </header>
@@ -926,7 +925,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['languages']}>
                   {savingSection === 'languages' ? 'Saving…' : 'Save Languages'}
                 </button>
               </div>
@@ -1111,7 +1110,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['callback']}>
                   {savingSection === 'callback' ? 'Saving…' : 'Save Callback rules'}
                 </button>
               </div>
@@ -1167,7 +1166,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['sla']}>
                   {savingSection === 'sla' ? 'Saving…' : 'Save Due times'}
                 </button>
               </div>
@@ -1218,7 +1217,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['merge']}>
                   {savingSection === 'merge' ? 'Saving…' : 'Save Merging window'}
                 </button>
               </div>
@@ -1305,7 +1304,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['scoring']}>
                   {savingSection === 'scoring' ? 'Saving…' : 'Save Scoring weights & bands'}
                 </button>
               </div>
@@ -1388,7 +1387,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['audio']}>
                   {savingSection === 'audio' ? 'Saving…' : 'Save Audio'}
                 </button>
               </div>
@@ -1504,7 +1503,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['notifications']}>
                   {savingSection === 'notifications' ? 'Saving…' : 'Save Notifications'}
                 </button>
               </div>
@@ -1556,7 +1555,7 @@ export default function SettingsPage() {
                 </p>
               ) : null}
               <div className="form-actions">
-                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty[section]}>
+                <button type="submit" className="btn btn-primary" disabled={savingSection !== '' || !sectionDirty['pii']}>
                   {savingSection === 'pii' ? 'Saving…' : 'Save PII masking'}
                 </button>
               </div>

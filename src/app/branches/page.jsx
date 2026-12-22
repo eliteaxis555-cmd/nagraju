@@ -12,6 +12,37 @@ import {
   validateBranchForm,
 } from '../../lib/editors.mjs';
 
+function BranchGlyph({ branch }) {
+  const name = String(branch.name || '').toLowerCase();
+  if (branch.is_head_office === true) {
+    return (
+      <svg className="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M6 22V4l6-2 6 2v18M4 22h16M10 8h.01M14 8h.01M10 12h.01M14 12h.01M10 16h.01M14 16h.01" />
+      </svg>
+    );
+  }
+  if (name.includes('light')) {
+    return (
+      <svg className="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z" />
+      </svg>
+    );
+  }
+  if (name.includes('sanitary')) {
+    return (
+      <svg className="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 2.5S5 9.5 5 14a7 7 0 0 0 14 0c0-4.5-7-11.5-7-11.5z" />
+        <path d="M8.5 14a3.5 3.5 0 0 0 3.5 3.5" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 9l1.5-5h15L21 9M4 9v11h16V9M9 20v-6h6v6M3 9h18" />
+    </svg>
+  );
+}
+
 const BRANCH_UPDATE_ERRORS = Object.freeze({
   forbidden: 'You do not have permission to update branches.',
   branch_not_found: 'This branch no longer exists. Reload the page.',
@@ -330,22 +361,27 @@ function BranchCard({ client, branch, canEdit, onChanged, onNotice }) {
   return (
     <article className="card branch-card">
       <div className="branch-card__head">
-        <div>
-          <h2 className="branch-card__name">{branch.name || 'Unnamed branch'}</h2>
-          <div className="row wrap mt-1">
-            {branch.is_head_office === true ? (
-              <span className="pill pill-open">Head office</span>
-            ) : null}
-            {branch.active === false ? (
-              <span className="pill pill-closed">Inactive</span>
-            ) : (
-              <span className="pill pill-resolved">Active</span>
-            )}
-            {branch.needs_confirmation === false ? (
-              <span className="pill pill-resolved">Confirmed</span>
-            ) : (
-              <span className="pill pill-warm">Needs confirmation</span>
-            )}
+        <div className="branch-card__title-wrap">
+          <span className="icon-box indigo" aria-hidden="true">
+            <BranchGlyph branch={branch} />
+          </span>
+          <div>
+            <h2 className="branch-card__name">{branch.name || 'Unnamed branch'}</h2>
+            <div className="row wrap mt-1">
+              {branch.is_head_office === true ? (
+                <span className="pill pill-open">Head office</span>
+              ) : null}
+              {branch.active === false ? (
+                <span className="pill pill-closed">Inactive</span>
+              ) : (
+                <span className="pill pill-resolved">Active</span>
+              )}
+              {branch.needs_confirmation === false ? (
+                <span className="pill pill-resolved">Confirmed</span>
+              ) : (
+                <span className="pill pill-warm">Needs confirmation</span>
+              )}
+            </div>
           </div>
         </div>
         {canEdit && !editing ? (
@@ -532,8 +568,7 @@ export default function BranchesPage() {
           </div>
         </div>
         <p className="page-subtitle">
-          Branch contact details and what each branch sells. Confirmed branches
-          enter the agent knowledge at publish.
+          Manage business locations, contact information and opening hours.
         </p>
         <p className="muted small">Times shown in IST.</p>
       </header>

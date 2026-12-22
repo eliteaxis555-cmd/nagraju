@@ -197,6 +197,25 @@ function versionOptionLabel(option) {
   return `Version ${option.app_version} · catalog ${catalog} · ${hook} hook · ${created}`;
 }
 
+function WaveIcon({ size = 16 }) {
+  return (
+    <svg
+      className="icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4" />
+    </svg>
+  );
+}
+
 export default function AgentPage() {
   const { client, profile, status } = useDashboardSession();
   const [settings, setSettings] = useState(null);
@@ -762,7 +781,7 @@ export default function AgentPage() {
         <div className="page-head-row">
           <div>
             <p className="eyebrow">Deployment controls</p>
-            <h1>Agent</h1>
+            <h1>AI receptionist</h1>
           </div>
           <div className="row">
             {profile ? (
@@ -778,8 +797,7 @@ export default function AgentPage() {
           </div>
         </div>
         <p className="page-subtitle">
-          What version is live, which knowledge version is published, the agent switches and the
-          guarded release controls.
+          Manage knowledge, behaviour, deployment and version history.
         </p>
         <p className="muted small">Times shown in IST</p>
       </header>
@@ -829,52 +847,105 @@ export default function AgentPage() {
             ))}
           </div>
 
-          <section className="card agent-hero" aria-label="Agent overview">
-            <div className="branch-card__head">
-              <div>
-                <div className="agent-hero__title">
-                  Inbound receptionist
-                  {configured ? (
-                    <span className="badge badge--green">
-                      {deploymentStatusText}
+          <div className="grid-main agent-top-grid">
+            <section className="card panel agent-hero" aria-label="Agent overview">
+              <div className="branch-card__head">
+                <div>
+                  <div className="agent-hero__title">
+                    <span className="icon-box indigo" aria-hidden="true">
+                      <WaveIcon size={20} />
                     </span>
-                  ) : (
-                    <span className="badge badge--amber">Not configured</span>
-                  )}
+                    <span>
+                      Inbound receptionist
+                      {configured ? (
+                        <span className="badge badge--green">
+                          {deploymentStatusText}
+                        </span>
+                      ) : (
+                        <span className="badge badge--amber">Not configured</span>
+                      )}
+                    </span>
+                  </div>
+                  <p className="card__sub">
+                    Manage the AI assistant answering your business calls.
+                  </p>
                 </div>
-                <p className="card__sub">
-                  Manage the AI assistant answering your business calls.
-                </p>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => setAgentTab('versions')}
+                  >
+                    Manage release
+                  </button>
+                </div>
               </div>
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => setAgentTab('versions')}
-                >
-                  Manage release
-                </button>
+              <div className="agent-meta-grid">
+                <div>
+                  <div className="agent-meta__k">Agent version</div>
+                  <div className="agent-meta__v">{versionInUseText}</div>
+                </div>
+                <div>
+                  <div className="agent-meta__k">Live catalog</div>
+                  <div className="agent-meta__v">{publishedVersionText}</div>
+                </div>
+                <div>
+                  <div className="agent-meta__k">Last sync</div>
+                  <div className="agent-meta__v">{lastSyncText}</div>
+                </div>
+                <div>
+                  <div className="agent-meta__k">Deployment status</div>
+                  <div className="agent-meta__v">{deploymentStatusText}</div>
+                </div>
               </div>
-            </div>
-            <div className="agent-meta-grid">
+            </section>
+
+            <section className="agent-card agent-page-card" aria-label="AI receptionist summary">
               <div>
-                <div className="agent-meta__k">Agent version</div>
-                <div className="agent-meta__v">{versionInUseText}</div>
+                <div className="panel-head">
+                  <div className="panel-title agent-card__title">
+                    <WaveIcon size={16} /> AI receptionist
+                  </div>
+                </div>
+                <div className="agent-status">
+                  <span
+                    className={
+                      configured && settings && settings.deployment_status === 'active'
+                        ? 'dot'
+                        : configured && settings && settings.deployment_status === 'paused'
+                          ? 'dot dot--warning'
+                          : 'dot dot--muted'
+                    }
+                    aria-hidden="true"
+                  />
+                  {configured ? deploymentStatusText : 'Not configured'}
+                </div>
               </div>
-              <div>
-                <div className="agent-meta__k">Live catalog</div>
-                <div className="agent-meta__v">{publishedVersionText}</div>
+              <div className="wave" aria-hidden="true">
+                {[8, 14, 10, 18, 26, 16, 12, 22, 32, 20, 14, 24, 38, 28, 16, 22, 34, 24, 14, 18, 10, 8].map(
+                  (height, index, list) => (
+                    <span
+                      key={`agent-wave-${index}`}
+                      style={{
+                        height: `${height}px`,
+                        opacity: 0.35 + 0.55 * Math.sin((Math.PI * index) / list.length),
+                      }}
+                    />
+                  ),
+                )}
               </div>
-              <div>
-                <div className="agent-meta__k">Last sync</div>
-                <div className="agent-meta__v">{lastSyncText}</div>
+              <div className="agent-card__meta">
+                <b>Sarvam · Vobiz</b>
+                <span>
+                  Version {versionInUseText} · Knowledge {publishedVersionText}
+                </span>
               </div>
-              <div>
-                <div className="agent-meta__k">Deployment status</div>
-                <div className="agent-meta__v">{deploymentStatusText}</div>
+              <div className="between agent-info">
+                <span>Last sync</span>
+                <span>{lastSyncText}</span>
               </div>
-            </div>
-          </section>
+            </section>
+          </div>
 
           <section className="card stack" aria-labelledby="deployment-status-heading" hidden={agentTab !== 'overview'}>
             <div className="card-head">

@@ -450,9 +450,9 @@ export default function CatalogPage() {
       <header className="page-head">
         <div className="page-head-row">
           <div>
-            <h1>Catalog</h1>
+            <h1>Product catalog</h1>
             <p className="page-subtitle">
-              Maintain brands, series, prices, units and confirmation flags that feed the agent knowledge block.
+              Manage the product information your receptionist can use.
             </p>
           </div>
           <div className="page-actions">

@@ -313,7 +313,6 @@ export default function FollowupsPage() {
       <header className="page-head">
         <div className="page-head-row">
           <div>
-            <p className="eyebrow">Follow-ups</p>
             <h1>Follow-ups</h1>
           </div>
           <span className="role-badge">
@@ -441,6 +440,23 @@ export default function FollowupsPage() {
         </div>
       ) : (
         <div className="stack">
+          <section className="kpi-grid" aria-label="Follow-ups summary">
+            {[
+              { key: 'callbacks', label: 'Open callbacks', meta: 'Open callback tasks' },
+              { key: 'messages', label: 'Open messages', meta: 'Open message tasks' },
+              { key: 'missed', label: 'Missed calls', meta: 'Open missed-call tasks' },
+              { key: 'overdue', label: 'Overdue', meta: 'Past the due time' },
+              { key: 'no_time', label: 'Needs a time', meta: 'Open with no time set' },
+              { key: 'auto_effective', label: 'Auto-effective', meta: 'Automatic gate open' },
+            ].map((stat) => (
+              <article className="stat-card" key={stat.key}>
+                <span className="stat-card-label">{stat.label}</span>
+                <strong className="stat-card-value numeric">{view.counts[stat.key]}</strong>
+                <span className="stat-card-meta">{stat.meta}</span>
+              </article>
+            ))}
+          </section>
+
           <section className="card stack" aria-labelledby="followups-filters-heading">
             <div className="card-head">
               <div>
@@ -516,23 +532,6 @@ export default function FollowupsPage() {
                 </select>
               </div>
             </div>
-          </section>
-
-          <section className="kpi-grid" aria-label="Follow-ups summary">
-            {[
-              { key: 'callbacks', label: 'Open callbacks', meta: 'Open callback tasks' },
-              { key: 'messages', label: 'Open messages', meta: 'Open message tasks' },
-              { key: 'missed', label: 'Missed calls', meta: 'Open missed-call tasks' },
-              { key: 'overdue', label: 'Overdue', meta: 'Past the due time' },
-              { key: 'no_time', label: 'Needs a time', meta: 'Open with no time set' },
-              { key: 'auto_effective', label: 'Auto-effective', meta: 'Automatic gate open' },
-            ].map((stat) => (
-              <article className="stat-card" key={stat.key}>
-                <span className="stat-card-label">{stat.label}</span>
-                <strong className="stat-card-value numeric">{view.counts[stat.key]}</strong>
-                <span className="stat-card-meta">{stat.meta}</span>
-              </article>
-            ))}
           </section>
 
           <section className="stack" aria-labelledby="followups-list-heading">

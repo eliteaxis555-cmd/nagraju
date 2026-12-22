@@ -97,7 +97,7 @@ export default function SetupPage() {
 
   const items = [
     {
-      title: 'Business phone connected',
+      title: 'Business number connected',
       text: agentReleased
         ? `Deployment is active on agent version ${settings.deployment_app_version}.`
         : 'Inbound number and deployment are not active yet.',
@@ -167,19 +167,29 @@ export default function SetupPage() {
   ];
   const doneCount = items.filter((item) => item.done).length;
   const percent = Math.round((doneCount / items.length) * 100);
+  const readyForLaunch = doneCount === items.length;
+      const setupLink = items.find((item) => !item.done)?.href || '/';
+      const requirements = [
+        { label: 'Business information', done: agentReleased },
+        { label: 'Language testing', done: languagesConfigured },
+        { label: 'Knowledge verification', done: branchesConfirmed && pricesConfirmed },
+        { label: 'Provider checks', done: agentReleased && !pendingChanges },
+      ];
+  const waveBars = [
+    6, 10, 7, 14, 18, 10, 9, 17, 27, 32, 20, 14, 20, 36, 47, 29, 18, 34, 45, 22, 12, 19, 33,
+    25, 12, 19, 30, 44, 52, 35, 22, 14, 25, 37, 26, 15, 23, 14, 10, 18, 11, 7, 10, 5,
+  ];
 
   return (
     <main className="page">
       <header className="page-head">
         <div>
-          <h1 className="page-title">Complete your setup</h1>
-          <p className="page-sub">
-            Required items before go-live. Optional features stay off until configured.
-          </p>
+          <h1 className="page-title">Let&apos;s get your AI receptionist ready</h1>
+          <p className="page-sub">Complete the required steps before production launch.</p>
         </div>
         <div className="page-actions">
           <Link className="btn" href="/">
-            Back to Today
+            <Icon name="arrow-right" size={15} className="flip-x" /> Back to overview
           </Link>
         </div>
       </header>
@@ -198,58 +208,103 @@ export default function SetupPage() {
           </button>
         </div>
       ) : (
-        <>
-          <section className="card setup-progress" aria-label="Setup progress">
-            <div className="row row--between">
-              <div>
-                <h2 className="card__title">
-                  {doneCount} of {items.length} sections completed
-                </h2>
-                <p className="card__sub">
-                  Optional features are never forced before using the core application.
-                </p>
-              </div>
-              <span className="numeric" style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                {percent}%
+        <div className="grid-main setup-page-grid">
+          <section className="card panel setup-progress" aria-label="Setup progress">
+            <div className="panel-head">
+              <h2 className="panel-title">Setup checklist</h2>
+              <span className="badge badge--indigo">
+                {doneCount} of {items.length} completed
               </span>
             </div>
-            <div className="setup-progress__bar">
+            <div className="setup-progress__bar" style={{ height: 8, marginTop: 18 }}>
               <span style={{ width: `${percent}%` }} />
             </div>
-            <p className="muted small">
-              Status checked {formatIst(new Date().toISOString())}. Automatic callbacks and
-              transfers stay off until the client configures them.
+            <div className="setup-list">
+              {items.map((item) => (
+                <Link
+                  className={item.done ? 'setup-row is-done' : 'setup-row'}
+                  key={item.title}
+                  href={item.href}
+                >
+                  <span className="icon-box" aria-hidden="true">
+                    {item.done ? <Icon name="check" size={17} /> : <span className="setup-circle" />}
+                  </span>
+                  <span className="setup-row__body">
+                    <span className="setup-row__title">{item.title}</span>
+                    <span className="setup-row__text">{item.text}</span>
+                  </span>
+                  <Icon name="chevron-right" size={16} className="chevron" />
+                </Link>
+              ))}
+            </div>
+            <p className="muted small setup-progress__note">
+              Status checked {formatIst(new Date().toISOString())}. Optional features stay off
+              until configured.
             </p>
           </section>
 
-          <div className="card setup-list">
-            {items.map((item) => (
-              <div
-                className={item.done ? 'setup-row is-done' : 'setup-row'}
-                key={item.title}
-              >
-                <span className="setup-row__icon" aria-hidden="true">
-                  {item.done ? <Icon name="check" size={13} /> : null}
-                </span>
-                <div className="setup-row__body">
-                  <div className="setup-row__title">{item.title}</div>
-                  <div className="setup-row__text">{item.text}</div>
+          <div className="stack setup-side">
+            <section className="agent-card setup-agent-card" aria-label="AI receptionist setup">
+              <div>
+                <div className="panel-head">
+                  <div className="panel-title agent-card__title">
+                    <Icon name="audio-lines" size={17} /> AI receptionist
+                  </div>
+                  <Link className="agent-card__open" href="/agent" aria-label="Open AI agent">
+                    <Icon name="arrow-right" size={15} />
+                  </Link>
                 </div>
-                <div className="setup-row__side">
-                  {item.done ? (
-                    <span className="badge badge--green">
-                      <Icon name="check" size={12} /> Done
-                    </span>
-                  ) : (
-                    <Link className="btn btn--sm" href={item.href}>
-                      {item.action}
-                    </Link>
-                  )}
+                <div className="agent-status">
+                  <span
+                    className={readyForLaunch ? 'dot' : 'dot dot--muted'}
+                    aria-hidden="true"
+                  />
+                  {readyForLaunch ? 'Ready for launch' : 'Setup in progress'}
                 </div>
               </div>
-            ))}
+              <div className="wave" aria-hidden="true">
+                {waveBars.map((height, index) => (
+                  <span
+                    key={`setup-wave-${index}`}
+                    style={{
+                      height: `${height}px`,
+                      opacity: 0.35 + 0.55 * Math.sin((Math.PI * index) / waveBars.length),
+                    }}
+                  />
+                ))}
+              </div>
+              <div>
+                <h2>{readyForLaunch ? 'Ready for launch' : 'Not ready for launch'}</h2>
+                <p className="muted mt-2">
+                  {readyForLaunch
+                    ? 'Every required verification step is complete.'
+                    : 'Complete the remaining verification steps before enabling production.'}
+                </p>
+              </div>
+            </section>
+
+            <section className="card panel launch-req" aria-labelledby="launch-req-title">
+              <h2 id="launch-req-title" className="panel-title">
+                Launch requirements
+              </h2>
+              <div className="mt-2">
+                {requirements.map((item) => (
+                  <div className="info-row" key={item.label}>
+                    <span>{item.label}</span>
+                    <span className={item.done ? 'badge badge--green' : 'badge badge--amber'}>
+                      {item.done ? 'Done' : 'Pending'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-3">
+                <Link className="btn btn--primary btn--sm" href={setupLink}>
+                  Continue setup <Icon name="arrow-right" size={14} />
+                </Link>
+              </div>
+            </section>
           </div>
-        </>
+        </div>
       )}
     </main>
   );

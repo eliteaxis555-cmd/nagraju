@@ -304,7 +304,11 @@ test('each section Save validates, invokes settings-update with {patch} once, di
   // Design §24: the eight section Save buttons stay disabled until that section changes
   // (and while saving); the reset-to-seed button remains disabled only while saving.
   assert.equal(
-    (source.match(/disabled=\{savingSection !== '' \|\| !sectionDirty\[section\]\}/g) || []).length,
+    (
+      source.match(
+        /disabled=\{savingSection !== '' \|\| !sectionDirty\['(languages|callback|sla|merge|scoring|audio|notifications|pii)'\]\}/g,
+      ) || []
+    ).length,
     8,
   );
   assert.equal((source.match(/disabled=\{savingSection !== ''\}/g) || []).length, 1);

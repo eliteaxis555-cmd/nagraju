@@ -88,7 +88,11 @@ test('layout keeps the Phase 5 shell and adds Phase 6 nav with manager-only Publ
     /const pageTitle = navItems\.find\(\(item\) => isActivePath\(currentPath, item\.href\)\)\?\.label \|\| 'Operations';/,
   );
 
-  assert.ok(source.includes("{navItems.map((item) => {"), 'sidebar nav should render role-aware navItems');
+  assert.ok(
+    source.includes('{sidebarGroups.map((group) => {') &&
+      source.includes('const allNavItems = [...navItems, ...extraItems];'),
+    'sidebar nav should render role-aware grouped navItems',
+  );
   assert.ok(source.includes("const MOBILE_NAV_HREFS = ['/', '/calls', '/tickets', '/followups'];"));
   assert.ok(
     source.includes('const mobileNavItems = navItems.filter((item) => MOBILE_NAV_HREFS.includes(item.href));'),

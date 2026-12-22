@@ -560,11 +560,9 @@ function Shell({ children }) {
   const pageTitle = navItems.find((item) => isActivePath(currentPath, item.href))?.label || 'Operations';
 
   const extraItems = [];
-  if (can(role, 'reviewCalls')) {
+  if (can(role, 'reviewCalls') && !navItems.some((item) => item.href === '/review')) {
     extraItems.push({ href: '/review', label: 'Review queue' });
   }
-  extraItems.push({ href: '/reports', label: 'Reports' });
-  extraItems.push({ href: '/credit', label: 'Billing' });
   const allNavItems = [...navItems, ...extraItems];
   const sidebarGroups = NAV_GROUPS.map((group) => ({
     label: group.label,
@@ -965,45 +963,44 @@ function Shell({ children }) {
                 <Icon name="x" />
               </button>
             </div>
-            <div className="modal__body">
-              <div className="more-grid">
-                {navItems.map((item) => {
-                  const active = isActivePath(currentPath, item.href);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={active ? 'menu-item is-active' : 'menu-item'}
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => setMobileMoreOpen(false)}
-                    >
-                      <NavIcon name={item.label.toLowerCase()} />
-                      <span>{DISPLAY_LABELS[item.href] || item.label}</span>
-                    </Link>
-                  );
-                })}
-                {extraItems.map((item) => (
+            <div className="modal__body more-sections">
+              {sidebarGroups.map((group) =>
+                group.items.length > 0 ? (
+                  <section className="more-section" key={group.label}>
+                    <p className="more-section__label">{group.label}</p>
+                    <div className="more-grid">
+                      {group.items.map((item) => {
+                        const active = isActivePath(currentPath, item.href);
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            className={active ? 'menu-item is-active' : 'menu-item'}
+                            aria-current={active ? 'page' : undefined}
+                            onClick={() => setMobileMoreOpen(false)}
+                          >
+                            <NavIcon name={item.label.toLowerCase()} />
+                            <span>{DISPLAY_LABELS[item.href] || item.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null,
+              )}
+              <section className="more-section">
+                <p className="more-section__label">Setup</p>
+                <div className="more-grid">
                   <Link
-                    key={item.href}
-                    href={item.href}
-                    className={
-                      isActivePath(currentPath, item.href) ? 'menu-item is-active' : 'menu-item'
-                    }
+                    className="menu-item"
+                    href="/setup"
                     onClick={() => setMobileMoreOpen(false)}
                   >
-                    <NavIcon name={item.label.toLowerCase()} />
-                    <span>{DISPLAY_LABELS[item.href] || item.label}</span>
+                    <Icon name="list-checks" size={16} />
+                    <span>Setup checklist</span>
                   </Link>
-                ))}
-                <Link
-                  className="menu-item"
-                  href="/setup"
-                  onClick={() => setMobileMoreOpen(false)}
-                >
-                  <Icon name="list-checks" size={16} />
-                  <span>Setup checklist</span>
-                </Link>
-              </div>
+                </div>
+              </section>
             </div>
           </div>
         </div>

@@ -300,6 +300,21 @@ function CardError({ code, title, onRetry }) {
 function EmptyState({ title, body }) {
   return (
     <div className="p8-empty">
+      <span className="p8-empty-art" aria-hidden="true">
+        <svg
+          viewBox="0 0 48 48"
+          width="48"
+          height="48"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <rect x="6" y="9" width="36" height="30" rx="7" />
+          <path d="M13 31V23M19 31V18M25 31V25M31 31V15" />
+        </svg>
+      </span>
       <strong className="p8-empty-title">{title}</strong>
       {body ? <p>{body}</p> : null}
     </div>

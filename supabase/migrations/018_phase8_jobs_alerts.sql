@@ -107,7 +107,11 @@
 -- secret name phase8_cron_secret and is read only at runtime inside
 -- phase8_cron_secret/phase8_dispatch_job. No secret value appears in this
 -- file, in cron.job commands, in job_dispatches, or in a plaintext database
--- setting. Functions never return or log secret values.
+-- setting. Functions never return or log secret values. Note: pg_net queues
+-- the outbound request internally before sending, so the runtime x-cron-secret
+-- header is transiently visible to pg_net queue internals during the queue
+-- window; keep pg_net queue/response objects restricted to the project
+-- owner/service role and never grant them to anon/authenticated.
 --
 -- Notifications bodies carry plain job labels, request numbers, event ids or
 -- constant text only - never phone numbers, caller names, transcripts, emails

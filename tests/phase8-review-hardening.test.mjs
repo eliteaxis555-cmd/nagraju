@@ -251,6 +251,17 @@ test('LW-04: reports page and helper have no dead email_not_configured branch', 
   assert.ok(page.includes('buildManualBackupResult(result.data)'));
 });
 
+test('IN-02: runbook and migration 018 document transient pg_net header exposure', () => {
+  const runbook = read('docs/runbook-phase8.md');
+  const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');
+  assert.ok(runbook.includes('pg_net queues outbound requests internally'));
+  assert.ok(runbook.includes('transiently visible to pg_net queue internals'));
+  assert.ok(runbook.includes('never widen pg_net'));
+  assert.ok(m018.includes('pg_net queues'));
+  assert.ok(m018.includes('transiently visible to pg_net queue internals'));
+  assert.ok(m018.includes('never grant them to anon/authenticated'));
+});
+
 test('LW-06: request body caps stream and cancel oversized chunked bodies before buffering', async () => {
   const authSource = read('supabase/functions/_shared/dashboard-auth.ts');
   const lostSource = read('supabase/functions/_shared/lost-call-handler.ts');

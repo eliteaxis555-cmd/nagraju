@@ -102,7 +102,7 @@ function normaliseCoreResult(raw: unknown): {
   created_at: string;
   storage_copy: 'created' | 'failed';
   email_copy: 'accepted' | 'not_configured' | 'failed';
-  copies_kept: number;
+  copies_kept: number | null;
 } | null {
   if (!isPlainObject(raw)) return null;
   const storageCopy = raw.storage_copy === 'created' ? 'created' : 'failed';
@@ -114,8 +114,14 @@ function normaliseCoreResult(raw: unknown): {
         : 'failed';
   const createdRaw = raw.created_at;
   const createdAt = typeof createdRaw === 'string' ? createdRaw : '';
-  let copiesKept = 0;
-  if (typeof raw.copies_kept === 'number' && Number.isFinite(raw.copies_kept) && raw.copies_kept >= 0) {
+  let copiesKept: number | null = null;
+  if (raw.copies_kept === null) {
+    copiesKept = null;
+  } else if (
+    typeof raw.copies_kept === 'number' &&
+    Number.isFinite(raw.copies_kept) &&
+    raw.copies_kept >= 0
+  ) {
     copiesKept = Math.min(Math.trunc(raw.copies_kept), 4);
   }
   return {

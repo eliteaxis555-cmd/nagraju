@@ -11,8 +11,9 @@
  *   - resolves the injected clock to ISO; calls store.buildBackupExport(nowIso)
  *     to get the deterministic export object and serialises it to JSON;
  *   - uploads the JSON to the private phase8-weekly-backups bucket under
- *     backups/<UTC compact timestamp>.json (content type application/json set
- *     by the storage adapter);
+ *     backups/<UTC millisecond timestamp>.json (content type
+ *     application/json set by the storage adapter; millisecond precision
+ *     avoids same-second path collisions);
  *   - after a successful upload lists backups under backups/, keeps the
  *     newest 4, removes older objects via storage.remove and reports
  *     copies_kept as the number of kept objects (never more than 4);
@@ -41,7 +42,7 @@ export interface BackupExportStatusResult {
   created_at: string;
   storage_copy: 'created' | 'failed';
   email_copy: 'accepted' | 'not_configured' | 'failed';
-  copies_kept: number;
+  copies_kept: number | null;
 }
 
 export interface BackupStoragePort {
@@ -82,6 +83,10 @@ function pad2(value: number): string {
   return value < 10 ? `0${value}` : String(value);
 }
 
+function pad3(value: number): string {
+  return value < 10 ? `00${value}` : value < 100 ? `0${value}` : String(value);
+}
+
 /**
  * Pure base64 encoder over raw bytes. No Node imports.
  */
@@ -115,7 +120,7 @@ export function backupTimestamp(nowMs: number): string {
   const d = new Date(nowMs);
   return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(
     d.getUTCHours(),
-  )}-${pad2(d.getUTCMinutes())}-${pad2(d.getUTCSeconds())}Z`;
+  )}-${pad2(d.getUTCMinutes())}-${pad2(d.getUTCSeconds())}-${pad3(d.getUTCMilliseconds())}Z`;
 }
 
 export function backupObjectPath(nowMs: number): string {
@@ -210,7 +215,7 @@ export async function runBackupExport(
       created_at: '',
       storage_copy: 'failed',
       email_copy: 'not_configured',
-      copies_kept: 0,
+      copies_kept: null,
     };
   }
   const nowIso = new Date(nowMs).toISOString();
@@ -243,7 +248,25 @@ export async function runBackupExport(
   }
 
   let storageCopy: 'created' | 'failed' = 'failed';
-  let copiesKept = 0;
+  let copiesKept: number | null = null;
+
+  const listExistingBackups = async (): Promise<{
+    ok: boolean;
+    objects: BackupObjectMeta[];
+  }> => {
+    if (storage === null || typeof storage.listBackups !== 'function') {
+      return { ok: false, objects: [] };
+    }
+    try {
+      const listed = await storage.listBackups();
+      if (isPlainObject(listed) && listed.ok === true) {
+        return { ok: true, objects: normaliseObjects(listed.objects) };
+      }
+    } catch {
+      // list failure is reported as unknown copy count, never guessed.
+    }
+    return { ok: false, objects: [] };
+  };
 
   if (
     jsonText.length > 0 &&
@@ -259,51 +282,43 @@ export async function runBackupExport(
     }
     if (isPlainObject(uploadResult) && uploadResult.ok === true) {
       storageCopy = 'created';
-      let objects: BackupObjectMeta[] = [];
-      if (typeof storage.listBackups === 'function') {
-        try {
-          const listed = await storage.listBackups();
-          if (isPlainObject(listed) && listed.ok === true) {
-            objects = normaliseObjects(listed.objects);
+      const listed = await listExistingBackups();
+      if (listed.ok) {
+        const objects = listed.objects;
+        if (!objects.some((entry) => entry.name === path)) {
+          objects.push({ name: path, created_at: nowIso });
+        }
+        objects.sort(compareNewestFirst);
+        const kept = objects.slice(0, MAX_BACKUP_COPIES);
+        const older = objects.slice(MAX_BACKUP_COPIES);
+        if (older.length > 0 && typeof storage.remove === 'function') {
+          try {
+            await storage.remove(older.map((entry) => entry.name));
+          } catch {
+            // Pruning failure does not change the created storage copy status.
           }
-        } catch {
-          objects = [];
         }
+        copiesKept = Math.min(kept.length, MAX_BACKUP_COPIES);
+      } else {
+        // Listing failed: the upload succeeded but the retained copy count is
+        // unknown; do not report 1 as if the bucket were empty.
+        copiesKept = null;
       }
-      if (!objects.some((entry) => entry.name === path)) {
-        objects.push({ name: path, created_at: nowIso });
-      }
-      objects.sort(compareNewestFirst);
-      const kept = objects.slice(0, MAX_BACKUP_COPIES);
-      const older = objects.slice(MAX_BACKUP_COPIES);
-      if (older.length > 0 && typeof storage.remove === 'function') {
-        try {
-          await storage.remove(older.map((entry) => entry.name));
-        } catch {
-          // Pruning failure does not change the created storage copy status.
-        }
-      }
-      copiesKept = Math.min(kept.length, MAX_BACKUP_COPIES);
     }
   }
 
   if (storageCopy === 'failed') {
-    let objects: BackupObjectMeta[] = [];
-    if (storage !== null && typeof storage.listBackups === 'function') {
-      try {
-        const listed = await storage.listBackups();
-        if (isPlainObject(listed) && listed.ok === true) {
-          objects = normaliseObjects(listed.objects);
-        }
-      } catch {
-        objects = [];
-      }
+    const listed = await listExistingBackups();
+    if (listed.ok) {
+      const objects = listed.objects;
+      objects.sort(compareNewestFirst);
+      copiesKept = Math.min(
+        objects.slice(0, MAX_BACKUP_COPIES).length,
+        MAX_BACKUP_COPIES,
+      );
+    } else {
+      copiesKept = null;
     }
-    objects.sort(compareNewestFirst);
-    copiesKept = Math.min(
-      objects.slice(0, MAX_BACKUP_COPIES).length,
-      MAX_BACKUP_COPIES,
-    );
   }
 
   const recipient =

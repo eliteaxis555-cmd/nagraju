@@ -1013,8 +1013,13 @@ test('15. backup core pure helpers encode base64, size guard and object paths de
   assert.equal(base64LengthForBytes(4), 8);
   assert.ok(base64LengthForBytes(7_900_000) > MAX_ATTACHMENT_BYTES);
 
-  assert.equal(backupTimestamp(NOW_MS), '2026-12-21T04-10-00Z');
-  assert.equal(backupObjectPath(NOW_MS), 'backups/2026-12-21T04-10-00Z.json');
+  assert.equal(backupTimestamp(NOW_MS), '2026-12-21T04-10-00-000Z');
+  assert.equal(backupObjectPath(NOW_MS), 'backups/2026-12-21T04-10-00-000Z.json');
+  assert.equal(
+    backupObjectPath(NOW_MS + 1),
+    'backups/2026-12-21T04-10-00-001Z.json',
+    'millisecond precision avoids same-second upload collisions',
+  );
   assert.equal(backupDateLabel(NOW_MS), '2026-12-21');
   assert.equal(backupAttachmentFilename(NOW_MS), 'phase8-backup-2026-12-21.json');
   assert.equal(BACKUP_BUCKET, 'phase8-weekly-backups');
@@ -1103,7 +1108,7 @@ function makeBackupSender(overrides = {}) {
 test('16. backup core uploads private JSON, prunes to newest 4 and reports statuses without leaks', async () => {
   const { store } = makeBackupStore();
   const objects = [
-    { name: 'backups/2026-12-21T04-10-00Z.json', created_at: '2026-12-21T04:10:00.000Z' },
+    { name: 'backups/2026-12-21T04-10-00-000Z.json', created_at: '2026-12-21T04:10:00.000Z' },
     { name: 'backups/2026-12-14T02-00-00Z.json', created_at: '2026-12-14T02:00:00.000Z' },
     { name: 'backups/2026-12-07T02-00-00Z.json', created_at: '2026-12-07T02:00:00.000Z' },
     { name: 'backups/2026-11-30T02-00-00Z.json', created_at: '2026-11-30T02:00:00.000Z' },
@@ -1131,7 +1136,7 @@ test('16. backup core uploads private JSON, prunes to newest 4 and reports statu
     'storage_copy',
   ]);
   assert.equal(storageCalls.uploads.length, 1);
-  assert.equal(storageCalls.uploads[0].path, 'backups/2026-12-21T04-10-00Z.json');
+  assert.equal(storageCalls.uploads[0].path, 'backups/2026-12-21T04-10-00-000Z.json');
   assert.deepEqual(JSON.parse(storageCalls.uploads[0].jsonText), {
     export_version: 1,
     generated_at: NOW_ISO,
@@ -1156,7 +1161,7 @@ test('16. backup core uploads private JSON, prunes to newest 4 and reports statu
 test('17. backup core prunes by name when created_at is missing and caps copies_kept at 4', async () => {
   const { store } = makeBackupStore();
   const objects = [
-    { name: 'backups/2026-12-21T04-10-00Z.json', created_at: null },
+    { name: 'backups/2026-12-21T04-10-00-000Z.json', created_at: null },
     { name: 'backups/2026-12-14T02-00-00Z.json', created_at: null },
     { name: 'backups/2026-12-07T02-00-00Z.json', created_at: null },
     { name: 'backups/2026-11-30T02-00-00Z.json', created_at: null },
@@ -1173,7 +1178,7 @@ test('18. backup core upload failure skips prune and counts existing copies capp
   for (const storageOverride of [{ uploadOk: false }, { uploadThrows: true }]) {
     const { store } = makeBackupStore();
     const objects = [
-      { name: 'backups/2026-12-21T04-10-00Z.json', created_at: '2026-12-21T04:10:00.000Z' },
+      { name: 'backups/2026-12-21T04-10-00-000Z.json', created_at: '2026-12-21T04:10:00.000Z' },
       { name: 'backups/2026-12-14T02-00-00Z.json', created_at: '2026-12-14T02:00:00.000Z' },
       { name: 'backups/2026-12-07T02-00-00Z.json', created_at: '2026-12-07T02:00:00.000Z' },
       { name: 'backups/2026-11-30T02-00-00Z.json', created_at: '2026-11-30T02:00:00.000Z' },
@@ -1190,9 +1195,53 @@ test('18. backup core upload failure skips prune and counts existing copies capp
   }
 });
 
+test('18b. backup core reports unknown copies_kept on list failure and never guesses 1', async () => {
+  for (const storageOverride of [
+    { listThrows: true },
+    { listOk: false },
+  ]) {
+    const { store } = makeBackupStore();
+    const { storage, calls } = makeBackupStorage({
+      ...storageOverride,
+      listObjects: [
+        { name: 'backups/2026-12-14T02-00-00Z.json', created_at: '2026-12-14T02:00:00.000Z' },
+      ],
+    });
+    const result = await runBackupExport({
+      store,
+      storage,
+      emailSender: makeBackupSender().sender,
+      developerEmail: DEVELOPER_EMAIL,
+      now: () => NOW_MS,
+    });
+    assert.equal(result.storage_copy, 'created');
+    assert.equal(result.copies_kept, null);
+    assert.equal(result.ok, true);
+    assert.equal(calls.uploads.length, 1);
+    assert.equal(calls.removes.length, 0);
+    assert.equal(JSON.stringify(result).includes('backups/'), false);
+  }
+
+  // Upload failure with list failure is also unknown, not 0/1.
+  {
+    const { store } = makeBackupStore();
+    const { storage } = makeBackupStorage({
+      uploadOk: false,
+      listThrows: true,
+    });
+    const result = await runBackupExport({
+      store,
+      storage,
+      now: () => NOW_MS,
+    });
+    assert.equal(result.storage_copy, 'failed');
+    assert.equal(result.copies_kept, null);
+  }
+});
+
 test('19. backup core email not_configured makes zero provider calls; attachment guard and statuses work', async () => {
   const objects = [
-    { name: 'backups/2026-12-21T04-10-00Z.json', created_at: '2026-12-21T04:10:00.000Z' },
+    { name: 'backups/2026-12-21T04-10-00-000Z.json', created_at: '2026-12-21T04:10:00.000Z' },
   ];
 
   // Missing recipient or unavailable sender -> not_configured, zero sends.
@@ -1368,7 +1417,7 @@ test('20. backup store wraps RPCs and private bucket upload/list/remove with saf
       phase8_record_job_run: { data: { ok: true, run_id: 55 }, error: null },
     },
     listData: [
-      { name: '2026-12-21T04-10-00Z.json', created_at: '2026-12-21T04:10:00.000Z', metadata: { size: 1 } },
+      { name: '2026-12-21T04-10-00-000Z.json', created_at: '2026-12-21T04:10:00.000Z', metadata: { size: 1 } },
       { name: 'backups/2026-12-14T02-00-00Z.json', created_at: null },
       { name: 'folder/' },
     ],
@@ -1400,10 +1449,10 @@ test('20. backup store wraps RPCs and private bucket upload/list/remove with saf
     email_copy: 'accepted',
   });
 
-  const uploaded = await store.uploadJson('backups/2026-12-21T04-10-00Z.json', '{"ok":true}');
+  const uploaded = await store.uploadJson('backups/2026-12-21T04-10-00-000Z.json', '{"ok":true}');
   assert.deepEqual(uploaded, { ok: true });
   assert.deepEqual(calls.buckets, ['phase8-weekly-backups']);
-  assert.equal(calls.uploads[0].path, 'backups/2026-12-21T04-10-00Z.json');
+  assert.equal(calls.uploads[0].path, 'backups/2026-12-21T04-10-00-000Z.json');
   assert.equal(calls.uploads[0].options.contentType, 'application/json');
   assert.equal(calls.uploads[0].options.upsert, false);
   assert.equal(Buffer.from(calls.uploads[0].body).toString('utf8'), '{"ok":true}');
@@ -1413,7 +1462,7 @@ test('20. backup store wraps RPCs and private bucket upload/list/remove with saf
   assert.equal(calls.lists[0].path, 'backups');
   assert.equal(calls.lists[0].options.limit, 100);
   assert.deepEqual(listed.objects, [
-    { name: 'backups/2026-12-21T04-10-00Z.json', created_at: '2026-12-21T04:10:00.000Z' },
+    { name: 'backups/2026-12-21T04-10-00-000Z.json', created_at: '2026-12-21T04:10:00.000Z' },
     { name: 'backups/2026-12-14T02-00-00Z.json', created_at: null },
   ]);
   for (const object of listed.objects) {
@@ -1483,7 +1532,7 @@ function makeWeeklySetup(overrides = {}) {
     buildError: overrides.buildError,
   });
   const listObjects = overrides.listObjects ?? [
-    { name: 'backups/2026-12-21T04-10-00Z.json', created_at: NOW_ISO },
+    { name: 'backups/2026-12-21T04-10-00-000Z.json', created_at: NOW_ISO },
   ];
   const { storage, calls: storageCalls } = makeBackupStorage({
     listObjects,
@@ -1650,7 +1699,7 @@ function makeManualSetup(overrides = {}) {
     },
   };
   const listObjects = overrides.listObjects ?? [
-    { name: 'backups/2026-12-21T04-10-00Z.json', created_at: NOW_ISO },
+    { name: 'backups/2026-12-21T04-10-00-000Z.json', created_at: NOW_ISO },
   ];
   const { storage, calls: storageCalls } = makeBackupStorage({
     listObjects,

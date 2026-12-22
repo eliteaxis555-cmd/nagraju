@@ -236,6 +236,17 @@ test('MD-04: cron timeouts, batch bounds and overlap guard match handler worst c
   assert.ok(runbook.includes('base origin + `/functions/v1/<function-name>`'));
 });
 
+test('LW-03: backup list failure reports unknown copies and upload paths use millisecond precision', () => {
+  const core = read('supabase/functions/_shared/backup-export-core.ts');
+  const handler = read('supabase/functions/_shared/backup-export-handler.ts');
+  assert.ok(core.includes('copies_kept: number | null'));
+  assert.ok(core.includes('copiesKept = null'));
+  assert.ok(core.includes('pad3(d.getUTCMilliseconds())'));
+  assert.ok(core.includes('list failure is reported as unknown copy count'));
+  assert.ok(handler.includes('copies_kept: number | null'));
+  assert.ok(handler.includes('if (raw.copies_kept === null)'));
+});
+
 test('MD-05: fresh heartbeat baseline avoids false missed alerts and digest time seconds normalize', () => {
   const m018 = stripSqlComments(read('supabase/migrations/018_phase8_jobs_alerts.sql'));
   const verification = read('supabase/tests/phase8_jobs_verification.sql');

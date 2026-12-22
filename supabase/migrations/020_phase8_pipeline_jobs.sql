@@ -13,7 +13,8 @@
 --        public.phase8_missed_call_sources
 --          (source text not null, source_key text not null,
 --           followup_id uuid references public.followups (id) on delete set
---           null, created_at timestamptz default now(),
+--           null, matched_call_id uuid references public.calls (id) on
+--           delete set null, created_at timestamptz default now(),
 --           primary key (source, source_key))
 --        RLS enabled and all privileges revoked from public, anon and
 --        authenticated (no policies; service_role-only access). No sequence
@@ -57,12 +58,14 @@
 --      (else invalid_payload). Per row (each row guarded): validates E.164
 --      phone, parseable started_at and trimmed nonblank source_key up to 200
 --      chars, counting invalid_rows; skips existing (source, source_key) as
---      duplicates_skipped; matches an existing call by exact call phone_e164
---      and started_at within +-120 seconds (records a source row with
---      followup_id null, increments matched_existing_calls and never touches
---      calls); otherwise resolves or creates the contact by phone_e164,
---      honours contact.do_not_call by recording the source row with
---      followup_id null and creating no followup or created counts; otherwise
+--      duplicates_skipped; matches an existing inbound call only (direction =
+--      'inbound', exact call phone_e164, started_at within +-120 seconds and
+--      not already matched by another source row via matched_call_id),
+--      records a source row with followup_id null and matched_call_id set,
+--      increments matched_existing_calls and never touches calls; otherwise
+--      resolves or creates the contact by phone_e164, honours contact
+--      blocked OR do_not_call by recording the source row with followup_id
+--      null and creating no followup or created counts; otherwise
 --      inserts a followup kind 'missed_call', status 'scheduled', mode
 --      'manual', contact_id, ticket_id null, phone_e164, requested_text null,
 --      due_at null, needs_review false, attempts 0, source_call_id null and a
@@ -101,6 +104,7 @@ create table if not exists public.phase8_missed_call_sources (
   source text not null,
   source_key text not null,
   followup_id uuid references public.followups (id) on delete set null,
+  matched_call_id uuid references public.calls (id) on delete set null,
   created_at timestamptz default now(),
   primary key (source, source_key)
 );
@@ -281,6 +285,7 @@ declare
   v_call_id uuid;
   v_contact_id uuid;
   v_contact_do_not_call boolean := false;
+  v_contact_blocked boolean := false;
   v_followup_id uuid;
   v_inserted int := 0;
 begin
@@ -346,16 +351,24 @@ begin
       select c.id
         into v_call_id
         from public.calls c
-       where c.phone_e164 = v_phone
+       where c.direction = 'inbound'
+         and c.phone_e164 = v_phone
          and c.started_at is not null
          and c.started_at >= v_started_at - interval '120 seconds'
          and c.started_at <= v_started_at + interval '120 seconds'
+         and not exists (
+           select 1
+             from public.phase8_missed_call_sources matched
+            where matched.matched_call_id = c.id
+         )
        order by c.started_at asc, c.id asc
        limit 1;
 
       if v_call_id is not null then
-        insert into public.phase8_missed_call_sources (source, source_key, followup_id)
-        values (v_source, v_source_key, null)
+        insert into public.phase8_missed_call_sources (
+          source, source_key, followup_id, matched_call_id
+        )
+        values (v_source, v_source_key, null, v_call_id)
         on conflict (source, source_key) do nothing;
         get diagnostics v_inserted = row_count;
         if v_inserted = 0 then
@@ -368,8 +381,9 @@ begin
 
       v_contact_id := null;
       v_contact_do_not_call := false;
-      select c.id, coalesce(c.do_not_call, false)
-        into v_contact_id, v_contact_do_not_call
+      v_contact_blocked := false;
+      select c.id, coalesce(c.do_not_call, false), coalesce(c.blocked, false)
+        into v_contact_id, v_contact_do_not_call, v_contact_blocked
         from public.contacts c
        where c.phone_e164 = v_phone
        limit 1;
@@ -378,8 +392,8 @@ begin
         insert into public.contacts (phone_e164)
         values (v_phone)
         on conflict (phone_e164) do nothing;
-        select c.id, coalesce(c.do_not_call, false)
-          into v_contact_id, v_contact_do_not_call
+        select c.id, coalesce(c.do_not_call, false), coalesce(c.blocked, false)
+          into v_contact_id, v_contact_do_not_call, v_contact_blocked
           from public.contacts c
          where c.phone_e164 = v_phone
          limit 1;
@@ -390,9 +404,11 @@ begin
         continue;
       end if;
 
-      if v_contact_do_not_call is true then
-        insert into public.phase8_missed_call_sources (source, source_key, followup_id)
-        values (v_source, v_source_key, null)
+      if v_contact_do_not_call is true or v_contact_blocked is true then
+        insert into public.phase8_missed_call_sources (
+          source, source_key, followup_id, matched_call_id
+        )
+        values (v_source, v_source_key, null, null)
         on conflict (source, source_key) do nothing;
         get diagnostics v_inserted = row_count;
         if v_inserted = 0 then
@@ -431,8 +447,10 @@ begin
       )
       returning id into v_followup_id;
 
-      insert into public.phase8_missed_call_sources (source, source_key, followup_id)
-      values (v_source, v_source_key, v_followup_id)
+      insert into public.phase8_missed_call_sources (
+        source, source_key, followup_id, matched_call_id
+      )
+      values (v_source, v_source_key, v_followup_id, null)
       on conflict (source, source_key) do nothing;
       get diagnostics v_inserted = row_count;
       if v_inserted = 0 then

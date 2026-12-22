@@ -262,7 +262,7 @@ test('1. migration 020 is new, after frozen 001-019, re-runnable and header-comp
 test('2. migration 020 defines table, index, grants and all three RPCs with exact contracts', () => {
   assert.match(
     cleanedMigration,
-    /create table if not exists public\.phase8_missed_call_sources \([\s\S]*source text not null,[\s\S]*source_key text not null,[\s\S]*followup_id uuid references public\.followups \(id\) on delete set null,[\s\S]*created_at timestamptz default now\(\),[\s\S]*primary key \(source, source_key\)/i,
+    /create table if not exists public\.phase8_missed_call_sources \([\s\S]*source text not null,[\s\S]*source_key text not null,[\s\S]*followup_id uuid references public\.followups \(id\) on delete set null,[\s\S]*matched_call_id uuid references public\.calls \(id\) on delete set null,[\s\S]*created_at timestamptz default now\(\),[\s\S]*primary key \(source, source_key\)/i,
   );
   assert.match(
     cleanedMigration,
@@ -341,6 +341,12 @@ test('2. migration 020 defines table, index, grants and all three RPCs with exac
   assert.ok(ingest.includes('c.started_at >= v_started_at - interval') || ingest.includes('v_started_at - interval'));
   assert.ok(ingest.includes('c.started_at <= v_started_at + interval') || ingest.includes('v_started_at + interval'));
   assert.ok(ingest.includes('do_not_call'));
+  assert.ok(ingest.includes('coalesce(c.blocked, false)'), 'ingest reads contact blocked flag');
+  assert.ok(ingest.includes('v_contact_do_not_call is true or v_contact_blocked is true'));
+  assert.ok(ingest.includes("c.direction = 'inbound'"), 'existing call matching is inbound-only');
+  assert.ok(ingest.includes('matched.matched_call_id = c.id'), 'matched calls are consumed via matched_call_id');
+  assert.ok(ingest.includes('source, source_key, followup_id, matched_call_id'));
+  assert.ok(ingest.includes('values (v_source, v_source_key, null, v_call_id)'));
   assert.ok(ingest.includes("'missed_call'") && ingest.includes("'scheduled'") && ingest.includes("'manual'"));
   assert.ok(ingest.includes('Missed call from call records'));
   assert.ok(ingest.includes('Missed call from CSV upload'));
@@ -400,6 +406,10 @@ test('3. phase8_pipeline_verification.sql is rollback-only DO-block verification
     'missed_call',
     'missed_call_followup_created',
     'do_not_call',
+    'blocked',
+    'matched_call_id',
+    'outbound-only',
+    'consume-1',
     'PASS:',
   ]) {
     assert.ok(verification.includes(token), `verification must cover ${token}`);

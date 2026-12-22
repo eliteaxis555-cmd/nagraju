@@ -196,6 +196,25 @@ test('HI-03: audio eviction uses an explicit evicted state that is never re-sele
   assert.ok(page.includes('Evicted calls are marked evicted and are not re-archived'));
 });
 
+test('MD-01/LW-01: lost-call ingest skips blocked contacts and matches inbound calls once', () => {
+  const m020 = stripSqlComments(read('supabase/migrations/020_phase8_pipeline_jobs.sql'));
+  const verification = read('supabase/tests/phase8_pipeline_verification.sql');
+  assert.ok(m020.includes('coalesce(c.blocked, false)'));
+  assert.ok(m020.includes('v_contact_do_not_call is true or v_contact_blocked is true'));
+  assert.ok(m020.includes("c.direction = 'inbound'"));
+  assert.ok(m020.includes('matched.matched_call_id = c.id'));
+  assert.ok(m020.includes('matched_call_id uuid references public.calls (id) on delete set null'));
+  for (const marker of [
+    "s.source_key = 'phase8-verify-source-blocked'",
+    'blocked contact created no followup',
+    'outbound call at same phone/time did not suppress missed-call followup',
+    'first source key consumes inbound call',
+    'second source key in same batch does not reuse consumed call',
+  ]) {
+    assert.ok(verification.includes(marker), `verification covers ${marker}`);
+  }
+});
+
 test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functions/v1 suffix', () => {
   const runbook = read('docs/runbook-phase8.md');
   const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');

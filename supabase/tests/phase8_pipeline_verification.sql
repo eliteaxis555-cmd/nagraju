@@ -32,8 +32,10 @@
 -- over-5000 rows with invalid_payload, counts invalid phone/start/source_key
 -- rows, matches an existing call within +-120 seconds without overwriting
 -- it, creates contacts and missed_call scheduled/manual followups with
--- source_call_id null and the constant note, records do_not_call source rows
--- with no followup or created counts, skips duplicate source keys on rerun
+-- source_call_id null and the constant note, records do_not_call OR blocked
+-- source rows with no followup or created counts, matches inbound calls only
+-- and consumes a matched call via matched_call_id so a second source key does
+-- not reuse it, skips duplicate source keys on rerun
 -- and within a batch, returns the exact count keys, and writes audit rows
 -- containing only source and booleans with no phone/name/note and no
 -- notifications PII.
@@ -66,7 +68,7 @@ begin
    where a.attrelid = 'public.phase8_missed_call_sources'::regclass
      and a.attnum > 0
      and not a.attisdropped;
-  if v_cols = array['source', 'source_key', 'followup_id', 'created_at'] then
+  if v_cols = array['source', 'source_key', 'followup_id', 'matched_call_id', 'created_at'] then
     raise notice 'PASS: phase8_missed_call_sources has exact columns';
   else
     raise exception 'FAIL: phase8_missed_call_sources columns wrong (%)', v_cols;
@@ -720,6 +722,121 @@ begin
     raise notice 'PASS: source row stores created followup_id';
   else
     raise exception 'FAIL: source row followup_id wrong';
+  end if;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 4b. Lost-call ingest blocked contacts, inbound-only match and consumed call
+--     linkage (MD-01, LW-01)
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  v_rows jsonb;
+  v_res jsonb;
+  v_count int;
+begin
+  execute $q$insert into public.contacts (id, phone_e164, do_not_call, blocked)
+    values ('00000000-0000-4000-8000-000000002191', '+919000000875', false, true)$q$;
+  execute $q$insert into public.calls
+      (id, interaction_id, direction, purpose, phone_e164, started_at, ended_at, duration_sec)
+    values
+      ('00000000-0000-4000-8000-000000002192', 'phase8-verify-outbound-2192', 'outbound',
+       'callback', '+919000000876', '2099-06-02T10:00:00Z', '2099-06-02T10:02:00Z', 120),
+      ('00000000-0000-4000-8000-000000002193', 'phase8-verify-inbound-2193', 'inbound',
+       'inbound', '+919000000877', '2099-06-02T10:00:00Z', '2099-06-02T10:02:00Z', 120)$q$;
+
+  -- Blocked contact (do_not_call false): no followup, source row recorded.
+  v_res := public.phase8_lost_call_ingest(
+    'csv_upload',
+    jsonb_build_array(
+      jsonb_build_object(
+        'phone', '+919000000875',
+        'started_at', '2099-06-02T09:00:00Z',
+        'source_key', 'phase8-verify-source-blocked'
+      ),
+      -- Outbound-only call at same phone/time must not satisfy missed inbound matching.
+      jsonb_build_object(
+        'phone', '+919000000876',
+        'started_at', '2099-06-02T10:00:30Z',
+        'source_key', 'phase8-verify-source-outbound-only'
+      ),
+      -- Two source keys in one batch near one inbound call: only the first matches.
+      jsonb_build_object(
+        'phone', '+919000000877',
+        'started_at', '2099-06-02T10:00:30Z',
+        'source_key', 'phase8-verify-source-consume-1'
+      ),
+      jsonb_build_object(
+        'phone', '+919000000877',
+        'started_at', '2099-06-02T10:00:40Z',
+        'source_key', 'phase8-verify-source-consume-2'
+      )
+    )
+  );
+  if (v_res ->> 'ok')::boolean = true
+     and (v_res ->> 'rows_received')::int = 4
+     and (v_res ->> 'matched_existing_calls')::int = 1
+     and (v_res ->> 'missed_calls_created')::int = 2
+     and (v_res ->> 'followups_created')::int = 2
+     and (v_res ->> 'duplicates_skipped')::int = 0
+     and (v_res ->> 'invalid_rows')::int = 0 then
+    raise notice 'PASS: blocked/outbound/one-call matching counts exact';
+  else
+    raise exception 'FAIL: blocked/outbound consume counts wrong (%)', v_res;
+  end if;
+
+  select count(*)::int into v_count
+    from public.phase8_missed_call_sources s
+   where s.source = 'csv_upload'
+     and s.source_key = 'phase8-verify-source-blocked'
+     and s.followup_id is null;
+  if v_count = 1 then
+    raise notice 'PASS: blocked contact (do_not_call false) recorded source row with null followup_id';
+  else
+    raise exception 'FAIL: blocked contact source row wrong (%)', v_count;
+  end if;
+
+  select count(*)::int into v_count
+    from public.followups f
+   where f.phone_e164 = '+919000000875';
+  if v_count = 0 then
+    raise notice 'PASS: blocked contact created no followup';
+  else
+    raise exception 'FAIL: blocked contact received a followup (%)', v_count;
+  end if;
+
+  select count(*)::int into v_count
+    from public.phase8_missed_call_sources s
+   where s.source_key = 'phase8-verify-source-outbound-only'
+     and s.matched_call_id is null
+     and s.followup_id is not null;
+  if v_count = 1 then
+    raise notice 'PASS: outbound call at same phone/time did not suppress missed-call followup';
+  else
+    raise exception 'FAIL: outbound call suppression wrong (%)', v_count;
+  end if;
+
+  select count(*)::int into v_count
+    from public.phase8_missed_call_sources s
+   where s.source_key = 'phase8-verify-source-consume-1'
+     and s.matched_call_id = '00000000-0000-4000-8000-000000002193'
+     and s.followup_id is null;
+  if v_count = 1 then
+    raise notice 'PASS: first source key consumes inbound call via matched_call_id';
+  else
+    raise exception 'FAIL: consumed call linkage wrong (%)', v_count;
+  end if;
+
+  select count(*)::int into v_count
+    from public.phase8_missed_call_sources s
+   where s.source_key = 'phase8-verify-source-consume-2'
+     and s.matched_call_id is null
+     and s.followup_id is not null;
+  if v_count = 1 then
+    raise notice 'PASS: second source key in same batch does not reuse consumed call and creates followup';
+  else
+    raise exception 'FAIL: second source key consume behavior wrong (%)', v_count;
   end if;
 end
 $$;

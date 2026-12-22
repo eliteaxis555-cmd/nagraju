@@ -27,7 +27,8 @@
 -- writable, safe fallback otherwise); ticket alert trigger estimate/complaint
 -- only with number-only body and dedupe; retry exhaustion trigger and
 -- idempotent backfill dedupe; claim job alerts failed/stale/conditional/
--- daily-digest thresholds and per-IST-hour dedupe; claim/finish notification
+-- daily-digest thresholds and per-IST-hour dedupe (including a fresh
+-- bootstrap baseline that emits zero false missed alerts); claim/finish notification
 -- transitions with stale sending reset and skip-locked limit clamp; health
 -- ping; heartbeat cycle delegating to claim job alerts + health ping with
 -- exact counts; static cron.job rows for all 12 schedules plus dynamic digest
@@ -200,6 +201,52 @@ begin
     raise exception 'FAIL: anon/authenticated have job_dispatches privileges';
   else
     raise notice 'PASS: job_dispatches privileges revoked from anon/authenticated';
+  end if;
+
+  if to_regclass('public.phase8_runtime_config') is null then
+    raise exception 'FAIL: phase8_runtime_config table missing';
+  end if;
+  select array_agg(a.attname::text order by a.attnum)
+    into v_col
+    from pg_catalog.pg_attribute a
+   where a.attrelid = 'public.phase8_runtime_config'::regclass
+     and a.attnum > 0
+     and not a.attisdropped;
+  if v_col = 'key,value' then
+    raise notice 'PASS: phase8_runtime_config has key/value columns';
+  else
+    raise exception 'FAIL: phase8_runtime_config columns wrong (%)', v_col;
+  end if;
+  select count(*)::int into v_count
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public'
+     and c.relname = 'phase8_runtime_config'
+     and c.relrowsecurity = true;
+  if v_count = 1 then
+    raise notice 'PASS: phase8_runtime_config RLS enabled';
+  else
+    raise exception 'FAIL: phase8_runtime_config RLS not enabled';
+  end if;
+  select count(*)::int into v_count
+    from pg_policy p
+    join pg_class c on c.oid = p.polrelid
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public'
+     and c.relname = 'phase8_runtime_config';
+  if v_count = 0 then
+    raise notice 'PASS: phase8_runtime_config has no RLS policies';
+  else
+    raise exception 'FAIL: phase8_runtime_config has policies (%)', v_count;
+  end if;
+  if has_table_privilege('anon', 'public.phase8_runtime_config', 'SELECT')
+     or has_table_privilege('authenticated', 'public.phase8_runtime_config', 'SELECT')
+     or has_table_privilege('authenticated', 'public.phase8_runtime_config', 'INSERT')
+     or has_table_privilege('authenticated', 'public.phase8_runtime_config', 'UPDATE')
+     or has_table_privilege('authenticated', 'public.phase8_runtime_config', 'DELETE') then
+    raise exception 'FAIL: runtime config granted to PostgREST roles';
+  else
+    raise notice 'PASS: phase8_runtime_config privileges revoked from anon/authenticated';
   end if;
 
   select count(*)::int into v_count
@@ -1113,6 +1160,29 @@ begin
         negative_grace = null
     where id = 1$q$;
   perform pg_catalog.set_config('app.vobiz_cdr_enabled', 'off', true);
+
+  -- Bootstrap baseline check: a fresh baseline with no runs emits zero
+  -- false job_missed alerts before the first threshold/schedule window.
+  execute $q$update public.settings
+    set phase8_jobs_baseline_at = $1,
+        phase8_digest_baseline_at = $1
+    where id = 1$q$
+    using v_now;
+  v_claim := public.phase8_claim_job_alerts(v_now);
+  if v_claim is null
+     or (v_claim ->> 'ok')::boolean is not true
+     or (v_claim ->> 'failed_alerts')::int <> 0
+     or (v_claim ->> 'missed_alerts')::int <> 0
+     or (v_claim ->> 'alerts_created')::int <> 0 then
+    raise exception 'FAIL: fresh bootstrap baseline emitted false alerts (%)', v_claim;
+  end if;
+  raise notice 'PASS: fresh heartbeat baseline emits zero false job_missed alerts before threshold';
+
+  execute $q$update public.settings
+    set phase8_jobs_baseline_at = $1 - interval '30 days',
+        phase8_digest_baseline_at = $1 - interval '30 days'
+    where id = 1$q$
+    using v_now;
 
   -- Failed unalerted recent wallet-guard run + old always-on runs.
   execute $q$insert into public.job_runs (job, started_at, ok, detail) values

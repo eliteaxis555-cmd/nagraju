@@ -17,6 +17,16 @@
 --        job_runs.alerted_at timestamptz +
 --          job_runs_job_started_idx on (job, started_at desc)
 --        webhook_events.exhausted_alerted_at timestamptz
+--        settings.phase8_jobs_baseline_at timestamptz not null default now()
+--          and settings.phase8_digest_baseline_at timestamptz null, so missed
+--          detection never alerts on a fresh database before the first
+--          threshold window after deployment/digest enablement has elapsed
+--        public.phase8_runtime_config (key text primary key, value text not
+--          null) with RLS enabled and all privileges revoked from public/anon/
+--          authenticated (service_role read only; operator writes durable
+--          non-secret config as postgres) - stores phase8_functions_base_url
+--          and vobiz_cdr_enabled because hosted postgres cannot ALTER
+--          DATABASE/ROLE SET app.* custom GUCs
 --        job_dispatches (id bigserial, request_id bigint unique, job text,
 --          path text, timeout_ms int, dispatched_at timestamptz, synced_at
 --          timestamptz, response_status int, ok boolean, detail jsonb) with
@@ -36,10 +46,12 @@
 --        phase8_cron_secret() - reads newest vault.decrypted_secrets row named
 --          phase8_cron_secret; returns null when Vault/secret is absent
 --        phase8_dispatch_job(p_job, p_path, p_timeout_ms) - validates job/path,
---          no-ops when Vault secret or app.phase8_functions_base_url is blank,
---          syncs first, skips when a prior dispatch for the job is still
---          unsynced (overlap guard), respects the guard, normalizes a base
---          URL trailing /functions/v1 back to the origin, clamps timeout
+--          no-ops when Vault secret or phase8_functions_base_url config is
+--          blank, syncs first, skips when a prior dispatch for the job is still
+--          unsynced (overlap guard), respects the guard, reads the base URL
+--          from public.phase8_runtime_config (session app.* setting accepted
+--          only as legacy fallback), normalizes a trailing /functions/v1 back
+--          to the origin, clamps timeout
 --          1000-120000 ms (under the 150s Edge wall clock), posts `{}` to
 --          base origin + path via net.http_post with runtime x-cron-secret
 --          (decrypted from Vault, never stored in cron commands/tables) and
@@ -153,6 +165,12 @@ create unique index if not exists notifications_dedupe_key_unique
   on public.notifications (dedupe_key)
   where dedupe_key is not null;
 
+alter table public.settings
+  add column if not exists phase8_jobs_baseline_at timestamptz
+  not null default pg_catalog.now();
+alter table public.settings
+  add column if not exists phase8_digest_baseline_at timestamptz;
+
 alter table public.job_runs add column if not exists alerted_at timestamptz;
 
 create index if not exists job_runs_job_started_idx
@@ -160,6 +178,18 @@ create index if not exists job_runs_job_started_idx
 
 alter table public.webhook_events
   add column if not exists exhausted_alerted_at timestamptz;
+
+-- Durable runtime config table for non-secret operator settings that hosted
+-- postgres can write without ALTER DATABASE/ROLE SET privileges.
+create table if not exists public.phase8_runtime_config (
+  key text primary key,
+  value text not null
+);
+
+alter table public.phase8_runtime_config enable row level security;
+
+revoke all on table public.phase8_runtime_config from public, anon, authenticated;
+grant select on table public.phase8_runtime_config to service_role;
 
 -- Internal dispatch ledger: service-role-only; RLS enabled with no policies
 -- and no privileges for public/anon/authenticated.
@@ -227,9 +257,16 @@ begin
   end if;
 
   if v_job = 'lost-call-check' then
-    v_vobiz := lower(btrim(coalesce(
-      pg_catalog.current_setting('app.vobiz_cdr_enabled', true), ''
-    )));
+    v_vobiz := null;
+    select lower(btrim(coalesce(rc.value, '')))
+      into v_vobiz
+      from public.phase8_runtime_config rc
+     where rc.key = 'vobiz_cdr_enabled';
+    if v_vobiz is null or v_vobiz = '' then
+      v_vobiz := lower(btrim(coalesce(
+        pg_catalog.current_setting('app.vobiz_cdr_enabled', true), ''
+      )));
+    end if;
     return v_vobiz in ('on', 'true', '1');
   end if;
 
@@ -617,9 +654,16 @@ begin
   v_timeout := least(greatest(coalesce(p_timeout_ms, 5000), 1000), 120000);
 
   v_secret := nullif(btrim(coalesce(public.phase8_cron_secret(), '')), '');
-  v_base := nullif(btrim(coalesce(
-    pg_catalog.current_setting('app.phase8_functions_base_url', true), ''
-  )), '');
+  v_base := null;
+  select nullif(btrim(coalesce(rc.value, '')), '')
+    into v_base
+    from public.phase8_runtime_config rc
+   where rc.key = 'phase8_functions_base_url';
+  if v_base is null then
+    v_base := nullif(btrim(coalesce(
+      pg_catalog.current_setting('app.phase8_functions_base_url', true), ''
+    )), '');
+  end if;
 
   if v_secret is null or v_base is null then
     return null;
@@ -705,6 +749,11 @@ begin
         v_expr,
         $cmd$select public.phase8_dispatch_job('daily-digest', '/functions/v1/daily-digest', 20000)$cmd$
       );
+      -- Rebase the digest bootstrap baseline whenever enabled/time changes so
+      -- missed detection waits for the first scheduled window.
+      update public.settings s
+         set phase8_digest_baseline_at = pg_catalog.now()
+       where s.id = new.id;
       return new;
     end if;
   end if;
@@ -944,6 +993,8 @@ declare
   v_scheduled_today timestamptz;
   v_deadline timestamptz;
   v_missed boolean;
+  v_baseline timestamptz;
+  v_digest_baseline timestamptz;
   v_always_jobs text[] := array[
     'keep-warm', 'reconcile', 'wallet-guard', 'capacity-watch',
     'heartbeat', 'daily-maintenance', 'weekly-export'
@@ -966,6 +1017,15 @@ begin
     (v_now at time zone 'Asia/Kolkata'),
     'YYYYMMDDHH24'
   );
+
+  -- Bootstrap baselines: a job with no runs at all is only overdue after one
+  -- full threshold (or digest schedule window) since deployment/enablement.
+  select s.phase8_jobs_baseline_at, s.phase8_digest_baseline_at
+    into v_baseline, v_digest_baseline
+    from public.settings s
+   where s.id = 1;
+  v_baseline := least(coalesce(v_baseline, v_now), v_now);
+  v_digest_baseline := coalesce(v_digest_baseline, v_baseline, v_now);
 
   -- Failed job runs (unalerted, ok=false) -> job_failed notifications.
   for v_run in
@@ -1025,7 +1085,13 @@ begin
        and r.started_at is not null
        and r.started_at <= v_now;
 
-    if v_latest is null or v_latest < v_now - v_threshold then
+    if v_latest is null then
+      v_missed := v_now > v_baseline + v_threshold;
+    else
+      v_missed := v_latest < v_now - v_threshold;
+    end if;
+
+    if v_missed then
       v_label := case v_job
         when 'keep-warm' then 'Keep-warm check'
         when 'reconcile' then 'Call sync'
@@ -1065,7 +1131,13 @@ begin
          and r.started_at is not null
          and r.started_at <= v_now;
 
-      if v_latest is null or v_latest < v_now - v_threshold then
+      if v_latest is null then
+        v_missed := v_now > v_baseline + v_threshold;
+      else
+        v_missed := v_latest < v_now - v_threshold;
+      end if;
+
+      if v_missed then
         v_label := case v_job
           when 'dispatch-due' then 'Due callback calling'
           when 'retry-events' then 'Retry failed call results'
@@ -1110,9 +1182,13 @@ begin
       (v_today_ist::timestamp + v_digest_time) at time zone 'Asia/Kolkata';
     v_deadline := v_scheduled_today + interval '2 hours';
 
-    v_missed := v_latest is null
-             or v_latest < v_now - interval '26 hours'
-             or (v_now >= v_deadline and v_latest < v_scheduled_today);
+    if v_latest is null then
+      v_missed := (v_deadline > v_digest_baseline and v_now >= v_deadline)
+               or v_now > v_digest_baseline + interval '26 hours';
+    else
+      v_missed := v_latest < v_now - interval '26 hours'
+               or (v_now >= v_deadline and v_latest < v_scheduled_today);
+    end if;
 
     if v_missed then
       insert into public.notifications (kind, ref_id, body, sent, dedupe_key)

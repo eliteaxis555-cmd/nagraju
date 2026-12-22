@@ -236,6 +236,21 @@ test('MD-04: cron timeouts, batch bounds and overlap guard match handler worst c
   assert.ok(runbook.includes('base origin + `/functions/v1/<function-name>`'));
 });
 
+test('MD-05: fresh heartbeat baseline avoids false missed alerts and digest time seconds normalize', () => {
+  const m018 = stripSqlComments(read('supabase/migrations/018_phase8_jobs_alerts.sql'));
+  const verification = read('supabase/tests/phase8_jobs_verification.sql');
+  assert.ok(m018.includes('phase8_jobs_baseline_at timestamptz'));
+  assert.ok(m018.includes('phase8_digest_baseline_at timestamptz'));
+  const claim = m018.slice(
+    m018.indexOf('create or replace function public.phase8_claim_job_alerts('),
+    m018.indexOf('revoke all on function public.phase8_claim_job_alerts('),
+  );
+  assert.ok(claim.includes('v_baseline := least(coalesce(v_baseline, v_now), v_now)'));
+  assert.ok(claim.includes('v_now > v_baseline + v_threshold'));
+  assert.ok(claim.includes('v_deadline > v_digest_baseline and v_now >= v_deadline'));
+  assert.ok(verification.includes('fresh heartbeat baseline emits zero false job_missed alerts before threshold'));
+});
+
 test('MD-03: digest not_configured is surfaced from safe detail and never shown OK', () => {
   const m018 = stripSqlComments(read('supabase/migrations/018_phase8_jobs_alerts.sql'));
   const detail = m018.slice(
@@ -253,20 +268,21 @@ test('MD-03: digest not_configured is surfaced from safe detail and never shown 
   assert.ok(safety.includes("detailKeys: Object.freeze(['delivery_status', 'sent'])"));
 });
 
-test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functions/v1 suffix', () => {
+test('CR-02: runbook base URL uses runtime config origin-only and dispatch normalizes /functions/v1', () => {
   const runbook = read('docs/runbook-phase8.md');
   const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');
 
   assert.match(
     runbook,
-    /app\.phase8_functions_base_url\s*=\s*'https:\/\/<test-project-ref>\.supabase\.co'/,
-    'runbook sets app.phase8_functions_base_url to the project origin only',
+    /values \('phase8_functions_base_url', 'https:\/\/<test-project-ref>\.supabase\.co'\)/,
+    'runbook sets phase8_functions_base_url runtime config to the project origin only',
   );
   assert.doesNotMatch(
     runbook,
-    /app\.phase8_functions_base_url\s*=\s*'[^']*\/functions\/v1'/,
+    /'phase8_functions_base_url',\s*'[^']*\/functions\/v1'/,
     'runbook must not set the base URL with /functions/v1',
   );
+  assert.match(runbook, /insert into public\.phase8_runtime_config \(key, value\)/i);
   assert.ok(
     runbook.includes('origin') &&
       runbook.includes('the dispatcher appends `/functions/v1/<job>`'),
@@ -276,16 +292,41 @@ test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functi
     runbook.includes('https://<project-ref>.supabase.co/functions/v1/<function-name>'),
     'runbook keeps the full function URL example',
   );
+  assert.ok(runbook.includes('public.phase8_runtime_config'));
+  assert.ok(runbook.includes('permission denied 42501'));
+  assert.ok(runbook.includes("set_config('app.phase8_functions_base_url'"));
+  assert.doesNotMatch(runbook, /^\s*alter database postgres set app\./im);
+
+  assert.match(
+    m018,
+    /create table if not exists public\.phase8_runtime_config \(\s*key text primary key,\s*value text not null\s*\);/i,
+    'migration 018 creates durable runtime config table',
+  );
+  assert.match(
+    m018,
+    /alter table public\.phase8_runtime_config enable row level security;/i,
+  );
+  assert.match(
+    m018,
+    /revoke all on table public\.phase8_runtime_config from public, anon, authenticated;/i,
+  );
+  assert.ok(
+    !/create\s+policy[^;]*phase8_runtime_config/i.test(m018),
+    'runtime config has no public/anon/authenticated RLS policy',
+  );
 
   const dispatch = m018.slice(
     m018.indexOf('create or replace function public.phase8_dispatch_job('),
     m018.indexOf('revoke all on function public.phase8_dispatch_job('),
   );
+  assert.ok(dispatch.includes('from public.phase8_runtime_config rc'));
+  assert.ok(dispatch.includes("rc.key = 'phase8_functions_base_url'"));
+  assert.ok(dispatch.includes("current_setting('app.phase8_functions_base_url', true)"));
   assert.ok(dispatch.includes("v_base like '%/functions/v1'"));
-  assert.ok(dispatch.includes('pg_catalog.rtrim(v_base, \'/\')'));
+  assert.ok(dispatch.includes("pg_catalog.rtrim(v_base, '/')"));
   assert.ok(dispatch.includes('v_url := v_base || v_path;'));
   assert.ok(!dispatch.includes("rtrim(v_base, '/') || v_path"));
-      assert.ok(
+  assert.ok(
     dispatch.includes("v_base !~* '^https?://'"),
     'dispatch rejects a non-http base URL instead of posting a bad URL',
   );

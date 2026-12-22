@@ -231,6 +231,23 @@ test('2. migration 018 adds notifications/job_runs/webhook_events/job_dispatches
     cleaned,
     /alter table public\.webhook_events\s+add column if not exists exhausted_alerted_at timestamptz;/i,
   );
+  assert.ok(
+    cleaned.includes('create table if not exists public.phase8_runtime_config'),
+    'runtime config table exists',
+  );
+  assert.ok(
+    /alter table public\.phase8_runtime_config enable row level security;/i.test(cleaned),
+    'runtime config RLS enabled',
+  );
+  assert.ok(
+    /revoke all on table public\.phase8_runtime_config from public, anon, authenticated;/i.test(cleaned),
+    'runtime config privileges revoked from PostgREST roles',
+  );
+  assert.ok(
+    !/create\s+policy[^;]*phase8_runtime_config/i.test(cleaned),
+    'runtime config has no public/anon/authenticated policy',
+  );
+
   const tableBlock = cleaned.slice(
     cleaned.indexOf('create table if not exists public.job_dispatches'),
     cleaned.indexOf('alter table public.job_dispatches enable row level security'),
@@ -333,6 +350,8 @@ test('4. phase8_job_guard SQL covers exact job conditions and safe detail allowl
   assert.ok(guard.includes('tries') && guard.includes('< 5'));
   assert.ok(guard.includes("state = 'received'"));
   assert.ok(guard.includes("interval '120 seconds'"));
+  assert.ok(guard.includes("public.phase8_runtime_config rc"));
+  assert.ok(guard.includes("rc.key = 'vobiz_cdr_enabled'"));
   assert.ok(guard.includes("current_setting('app.vobiz_cdr_enabled', true)"));
   assert.ok(guard.includes("'on'") && guard.includes("'true'") && guard.includes("'1'"));
   assert.ok(guard.includes('jsonb_typeof(s.sla_hours)') && guard.includes('jsonb_each'));
@@ -445,6 +464,8 @@ test('6. Vault helper, dispatch clamp/order, sync mapping, triggers, claims and 
 
   const dispatch = fnBlock('phase8_dispatch_job');
   assert.ok(dispatch.includes("current_setting('app.phase8_functions_base_url', true)"));
+  assert.ok(dispatch.includes('from public.phase8_runtime_config rc'));
+  assert.ok(dispatch.includes("rc.key = 'phase8_functions_base_url'"));
   assert.ok(dispatch.includes('public.phase8_cron_secret()'));
   assert.ok(dispatch.includes('least(greatest(coalesce(p_timeout_ms, 5000), 1000), 120000)'));
   assert.ok(dispatch.includes('if v_secret is null or v_base is null then'));
@@ -528,6 +549,16 @@ test('6. Vault helper, dispatch clamp/order, sync mapping, triggers, claims and 
   }
   assert.ok(claim.includes("'Asia/Kolkata'"));
   assert.ok(claim.includes("'YYYYMMDDHH24'"));
+  assert.ok(claim.includes('v_baseline := least(coalesce(v_baseline, v_now), v_now)'));
+  assert.ok(claim.includes("s.phase8_jobs_baseline_at, s.phase8_digest_baseline_at"));
+  assert.ok(claim.includes('v_now > v_baseline + v_threshold'));
+  assert.ok(claim.includes('v_deadline > v_digest_baseline and v_now >= v_deadline'));
+  assert.ok(claim.includes('v_now > v_digest_baseline + interval \'26 hours\''));
+  assert.ok(cleaned.includes('phase8_jobs_baseline_at timestamptz'));
+  assert.ok(cleaned.includes('phase8_digest_baseline_at timestamptz'));
+  assert.ok(fnBlock('phase8_sync_digest_schedule').includes('set phase8_digest_baseline_at = pg_catalog.now()'));
+  assert.ok(verification.includes('fresh bootstrap baseline emitted false alerts'));
+  assert.ok(verification.includes('fresh heartbeat baseline emits zero false job_missed alerts before threshold'));
   assert.ok(claim.includes("'job_failed'"));
   assert.ok(claim.includes("'job_missed:' || v_job || ':' || v_hour_key"));
   assert.ok(claim.includes("'Scheduled job failed: ' || v_label"));
@@ -591,7 +622,7 @@ test('7. verification SQL is rollback-only, NOT A MIGRATION, synthetic and cover
     'phase8_claim_notifications', 'phase8_finish_notification',
     'ticket_estimate_request', 'ticket_complaint', 'retry_exhausted',
     'job_failed', 'job_missed', 'cron.job', '30 21 * * *', '30 20 * * 6',
-    '2026-12-21T04:10:00+00', 'Vault secret', 'PASS',
+    '2026-12-21T04:10:00+00', 'Vault secret', 'PASS', 'phase8_runtime_config',
   ]) {
     assert.ok(verification.includes(token), `verification SQL covers ${token}`);
   }

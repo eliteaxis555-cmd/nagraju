@@ -243,11 +243,11 @@ test('1. runbook has title, who-does-what/secrets/scope banners, routes, functio
     '`CRON_SECRET` is stored encrypted in Supabase Vault under secret name **`phase8_cron_secret`** and mirrored in Edge secret **`CRON_SECRET`**',
     'decrypted only at runtime by the `SECURITY DEFINER` dispatch helper for the `x-cron-secret` header',
     '**never in `cron.job` commands, migrations, tables, repo, logs or plaintext database secret settings**',
-    '**`app.phase8_functions_base_url`**',
-    '**`app.vobiz_cdr_enabled`**',
+    '**`phase8_functions_base_url`**',
+    '**`vobiz_cdr_enabled`**',
     'operator-set placeholder values only',
     '**Dual-store rotation:**',
-    'The dispatcher **no-ops** when the Vault secret or `app.phase8_functions_base_url` is blank',
+    'The dispatcher **no-ops** when the Vault secret or `phase8_functions_base_url` is blank',
     'external monitor, Resend domain/sender verification, Vobiz CDR access and Sarvam analytics/recordings are **real provider results and operator facts, never fabricated**',
     'Phase 2 Vobiz/telephony and Phase 4 Sarvam console blockers remain tracked',
     'Vercel Hobby is the user-accepted licence-risk deviation **AR-2/OPS-06**',
@@ -350,6 +350,9 @@ test('2. runbook Steps 0-2 cover prerequisites, 017-023 paste order, seven verif
     'never record or print it',
     '`app.phase8_functions_base_url`',
     '`app.vobiz_cdr_enabled`',
+    'public.phase8_runtime_config',
+    '`phase8_functions_base_url`',
+    '`vobiz_cdr_enabled`',
     'Dual-store rotation',
     'no-ops',
     '--no-verify-jwt',
@@ -392,8 +395,11 @@ test('2. runbook Steps 0-2 cover prerequisites, 017-023 paste order, seven verif
   }
   assert.match(runbook, /existing `keep-warm`, `dispatch-due` and `retry-events` Edge entries remain \*\*unchanged\*\*/i, 'existing three entries unchanged rule');
   assert.match(runbook, /deploy log|Deploy all 21 new functions with Supabase JWT verification disabled/i, '21 deploy count rule');
-  assert.match(runbook, /alter database postgres set app\.phase8_functions_base_url/i, 'non-secret DB setting placeholder rule');
-  assert.match(runbook, /alter database postgres set app\.vobiz_cdr_enabled/i, 'vobiz non-secret DB setting placeholder rule');
+  assert.match(runbook, /insert into public\.phase8_runtime_config \(key, value\)/i, 'non-secret runtime config table write rule');
+  assert.match(runbook, /values \('phase8_functions_base_url', 'https:\/\/<test-project-ref>\.supabase\.co'\)/i, 'runtime config base URL origin row rule');
+  assert.match(runbook, /values \('vobiz_cdr_enabled', 'off'\)/i, 'vobiz runtime config placeholder row rule');
+  assert.doesNotMatch(runbook, /^\s*alter database postgres set app\./im, 'runbook must not instruct ALTER DATABASE app.* on hosted Supabase');
+  assert.match(runbook, /permission denied 42501/i, 'runbook documents hosted ALTER DATABASE permission failure');
 });
 
 test('3. runbook Step 3 covers zero new packages, four pins, local build/sweep, env rule, forbidden literals and honest BLOCKED handling', () => {

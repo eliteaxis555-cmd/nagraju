@@ -36,8 +36,11 @@
 --          phase8_cron_secret; returns null when Vault/secret is absent
 --        phase8_dispatch_job(p_job, p_path, p_timeout_ms) - validates job/path,
 --          no-ops when Vault secret or app.phase8_functions_base_url is blank,
---          syncs first, respects the guard, clamps timeout 1000-30000 ms, posts
---          `{}` to base URL + path via net.http_post with runtime x-cron-secret
+--          syncs first, skips when a prior dispatch for the job is still
+--          unsynced (overlap guard), respects the guard, normalizes a base
+--          URL trailing /functions/v1 back to the origin, clamps timeout
+--          1000-120000 ms (under the 150s Edge wall clock), posts `{}` to
+--          base origin + path via net.http_post with runtime x-cron-secret
 --          (decrypted from Vault, never stored in cron commands/tables) and
 --          records job_dispatches.request_id
 --        phase8_sync_job_dispatches() - reads unsynced dispatches joined to
@@ -461,7 +464,6 @@ declare
   v_timed_out boolean;
   v_ok boolean;
   v_detail jsonb;
-  v_content text;
   v_parsed jsonb;
   v_now timestamptz := pg_catalog.now();
   v_synced int := 0;
@@ -594,7 +596,7 @@ begin
     raise exception 'invalid_path' using errcode = '22023';
   end if;
 
-  v_timeout := least(greatest(coalesce(p_timeout_ms, 5000), 1000), 30000);
+  v_timeout := least(greatest(coalesce(p_timeout_ms, 5000), 1000), 120000);
 
   v_secret := nullif(btrim(coalesce(public.phase8_cron_secret(), '')), '');
   v_base := nullif(btrim(coalesce(
@@ -605,13 +607,36 @@ begin
     return null;
   end if;
 
+  -- Accept a base URL that mistakenly includes /functions/v1 and normalize to
+  -- the origin so the path is never double-prefixed. Reject non-http bases.
+  v_base := pg_catalog.rtrim(v_base, '/');
+  if v_base like '%/functions/v1' then
+    v_base := pg_catalog.left(v_base, length(v_base) - 13);
+  end if;
+  v_base := pg_catalog.rtrim(v_base, '/');
+  if v_base = '' or v_base !~* '^https?://' then
+    return null;
+  end if;
+
   perform public.phase8_sync_job_dispatches();
 
   if public.phase8_job_guard(v_job) is not true then
     return null;
   end if;
 
-  v_url := pg_catalog.rtrim(v_base, '/') || v_path;
+  -- Overlap guard: do not launch a second run while an earlier dispatch of
+  -- the same job has no synced response yet (bounded by timeout + 60s grace
+  -- in phase8_sync_job_dispatches, both under the 150s Edge wall clock).
+  if exists (
+    select 1
+      from public.job_dispatches d
+     where d.job = v_job
+       and d.synced_at is null
+  ) then
+    return null;
+  end if;
+
+  v_url := v_base || v_path;
   v_headers := jsonb_build_object(
     'Content-Type', 'application/json',
     'x-cron-secret', v_secret
@@ -712,13 +737,13 @@ select cron.schedule(
 select cron.schedule(
   'phase8-reconcile',
   '*/15 * * * *',
-  $$select public.phase8_dispatch_job('reconcile', '/functions/v1/reconcile', 20000)$$
+  $$select public.phase8_dispatch_job('reconcile', '/functions/v1/reconcile', 60000)$$
 );
 
 select cron.schedule(
   'phase8-lost-call-check',
   '0 * * * *',
-  $$select public.phase8_dispatch_job('lost-call-check', '/functions/v1/lost-call-check', 20000)$$
+  $$select public.phase8_dispatch_job('lost-call-check', '/functions/v1/lost-call-check', 30000)$$
 );
 
 select cron.schedule(
@@ -742,19 +767,19 @@ select cron.schedule(
 select cron.schedule(
   'phase8-audio-archive',
   '*/5 * * * *',
-  $$select public.phase8_dispatch_job('audio-archive', '/functions/v1/audio-archive', 20000)$$
+  $$select public.phase8_dispatch_job('audio-archive', '/functions/v1/audio-archive', 60000)$$
 );
 
 select cron.schedule(
   'phase8-daily-maintenance',
   '30 21 * * *',
-  $$select public.phase8_dispatch_job('daily-maintenance', '/functions/v1/daily-maintenance', 30000)$$
+  $$select public.phase8_dispatch_job('daily-maintenance', '/functions/v1/daily-maintenance', 90000)$$
 );
 
 select cron.schedule(
   'phase8-weekly-export',
   '30 20 * * 6',
-  $$select public.phase8_dispatch_job('weekly-export', '/functions/v1/weekly-export', 30000)$$
+  $$select public.phase8_dispatch_job('weekly-export', '/functions/v1/weekly-export', 90000)$$
 );
 
 select cron.schedule(

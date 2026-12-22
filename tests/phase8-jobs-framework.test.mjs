@@ -383,14 +383,14 @@ test('5. all 12 static cron.schedule upserts plus dynamic digest trigger are exa
     ['phase8-keep-warm', '*/5 * * * *', 'keep-warm', '/functions/v1/keep-warm', 5000],
     ['phase8-dispatch-due', '* * * * *', 'dispatch-due', '/functions/v1/dispatch-due', 10000],
     ['phase8-retry-events', '*/5 * * * *', 'retry-events', '/functions/v1/retry-events', 10000],
-    ['phase8-reconcile', '*/15 * * * *', 'reconcile', '/functions/v1/reconcile', 20000],
-    ['phase8-lost-call-check', '0 * * * *', 'lost-call-check', '/functions/v1/lost-call-check', 20000],
+    ['phase8-reconcile', '*/15 * * * *', 'reconcile', '/functions/v1/reconcile', 60000],
+    ['phase8-lost-call-check', '0 * * * *', 'lost-call-check', '/functions/v1/lost-call-check', 30000],
     ['phase8-ticket-sla', '*/5 * * * *', 'ticket-sla', '/functions/v1/ticket-sla', 5000],
     ['phase8-wallet-guard', '*/5 * * * *', 'wallet-guard', '/functions/v1/wallet-guard', 5000],
     ['phase8-capacity-watch', '*/15 * * * *', 'capacity-watch', '/functions/v1/capacity-watch', 5000],
-    ['phase8-audio-archive', '*/5 * * * *', 'audio-archive', '/functions/v1/audio-archive', 20000],
-    ['phase8-daily-maintenance', '30 21 * * *', 'daily-maintenance', '/functions/v1/daily-maintenance', 30000],
-    ['phase8-weekly-export', '30 20 * * 6', 'weekly-export', '/functions/v1/weekly-export', 30000],
+    ['phase8-audio-archive', '*/5 * * * *', 'audio-archive', '/functions/v1/audio-archive', 60000],
+    ['phase8-daily-maintenance', '30 21 * * *', 'daily-maintenance', '/functions/v1/daily-maintenance', 90000],
+    ['phase8-weekly-export', '30 20 * * 6', 'weekly-export', '/functions/v1/weekly-export', 90000],
     ['phase8-heartbeat', '0 * * * *', 'heartbeat', '/functions/v1/heartbeat', 10000],
   ];
   const parsed = staticMatches.map((m) => [m[1], m[2], m[3], m[4], Number(m[5])]);
@@ -398,7 +398,7 @@ test('5. all 12 static cron.schedule upserts plus dynamic digest trigger are exa
   assert.ok(!staticMatches.some((m) => m[1] === 'phase8-daily-digest'));
   for (const match of staticMatches) {
     const timeout = Number(match[5]);
-    assert.ok(timeout >= 5000 && timeout <= 30000, 'explicit timeout 5-30s');
+    assert.ok(timeout >= 5000 && timeout <= 120000, 'explicit timeout 5-120s under the 150s wall clock');
     assert.ok(match[4] === `/functions/v1/${match[3]}`);
   }
   assert.equal((cleaned.match(/cron\.schedule\s*\(/g) ?? []).length, 13);
@@ -443,13 +443,19 @@ test('6. Vault helper, dispatch clamp/order, sync mapping, triggers, claims and 
   const dispatch = fnBlock('phase8_dispatch_job');
   assert.ok(dispatch.includes("current_setting('app.phase8_functions_base_url', true)"));
   assert.ok(dispatch.includes('public.phase8_cron_secret()'));
-  assert.ok(dispatch.includes('least(greatest(coalesce(p_timeout_ms, 5000), 1000), 30000)'));
+  assert.ok(dispatch.includes('least(greatest(coalesce(p_timeout_ms, 5000), 1000), 120000)'));
   assert.ok(dispatch.includes('if v_secret is null or v_base is null then'));
   assert.ok(dispatch.includes('return null;'));
+  assert.ok(dispatch.includes("v_base like '%/functions/v1'"), 'normalizes trailing /functions/v1');
+  assert.ok(dispatch.includes("length(v_base) - 13"), 'strips the 13-char /functions/v1 suffix');
+  assert.ok(dispatch.includes("v_base !~* '^https?://'"), 'rejects non-http base');
+  assert.ok(dispatch.includes('from public.job_dispatches d'));
+  assert.ok(dispatch.includes('d.synced_at is null'), 'overlap guard checks unsynced prior dispatch');
   const idxSync = dispatch.indexOf('public.phase8_sync_job_dispatches()');
   const idxGuard = dispatch.indexOf('public.phase8_job_guard(v_job)');
+  const idxOverlap = dispatch.indexOf('d.synced_at is null');
   const idxPost = dispatch.indexOf('net.http_post(');
-  assert.ok(idxSync > 0 && idxGuard > idxSync && idxPost > idxGuard, 'sync before guard before http_post');
+  assert.ok(idxSync > 0 && idxGuard > idxSync && idxOverlap > idxGuard && idxPost > idxOverlap, 'sync before guard before overlap before http_post');
   assert.ok(dispatch.includes("'x-cron-secret', v_secret"));
   assert.ok(dispatch.includes("'Content-Type', 'application/json'"));
   assert.ok(dispatch.includes("'{}'::jsonb"));

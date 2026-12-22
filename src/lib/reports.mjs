@@ -910,9 +910,6 @@ export function mapBackupError(code) {
   if (normalised === 'not_configured') {
     return 'Backup storage is not configured.';
   }
-  if (normalised === 'email_not_configured') {
-    return 'The backup was not created because the email sender is not configured.';
-  }
   return 'We couldn’t save that. Check your connection and try again. If it keeps happening, call support.';
 }
 

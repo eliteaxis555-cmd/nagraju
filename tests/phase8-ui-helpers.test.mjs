@@ -1500,7 +1500,8 @@ test('lostCallImportResultCopy, manual export body, price-list gate and safe err
   assert.equal(mapBackupError('not_configured'), 'Backup storage is not configured.');
   assert.equal(
     mapBackupError('email_not_configured'),
-    'The backup was not created because the email sender is not configured.',
+    'We couldn’t save that. Check your connection and try again. If it keeps happening, call support.',
+    'dead email_not_configured mapper removed; handler reports email_copy status inside ok:true',
   );
   assert.equal(
     mapBackupError('internal_error'),

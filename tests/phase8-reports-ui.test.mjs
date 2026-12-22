@@ -874,13 +874,16 @@ test('lost-call fallback upload, audio, retention and weekly/manual backup cards
     'Storage copy:',
     'Off-project email copy:',
     'mapBackupError(code)',
-    'email_not_configured',
     '10000',
     'showToast',
     'TOAST_MS',
   ]) {
     assert.ok(text.includes(phrase) || page.includes(phrase), `backup copy missing: ${phrase}`);
   }
+  assert.ok(
+    !page.includes('email_not_configured'),
+    'dead email_not_configured response branch removed from reports page',
+  );
   assert.ok(page.includes('exportSummary('));
   assert.ok(page.includes('exportInfo.emailWarning'));
   assert.ok(page.includes('TOAST_MS = 6000'));

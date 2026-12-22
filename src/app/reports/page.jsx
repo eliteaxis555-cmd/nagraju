@@ -1390,21 +1390,8 @@ export default function ReportsPage() {
           result && result.data && typeof result.data.error === 'string'
             ? result.data.error
             : '';
-        if (
-          code === 'email_not_configured' &&
-          result &&
-          result.data &&
-          result.data.storage_copy === 'created'
-        ) {
-          setBackupResult(buildManualBackupResult(result.data));
-          setBackupError('');
-          setBackupDialogOpen(false);
-          showToast('Manual backup created.');
-          await loadSafetyNet();
-        } else {
-          setBackupError(mapBackupError(code));
-          setBackupDialogOpen(false);
-        }
+        setBackupError(mapBackupError(code));
+        setBackupDialogOpen(false);
       }
     } catch {
       if (mountedRef.current) {

@@ -236,6 +236,17 @@ test('MD-04: cron timeouts, batch bounds and overlap guard match handler worst c
   assert.ok(runbook.includes('base origin + `/functions/v1/<function-name>`'));
 });
 
+test('LW-04: reports page and helper have no dead email_not_configured branch', () => {
+  const page = read('src/app/reports/page.jsx');
+  const reports = read('src/lib/reports.mjs');
+  const handler = read('supabase/functions/_shared/backup-export-handler.ts');
+  assert.ok(!page.includes('email_not_configured'));
+  assert.ok(!reports.includes('email_not_configured'));
+  assert.ok(!page.includes("code === 'email_not_configured'"));
+  assert.ok(handler.includes('email_copy'));
+  assert.ok(page.includes('buildManualBackupResult(result.data)'));
+});
+
 test('LW-03: backup list failure reports unknown copies and upload paths use millisecond precision', () => {
   const core = read('supabase/functions/_shared/backup-export-core.ts');
   const handler = read('supabase/functions/_shared/backup-export-handler.ts');

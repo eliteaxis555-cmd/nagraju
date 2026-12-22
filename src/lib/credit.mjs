@@ -417,12 +417,12 @@ export function walletAlertState(summary, settings) {
 
   let graceLine = 'No negative grace limit is set; alerts repeat while the balance is zero or negative.';
   if (negativeGrace !== null) {
-    graceLine = `Negative grace allows the balance to go down to ${formatRupees(-1 * negativeGrace)}; alerts repeat.`;
+    graceLine = `Negative grace allows the balance to go down to ${formatRupees(-1 * negativeGrace)}; incoming calls pause automatically at that limit.`;
     if (reached) {
-      graceLine += ' The balance has reached the negative grace limit. Calls still continue.';
+      graceLine += ' The balance has reached the negative grace limit. Incoming calls are paused until credits are added.';
     }
   }
-  const zeroCopy = `Balance is at or below zero. Calls continue. ${graceLine}`;
+  const zeroCopy = `Balance is at or below zero. Calls continue until the negative grace limit is reached. ${graceLine}`;
   const unsetAdminCopy =
     'No low-credit level is set. Set one in Settings to turn on low-credit alerts.';
   const quietCopy = 'No credit alert at current settings.';

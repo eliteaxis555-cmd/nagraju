@@ -47,53 +47,40 @@ export default function LoginPage() {
         ? 'Sign-in failed. Check your email and password.'
         : null;
 
-  const waveHeights = [
-    6, 10, 7, 14, 18, 10, 9, 17, 27, 32, 20, 14, 20, 36, 47,
-    29, 18, 34, 45, 22, 12, 19, 33, 25, 12, 19, 30, 44, 52,
-    35, 22, 14, 25, 37, 26, 15, 23, 14, 10, 18, 11, 7, 10, 5,
-  ];
-
   return (
     <main className="login-layout">
       <section className="login-visual" aria-hidden="true">
         <div className="login-visual__brand">
           <span className="brand-mark brand-mark--light">
-            <Icon name="audio-lines" size={21} />
+            <img src="/nataraj-logo.png" alt="" />
           </span>
-          <span className="wordmark">CallDesk</span>
+          <span className="wordmark">Nataraj Electricals</span>
         </div>
         <div className="login-visual__body">
+          <img className="login-visual__logo" src="/nataraj-logo.png" alt="" />
           <h1>
-            Every conversation.
+            Every call answered.
             <br />
-            In one place.
+            Every enquiry captured.
           </h1>
           <p>
-            Manage customer enquiries, AI conversations, estimates and business knowledge from one
-            calm workspace.
+            Your AI receptionist answers the business line, shares branch and product details,
+            and hands your team every follow-up.
           </p>
-          <div className="login-wave">
-            {waveHeights.map((height, index) => (
-              <span
-                key={`login-wave-${index}`}
-                style={{
-                  height: `${height}px`,
-                  opacity: 0.35 + 0.55 * Math.sin((Math.PI * index) / waveHeights.length),
-                }}
-              />
-            ))}
-          </div>
         </div>
-        <div className="login-visual__foot">AI-powered business workspace</div>
+        <div className="login-visual__foot">All Electrical Goods Under One Roof</div>
       </section>
 
       <section className="login-form" aria-labelledby="login-title">
         <div className="login-inner">
           <div className="login-brand">
             <span className="brand-mark" aria-hidden="true">
-              <Icon name="audio-lines" size={20} />
+              <img src="/nataraj-logo.png" alt="" />
             </span>
-            <span className="wordmark">CallDesk</span>
+            <span>
+              <span className="brand-name">Nataraj</span>
+              <span className="brand-caption">Electricals</span>
+            </span>
           </div>
           <div className="login-spacer" />
           <h1 className="login-title" id="login-title">

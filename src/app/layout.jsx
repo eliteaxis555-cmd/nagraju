@@ -4,39 +4,29 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { DashboardSessionProvider, useDashboardSession } from '../lib/session-context.jsx';
-import { isManagerOrAdmin } from '../lib/admin-capabilities.mjs';
 import { can } from '../lib/session.mjs';
 import { formatIst } from '../lib/ist.mjs';
 import Icon from '../components/Icon.jsx';
 import './globals.css';
 import '../styles/phase8.css';
+import '../styles/nataraj-theme.css';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Today' },
   { href: '/calls', label: 'Calls' },
-  { href: '/contacts', label: 'Contacts' },
-  { href: '/tickets', label: 'Tickets' },
-  { href: '/followups', label: 'Follow-ups' },
+  { href: '/reports', label: 'Reports' },
   { href: '/catalog', label: 'Catalog' },
   { href: '/branches', label: 'Branches' },
-  { href: '/staff-hours', label: 'Staff & hours' },
-  { href: '/agent', label: 'Agent' },
-  { href: '/reports', label: 'Reports' },
   { href: '/credit', label: 'Credit' },
 ];
 
-const MANAGER_NAV_ITEMS = [
-  { href: '/publish', label: 'Publish' },
-  { href: '/settings', label: 'Settings' },
-];
-
-const MOBILE_NAV_HREFS = ['/', '/calls', '/tickets', '/followups'];
+const MOBILE_NAV_HREFS = ['/', '/calls', '/reports', '/catalog'];
 
 const NAV_GROUPS = [
-  { label: 'Workspace', hrefs: ['/', '/calls', '/tickets', '/followups', '/contacts'] },
-  { label: 'Insights', hrefs: ['/review', '/reports'] },
-  { label: 'Knowledge', hrefs: ['/catalog', '/branches', '/publish'] },
-  { label: 'Management', hrefs: ['/agent', '/staff-hours', '/credit', '/settings'] },
+  { label: 'Workspace', hrefs: ['/', '/calls'] },
+  { label: 'Insights', hrefs: ['/reports'] },
+  { label: 'Knowledge', hrefs: ['/catalog', '/branches'] },
+  { label: 'Management', hrefs: ['/credit'] },
 ];
 
 const DISPLAY_LABELS = {
@@ -64,7 +54,7 @@ function notificationHref(kind) {
     return '/catalog';
   }
   if (key.includes('callback') || key.includes('followup') || key.includes('follow_up')) {
-    return '/followups';
+    return '/calls';
   }
   if (
     key.includes('review') ||
@@ -72,12 +62,12 @@ function notificationHref(kind) {
     key.includes('mismatch') ||
     key.includes('sentiment')
   ) {
-    return '/review';
+    return '/reports';
   }
   if (key.includes('ticket') || key.includes('complaint') || key.includes('urgent')) {
-    return '/tickets';
+    return '/calls';
   }
-  if (key.includes('deploy') || key.includes('agent')) return '/agent';
+  if (key.includes('deploy') || key.includes('agent')) return '/reports';
   return '/';
 }
 
@@ -298,8 +288,6 @@ function Shell({ children }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchResults, setSearchResults] = useState({
-    contacts: [],
-    tickets: [],
     calls: [],
     products: [],
     branches: [],
@@ -472,7 +460,7 @@ function Shell({ children }) {
     if (!searchOpen || status !== 'active' || !client) return undefined;
     const trimmed = searchQuery.trim();
     if (trimmed.length < 2) {
-      setSearchResults({ contacts: [], tickets: [], calls: [], products: [], branches: [] });
+      setSearchResults({ calls: [], products: [], branches: [] });
       setSearchLoading(false);
       return undefined;
     }
@@ -487,27 +475,9 @@ function Shell({ children }) {
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const numericMatch = trimmed.match(/^(?:T-)?(\d+)$/i);
-        const numeric = numericMatch ? Number(numericMatch[1]) : null;
         const isCallId =
           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed);
         const queries = [
-          client
-            .from('v_contacts_masked')
-            .select('id, name, phone_e164')
-            .or(`name.ilike.%${safe}%,phone_e164.ilike.%${safe}%`)
-            .limit(5),
-          numeric !== null
-            ? client
-                .from('tickets')
-                .select('id, number, summary, status')
-                .or(`summary.ilike.%${safe}%,number.eq.${numeric}`)
-                .limit(5)
-            : client
-                .from('tickets')
-                .select('id, number, summary, status')
-                .or(`summary.ilike.%${safe}%,type.ilike.%${safe}%`)
-                .limit(5),
           client
             .from('v_calls_masked')
             .select('id, started_at, intent, summary')
@@ -525,12 +495,9 @@ function Shell({ children }) {
             .limit(5),
           client.from('branches').select('id, name').ilike('name', `%${safe}%`).limit(5),
         ];
-        const [contactsRes, ticketsRes, callsRes, productsRes, branchesRes] =
-          await Promise.all(queries);
+        const [callsRes, productsRes, branchesRes] = await Promise.all(queries);
         if (cancelled || seq !== searchSeqRef.current) return;
         setSearchResults({
-          contacts: Array.isArray(contactsRes?.data) ? contactsRes.data : [],
-          tickets: Array.isArray(ticketsRes?.data) ? ticketsRes.data : [],
           calls: Array.isArray(callsRes?.data) ? callsRes.data : [],
           products: Array.isArray(productsRes?.data) ? productsRes.data : [],
           branches: Array.isArray(branchesRes?.data) ? branchesRes.data : [],
@@ -538,7 +505,7 @@ function Shell({ children }) {
         setSearchLoading(false);
       } catch {
         if (cancelled || seq !== searchSeqRef.current) return;
-        setSearchResults({ contacts: [], tickets: [], calls: [], products: [], branches: [] });
+        setSearchResults({ calls: [], products: [], branches: [] });
         setSearchLoading(false);
       }
     }, 160);
@@ -577,21 +544,14 @@ function Shell({ children }) {
   const roleLabel = ROLE_LABELS[role] || 'Staff';
   const roleText = role === 'viewer' ? 'Viewer · read-only' : role;
   const roleDisplayLabel = role === 'viewer' ? roleText : roleLabel;
-  const navItems = isManagerOrAdmin(role)
-    ? [...NAV_ITEMS, ...MANAGER_NAV_ITEMS]
-    : NAV_ITEMS;
+  const navItems = NAV_ITEMS;
   const mobileNavItems = navItems.filter((item) => MOBILE_NAV_HREFS.includes(item.href));
-  const pageTitle = navItems.find((item) => isActivePath(currentPath, item.href))?.label || 'Operations';
+  const pageTitle = navItems.find((item) => isActivePath(currentPath, item.href))?.label || 'Overview';
 
-  const extraItems = [];
-  if (can(role, 'reviewCalls') && !navItems.some((item) => item.href === '/review')) {
-    extraItems.push({ href: '/review', label: 'Review queue' });
-  }
-  const allNavItems = [...navItems, ...extraItems];
+  const allNavItems = [...navItems];
   const sidebarGroups = NAV_GROUPS.map((group) => ({
     label: group.label,
     items: group.hrefs
-      .filter((href) => href !== '/agent' && href !== '/publish')
       .map((href) => allNavItems.find((item) => item.href === href))
       .filter(Boolean),
   }));
@@ -665,11 +625,7 @@ function Shell({ children }) {
   };
 
   const searchHasResults =
-    searchResults.contacts.length +
-      searchResults.tickets.length +
-      searchResults.calls.length +
-      searchResults.products.length +
-      searchResults.branches.length >
+    searchResults.calls.length + searchResults.products.length + searchResults.branches.length >
     0;
 
   return (
@@ -695,13 +651,11 @@ function Shell({ children }) {
         <div className="sidebar__top">
           <Link className="brand-lockup brand" href="/" onClick={() => setMenuOpen(false)}>
             <span className="brand-mark" aria-hidden="true">
-              <Icon name="audio-lines" size={17} />
+              <img src="/nataraj-logo.png" alt="" />
             </span>
             <span className="brand-text">
-              <span className="brand-name">CallDesk</span>
-              <span className="brand-caption sr-only">
-                Inbound operations · AI Inbound Call Dashboard
-              </span>
+              <span className="brand-name">Nataraj</span>
+              <span className="brand-caption">Electricals</span>
             </span>
           </Link>
         </div>
@@ -787,12 +741,6 @@ function Shell({ children }) {
                 {roleDisplayLabel}
               </div>
               <div className="menu-sep" />
-              {isManagerOrAdmin(role) ? (
-                <Link className="menu-item" href="/settings" onClick={() => setUserMenuOpen(false)}>
-                  <Icon name="settings" size={15} /> Settings
-                </Link>
-              ) : null}
-              <div className="menu-sep" />
               <button
                 type="button"
                 className="menu-item menu-item--danger"
@@ -806,6 +754,15 @@ function Shell({ children }) {
       </aside>
       <div className="main app-main">
         <header className="topbar app-topbar">
+          <Link className="topbar__brand" href="/">
+            <span className="topbar__brand-mark" aria-hidden="true">
+              <img src="/nataraj-logo.png" alt="" />
+            </span>
+            <span className="topbar__brand-text">
+              <b>Nataraj Electricals</b>
+              <small>{roleDisplayLabel}</small>
+            </span>
+          </Link>
           <button
             type="button"
             className="icon-btn topbar__collapse"
@@ -893,16 +850,6 @@ function Shell({ children }) {
                   <div className="menu-label" style={{ paddingTop: 0 }}>
                     {roleDisplayLabel}
                   </div>
-                  <div className="menu-sep" />
-                  {isManagerOrAdmin(role) ? (
-                    <Link
-                      className="menu-item"
-                      href="/settings"
-                      onClick={() => setUserMenuOpen(false)}
-                    >
-                      <Icon name="settings" size={15} /> Settings
-                    </Link>
-                  ) : null}
                   <div className="menu-sep" />
                   <button
                     type="button"
@@ -1052,53 +999,8 @@ function Shell({ children }) {
               {!searchLoading && searchQuery.trim().length >= 2 && !searchHasResults ? (
                 <div className="search-group">
                   <div className="search-group__label">
-                    No matching calls, contacts, tickets, products or branches.
+                    No matching calls, products or branches.
                   </div>
-                </div>
-              ) : null}
-              {searchResults.contacts.length > 0 ? (
-                <div className="search-group">
-                  <div className="search-group__label">Contacts</div>
-                  {searchResults.contacts.map((item) => (
-                    <Link
-                      key={item.id}
-                      className="search-row"
-                      href={`/contacts?id=${item.id}`}
-                      onClick={() => setSearchOpen(false)}
-                    >
-                      <span className="search-row__ico">
-                        <Icon name="user" size={15} />
-                      </span>
-                      <span className="search-row__main">
-                        <span className="search-row__title">{item.name || 'Unnamed caller'}</span>
-                        <span className="search-row__sub">{item.phone_e164 || '—'}</span>
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-              ) : null}
-              {searchResults.tickets.length > 0 ? (
-                <div className="search-group">
-                  <div className="search-group__label">Tickets</div>
-                  {searchResults.tickets.map((item) => (
-                    <Link
-                      key={item.id}
-                      className="search-row"
-                      href="/tickets"
-                      onClick={() => setSearchOpen(false)}
-                    >
-                      <span className="search-row__ico">
-                        <Icon name="tickets" size={15} />
-                      </span>
-                      <span className="search-row__main">
-                        <span className="search-row__title">
-                          T-{String(item.number ?? 0).padStart(4, '0')} ·{' '}
-                          {item.summary || 'Ticket'}
-                        </span>
-                        <span className="search-row__sub">{item.status || 'Open'}</span>
-                      </span>
-                    </Link>
-                  ))}
                 </div>
               ) : null}
               {searchResults.calls.length > 0 ? (
@@ -1300,6 +1202,10 @@ function Shell({ children }) {
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
+      <head>
+        <link rel="icon" type="image/png" href="/nataraj-logo.png" />
+        <meta name="theme-color" content="#d21c1c" />
+      </head>
       <body>
         <DashboardSessionProvider>
           <Shell>{children}</Shell>

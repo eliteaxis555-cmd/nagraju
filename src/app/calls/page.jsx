@@ -20,14 +20,6 @@ import {
 import { useLiveRefresh } from '../../lib/use-live-refresh.mjs';
 import Icon from '../../components/Icon.jsx';
 
-const CALL_TABS = [
-  { key: 'all', label: 'All calls' },
-  { key: 'inbound', label: 'Inbound' },
-  { key: 'outbound', label: 'Outbound' },
-  { key: 'flagged', label: 'Flagged' },
-  { key: 'archived', label: 'Archived' },
-];
-
 const FILTER_LABELS = {
   intent: 'Intent',
   outcome: 'Outcome',
@@ -60,6 +52,38 @@ function csvCell(value) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+function rowTime(row) {
+  const parsed = Date.parse(row && row.started_at ? row.started_at : '');
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function rowHasContent(row) {
+  if (!row) return false;
+  const hasPhone = typeof row.phone_e164 === 'string' && row.phone_e164.trim() !== '';
+  const hasIntent = typeof row.intent === 'string' && row.intent.trim() !== '';
+  const hasOutcome = typeof row.outcome === 'string' && row.outcome.trim() !== '';
+  const hasProduct = Boolean(
+    (typeof row.product_category === 'string' && row.product_category.trim() !== '') ||
+      (typeof row.brand === 'string' && row.brand.trim() !== '') ||
+      (typeof row.series === 'string' && row.series.trim() !== ''),
+  );
+  const hasDuration =
+    row.duration_sec !== null &&
+    row.duration_sec !== undefined &&
+    Number.isFinite(Number(row.duration_sec));
+  const hasCost =
+    row.charge !== null &&
+    row.charge !== undefined &&
+    Number.isFinite(Number(row.charge));
+  return hasPhone || hasIntent || hasOutcome || hasProduct || hasDuration || hasCost || row.transferred === true;
+}
+
+function costLabel(value) {
+  if (value === null || value === undefined) return '—';
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? formatCurrencyINR(numeric) : '—';
+}
+
 function CallsView() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -72,7 +96,6 @@ function CallsView() {
 
   const [draft, setDraft] = useState(() => ({ ...initialFilters }));
   const [applied, setApplied] = useState(() => ({ ...initialFilters }));
-  const [tab, setTab] = useState('all');
   const [query, setQuery] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(0);
@@ -112,15 +135,7 @@ function CallsView() {
             query = query.lt(predicate.column, predicate.value);
           }
         }
-        if (tab === 'inbound') {
-          query = query.eq('direction', 'inbound');
-        } else if (tab === 'outbound') {
-          query = query.eq('direction', 'outbound');
-        } else if (tab === 'flagged') {
-          query = query.eq('review_state', 'flagged');
-        } else if (tab === 'archived') {
-          query = query.eq('starred_for_archive', true);
-        }
+        query = query.eq('direction', 'inbound');
         const from = pageIndex * PAGE_SIZE;
         const result = await query
           .order(spec.order.column, { ascending: spec.order.ascending })
@@ -142,7 +157,7 @@ function CallsView() {
         }
       }
     },
-    [client, status, tab],
+    [client, status],
   );
 
   useEffect(() => {
@@ -241,11 +256,6 @@ function CallsView() {
     setNotice('Filter removed.');
   };
 
-  const handleTab = (nextTab) => {
-    setTab(nextTab);
-    setPage(0);
-  };
-
   const handleRowClick = (event, callId) => {
     const target = event?.target;
     if (target && typeof target.closest === 'function') {
@@ -269,8 +279,12 @@ function CallsView() {
   });
 
   const trimmedQuery = query.trim().toLowerCase();
+  const orderedRows = rows
+    .filter((row) => rowHasContent(row) && Number.isFinite(rowTime(row)))
+    .slice()
+    .sort((a, b) => rowTime(b) - rowTime(a));
   const visibleRows = trimmedQuery
-    ? rows.filter((row) =>
+    ? orderedRows.filter((row) =>
         [
           row.phone_e164,
           row.intent,
@@ -287,7 +301,7 @@ function CallsView() {
           .toLowerCase()
           .includes(trimmedQuery),
       )
-    : rows;
+    : orderedRows;
 
   const handleExport = () => {
     if (typeof window === 'undefined') return;
@@ -297,12 +311,8 @@ function CallsView() {
       'Intent',
       'Outcome',
       'Product',
-      'Sentiment',
-      'Language',
       'Transfer',
-      'Starred',
-      'Flags',
-      'Summary',
+      'Duration (sec)',
       'Charge',
     ];
     const lines = [header.map(csvCell).join(',')];
@@ -314,8 +324,6 @@ function CallsView() {
           row.intent || '',
           row.outcome || '',
           [row.product_category, row.brand, row.series].filter(Boolean).join(' · '),
-          row.sentiment || '',
-          row.language || '',
           row.transferred
             ? `Yes · Answered: ${
                 row.transfer_answered === true
@@ -325,13 +333,7 @@ function CallsView() {
                     : 'Unknown'
               }`
             : 'No',
-          row.starred_for_archive ? 'Yes' : 'No',
-          row.review_state === 'flagged'
-            ? Array.isArray(row.review_flags)
-              ? row.review_flags.join('; ')
-              : ''
-            : '',
-          row.summary || '',
+          row.duration_sec ?? '',
           formatCurrencyINR(row.charge),
         ]
           .map(csvCell)
@@ -348,12 +350,12 @@ function CallsView() {
   };
 
   return (
-    <main className="page">
+    <main className="page calls-page">
       <header className="page-head">
         <div>
           <h1>Calls</h1>
           <p className="page-subtitle">
-            Explore conversations handled by your AI receptionist.
+            Inbound calls handled by your AI receptionist, newest first.
           </p>
           <p className="muted small">
             Times shown in IST.{' '}
@@ -381,21 +383,6 @@ function CallsView() {
           </button>
         </div>
       ) : null}
-
-      <div className="tabs-row" role="tablist" aria-label="Call views">
-        {CALL_TABS.map((item) => (
-          <button
-            key={item.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.key}
-            className={tab === item.key ? 'tab-btn is-active' : 'tab-btn'}
-            onClick={() => handleTab(item.key)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
 
       <div className="toolbar">
         <div className="search-input">
@@ -625,7 +612,7 @@ function CallsView() {
                     />
                   </div>
 
-                  <h2 className="filter-group-title">Review</h2>
+                  <h2 className="filter-group-title">Other</h2>
                   <div className="field">
                     <label className="label" htmlFor="calls-filter-transferred">
                       Transferred
@@ -640,23 +627,6 @@ function CallsView() {
                       <option value="">Any</option>
                       <option value="yes">Yes</option>
                       <option value="no">No</option>
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label className="label" htmlFor="calls-filter-flagged">
-                      Flagged
-                    </label>
-                    <select
-                      id="calls-filter-flagged"
-                      name="flagged"
-                      className="select"
-                      value={booleanSelectValue(draft.flagged)}
-                      onChange={handleDraftChange}
-                    >
-                      <option value="">Any</option>
-                      <option value="yes">Flagged</option>
-                      <option value="no">Not flagged</option>
                     </select>
                   </div>
                 </div>
@@ -717,7 +687,7 @@ function CallsView() {
           <div className="card__head card__head--border">
             <div>
               <h2 className="card__title">Call log</h2>
-              <p className="card__sub">Tap any call to open it · 50 calls per page · newest first</p>
+              <p className="card__sub">Tap any call to open it · newest on top · 50 per page</p>
             </div>
             <span className="badge badge--green">Live updates on</span>
           </div>
@@ -729,22 +699,20 @@ function CallsView() {
                   <th scope="col">Caller</th>
                   <th scope="col">Intent / Outcome</th>
                   <th scope="col">Product</th>
-                  <th scope="col">Sentiment</th>
-                  <th scope="col">Language</th>
                   <th scope="col">Transfer</th>
-                  <th scope="col">Star</th>
-                  <th scope="col">Flags</th>
-                  <th scope="col">Summary</th>
-                  <th scope="col">Links</th>
+                  <th scope="col" className="right">
+                    Duration
+                  </th>
+                  <th scope="col" className="right">
+                    Cost
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {visibleRows.map((row) => (
                   <tr
                     key={row.id}
-                    className={`${
-                      row.review_state === 'flagged' ? 'call-row call-row-flagged' : 'call-row'
-                    } is-clickable`}
+                    className="call-row is-clickable"
                     tabIndex={0}
                     aria-label={`Open call from ${row.phone_e164 || 'caller'}`}
                     onClick={(event) => handleRowClick(event, row.id)}
@@ -760,8 +728,6 @@ function CallsView() {
                       {[row.product_category, row.brand, row.series].filter(Boolean).join(' · ') ||
                         '—'}
                     </td>
-                    <td>{row.sentiment || '—'}</td>
-                    <td>{row.language || '—'}</td>
                     <td>
                       {row.transferred
                         ? 'Yes · Answered: ' +
@@ -772,42 +738,14 @@ function CallsView() {
                               : 'Unknown')
                         : 'No'}
                     </td>
-                    <td>{row.starred_for_archive ? '★' : '—'}</td>
-                    <td>
-                      {row.review_state === 'flagged' ? (
-                        <span className="pill pill-warm">
-                          {'Flagged' +
-                            (Array.isArray(row.review_flags) && row.review_flags.length > 0
-                              ? ' (' + row.review_flags.join(', ') + ')'
-                              : '')}
-                        </span>
-                      ) : (
-                        '—'
-                      )}
+                    <td className="right mono">
+                      {Number.isFinite(Number(row.duration_sec))
+                        ? `${Math.floor(Number(row.duration_sec) / 60)}:${String(
+                            Math.round(Number(row.duration_sec)) % 60,
+                          ).padStart(2, '0')}`
+                        : '—'}
                     </td>
-                    <td>
-                      <div className="clip-2" title={row.summary || undefined}>
-                        {row.summary || '—'}
-                      </div>
-                      {row.charge !== null && row.charge !== undefined ? (
-                        <div className="muted">{formatCurrencyINR(row.charge)}</div>
-                      ) : null}
-                    </td>
-                    <td>
-                      <div className="row row-tight">
-                        <Link className="row-open-link" href={`/call?id=${row.id}`}>
-                          Open call <Icon name="chevron-right" size={12} />
-                        </Link>
-                        {row.contact_id ? (
-                          <Link
-                            href={`/contacts?id=${row.contact_id}`}
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            Contact
-                          </Link>
-                        ) : null}
-                      </div>
-                    </td>
+                    <td className="right mono">{costLabel(row.charge)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -829,13 +767,7 @@ function CallsView() {
                   {row.intent || '—'} · {row.outcome || '—'}
                 </div>
                 <div className="m-card__meta">
-                  {row.review_state === 'flagged' ? (
-                    <span className="pill pill-warm">Flagged</span>
-                  ) : null}
-                  {row.language ? <span className="pill">{row.language}</span> : null}
-                  {row.charge !== null && row.charge !== undefined ? (
-                    <span className="muted small">{formatCurrencyINR(row.charge)}</span>
-                  ) : null}
+                  <span className="m-card__cost">{costLabel(row.charge)}</span>
                   <span className="m-card__open">
                     Open <Icon name="chevron-right" size={13} />
                   </span>

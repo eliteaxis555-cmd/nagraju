@@ -46,7 +46,7 @@ const OFFLINE_COPY = 'Connection lost. Showing the last loaded data. Changes are
 const SUPPORT_COPY = 'If it keeps happening, contact your administrator or support.';
 const FOOTER_TIMEZONE_COPY = 'All times shown in IST.';
 const HONESTY_CREDIT_NEVER_STOPS =
-  'Calls are never stopped automatically when credit runs out. Alerts repeat below the low-credit level, at about one day of credit left, at zero and within the negative grace limit. Only an admin can pause the phone line.';
+  'Incoming calls pause automatically when the balance reaches the negative grace limit and resume after a top-up. An admin can also pause or resume the phone line from the Agent page. Alerts repeat below the low-credit level, at about one day of credit left, at zero and within the negative grace limit.';
 const HONESTY_RATE_ONLY =
   'Only the client rate is stored. Provider cost and margin are not stored in the database and are never shown here.';
 const HONESTY_GST =
@@ -57,8 +57,36 @@ const HONESTY_DIGEST =
   'The daily summary email sends only when enabled at the client’s chosen time.';
 const AGENT_NOTE =
   'Credit is topped up by an admin. Charges, top-ups and alert settings are available to the owner or manager.';
-const MANAGER_NOTE = 'Only admins can record a top-up.';
+const MANAGER_NOTE = 'Pay via UPI QR and submit your payment reference. Credits are added after admin verification.';
 const VIEWER_NOTE = 'Viewer accounts are read-only.';
+
+const UPI_ID = 'kpabhi7@axl';
+const PAYEE_NAME = 'Nataraj Electricals';
+const GST_RATE = 0.18;
+const REQUEST_COLUMNS =
+  'id, requested_by, amount, gst_amount, total_amount, reference, note, status, reviewed_by, reviewed_at, created_at';
+
+function roundMoney(value) {
+  return Math.round(Number(value) * 100) / 100;
+}
+
+function calculateGst(amount) {
+  const numeric = Number(amount);
+  if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+  return roundMoney(numeric * GST_RATE);
+}
+
+function buildUpiUri(total) {
+  const amount = Number(total);
+  const am = Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : '';
+  const params = new URLSearchParams();
+  params.set('pa', UPI_ID);
+  params.set('pn', PAYEE_NAME);
+  if (am) params.set('am', am);
+  params.set('cu', 'INR');
+  params.set('tn', 'Nataraj credits');
+  return `upi://pay?${params.toString()}`;
+}
 
 const WALLET_ENTRY_COLUMNS =
   'id, kind, amount, gst_amount, reference, note, call_id, created_by, created_at';
@@ -147,6 +175,9 @@ export default function CreditPage() {
   const canLedger = mode !== null && canSeeCreditLedger(mode);
   const canAlerts = mode !== null && canSeeCreditAlerts(mode);
   const canGuard = mode !== null && canSeeCreditGuard(mode);
+  const canRequestTopup = mode === 'manager';
+  const canReviewRequests = mode === 'admin';
+  const canResetCredits = mode === 'admin';
 
   const [summary, setSummary] = useState(null);
   const [entries, setEntries] = useState([]);
@@ -176,6 +207,26 @@ export default function CreditPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [toast, setToast] = useState('');
+  const [requests, setRequests] = useState([]);
+  const [requestsError, setRequestsError] = useState('');
+  const [requestsActionError, setRequestsActionError] = useState('');
+  const [reviewingId, setReviewingId] = useState(null);
+  const [requestDialogOpen, setRequestDialogOpen] = useState(false);
+  const [requestForm, setRequestForm] = useState({ amount: '', reference: '', note: '' });
+  const [requestError, setRequestError] = useState('');
+  const [requestSaving, setRequestSaving] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrError, setQrError] = useState('');
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resetSaving, setResetSaving] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [clearSaving, setClearSaving] = useState(false);
+  const [clearError, setClearError] = useState('');
 
   const requestSeqRef = useRef(0);
   const loadedOnceRef = useRef(false);
@@ -258,6 +309,7 @@ export default function CreditPage() {
         .from('wallet_entries')
         .select(WALLET_ENTRY_COLUMNS)
         .eq('kind', 'topup')
+        .eq('history_cleared', false)
         .order('created_at', { ascending: false })
         .limit(50);
       const adjustmentPromise = client
@@ -278,15 +330,25 @@ export default function CreditPage() {
             .limit(1)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null });
+      const requestsPromise =
+        mode === 'admin' || mode === 'manager'
+          ? client
+              .from('topup_requests')
+              .select(REQUEST_COLUMNS)
+              .order('created_at', { ascending: false })
+              .limit(50)
+          : Promise.resolve({ data: [], error: null });
 
-      const [summaryRes, usageRes, topupRes, adjRes, alertsRes, guardRes] = await Promise.allSettled([
-        summaryPromise,
-        usagePromise,
-        topupPromise,
-        adjustmentPromise,
-        alertsPromise,
-        guardPromise,
-      ]);
+      const [summaryRes, usageRes, topupRes, adjRes, alertsRes, guardRes, requestsRes] =
+        await Promise.allSettled([
+          summaryPromise,
+          usagePromise,
+          topupPromise,
+          adjustmentPromise,
+          alertsPromise,
+          guardPromise,
+          requestsPromise,
+        ]);
       if (!mountedRef.current || seq !== requestSeqRef.current) return null;
 
       const nextErrors = { summary: '', ledger: '', alerts: '', guard: '' };
@@ -397,6 +459,58 @@ export default function CreditPage() {
         }
       } else {
         setJobRun(null);
+      }
+
+      if (mode === 'admin' || mode === 'manager') {
+        if (
+          requestsRes.status === 'fulfilled' &&
+          requestsRes.value &&
+          !requestsRes.value.error &&
+          Array.isArray(requestsRes.value.data)
+        ) {
+          const requestRows = requestsRes.value.data;
+          setRequests(requestRows);
+          setRequestsError('');
+          const requesterIds = [];
+          const seenRequesters = new Set();
+          for (const row of requestRows) {
+            if (
+              row &&
+              typeof row.requested_by === 'string' &&
+              row.requested_by.length > 0 &&
+              !seenRequesters.has(row.requested_by)
+            ) {
+              seenRequesters.add(row.requested_by);
+              requesterIds.push(row.requested_by);
+            }
+          }
+          if (requesterIds.length > 0) {
+            try {
+              const profileResult = await client
+                .from('profiles')
+                .select(PROFILE_COLUMNS)
+                .in('id', requesterIds);
+              if (mountedRef.current && profileResult && !profileResult.error && Array.isArray(profileResult.data)) {
+                setProfilesById((prev) => {
+                  const next = { ...prev };
+                  for (const profileRow of profileResult.data) {
+                    if (profileRow && typeof profileRow.id === 'string') {
+                      next[profileRow.id] = profileRow;
+                    }
+                  }
+                  return next;
+                });
+              }
+            } catch {
+              // Requester names are optional.
+            }
+          }
+        } else {
+          setRequestsError('Could not load payment requests.');
+        }
+      } else {
+        setRequests([]);
+        setRequestsError('');
       }
 
       setSectionErrors((prev) => ({
@@ -752,6 +866,301 @@ export default function CreditPage() {
     closeDialog();
   };
 
+  const showToastMessage = useCallback((message) => {
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+    setToast(message);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      if (mountedRef.current) setToast('');
+    }, TOAST_MS);
+  }, []);
+
+  useEffect(() => {
+    if (!requestDialogOpen) {
+      setQrDataUrl('');
+      setQrError('');
+      return undefined;
+    }
+    const numeric = Number(requestForm.amount);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      setQrDataUrl('');
+      setQrError('');
+      return undefined;
+    }
+    let cancelled = false;
+    const total = roundMoney(numeric + calculateGst(numeric));
+    import('qrcode')
+      .then((mod) => {
+        const QRCode = mod.default || mod;
+        return QRCode.toDataURL(buildUpiUri(total), {
+          width: 260,
+          margin: 1,
+          color: { dark: '#1f1a17', light: '#ffffff' },
+        });
+      })
+      .then((url) => {
+        if (!cancelled) {
+          setQrDataUrl(url);
+          setQrError('');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQrDataUrl('');
+          setQrError('Could not generate the QR code.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [requestDialogOpen, requestForm.amount]);
+
+  const openRequestDialog = () => {
+    if (!canRequestTopup || requestSaving || !online) return;
+    setRequestForm({ amount: '', reference: '', note: '' });
+    setRequestError('');
+    setQrDataUrl('');
+    setQrError('');
+    setRequestDialogOpen(true);
+  };
+
+  const closeRequestDialog = () => {
+    if (requestSaving) return;
+    setRequestDialogOpen(false);
+  };
+
+  const handleRequestFieldChange = (field) => (event) => {
+    const value = event.target.value;
+    setRequestForm((current) => ({ ...current, [field]: value }));
+    setRequestError('');
+  };
+
+  const handleRequestSubmit = async (event) => {
+    event.preventDefault();
+    if (requestSaving || !client || !canRequestTopup || !online) return;
+    const numeric = Number(requestForm.amount);
+    const reference = requestForm.reference.trim();
+    const note = requestForm.note.trim();
+    if (!Number.isFinite(numeric) || numeric <= 0 || numeric > 9999999) {
+      setRequestError('Enter an amount greater than 0, up to 9,999,999.');
+      return;
+    }
+    if (reference.length > 120) {
+      setRequestError('Reference must be 120 characters or fewer.');
+      return;
+    }
+    if (note.length > 500) {
+      setRequestError('Note must be 500 characters or fewer.');
+      return;
+    }
+    setRequestSaving(true);
+    setRequestError('');
+    try {
+      const result = await invokeDashboardFunction(client, 'wallet-ops', {
+        action: 'create_request',
+        amount: roundMoney(numeric),
+        reference: reference.length > 0 ? reference : 'UPI top-up',
+        note: note.length > 0 ? note : null,
+      });
+      if (!mountedRef.current) return;
+      if (result && result.ok) {
+        setRequestDialogOpen(false);
+        await load();
+        if (!mountedRef.current) return;
+        showToastMessage('Payment request submitted. Credits will be added after verification.');
+      } else {
+        const code = result && result.data && typeof result.data.error === 'string' ? result.data.error : '';
+        setRequestError(
+          code === 'forbidden'
+            ? 'You do not have permission to request credits.'
+            : 'Could not submit the payment request. Try again.',
+        );
+      }
+    } catch {
+      if (mountedRef.current) setRequestError('Could not submit the payment request. Try again.');
+    } finally {
+      if (mountedRef.current) setRequestSaving(false);
+    }
+  };
+
+  const handleReviewRequest = async (requestRow, decision) => {
+    if (!canReviewRequests || reviewingId !== null || !online || !client) return;
+    setReviewingId(requestRow.id);
+    setRequestsActionError('');
+    try {
+      const result = await invokeDashboardFunction(client, 'wallet-ops', {
+        action: decision === 'approve' ? 'approve_request' : 'reject_request',
+        request_id: requestRow.id,
+      });
+      if (!mountedRef.current) return;
+      if (result && result.ok) {
+        await load();
+        if (!mountedRef.current) return;
+        showToastMessage(
+          decision === 'approve'
+            ? `Payment verified. ${formatRupees(requestRow.amount)} credits added.`
+            : 'Payment request rejected.',
+        );
+        if (
+          decision === 'approve' &&
+          typeof window !== 'undefined' &&
+          typeof window.dispatchEvent === 'function'
+        ) {
+          window.dispatchEvent(new Event('dashboard-wallet-updated'));
+        }
+      } else {
+        setRequestsActionError(
+          decision === 'approve'
+            ? 'Could not approve the request. Try again.'
+            : 'Could not reject the request. Try again.',
+        );
+      }
+    } catch {
+      if (mountedRef.current) setRequestsActionError('Could not update the request. Try again.');
+    } finally {
+      if (mountedRef.current) setReviewingId(null);
+    }
+  };
+
+  const openResetDialog = () => {
+    if (!canResetCredits || resetSaving || !online) return;
+    setResetError('');
+    setResetDialogOpen(true);
+  };
+
+  const closeResetDialog = () => {
+    if (resetSaving) return;
+    setResetDialogOpen(false);
+  };
+
+  const handleResetSubmit = async () => {
+    if (!canResetCredits || resetSaving || !online || !client) return;
+    setResetSaving(true);
+    setResetError('');
+    try {
+      const result = await invokeDashboardFunction(client, 'wallet-ops', {
+        action: 'reset_credits',
+        reference: 'Admin reset',
+        note: 'Credits reset to zero',
+        idempotency_key: generateIdempotencyKey(),
+      });
+      if (!mountedRef.current) return;
+      if (result && result.ok) {
+        setResetDialogOpen(false);
+        await load();
+        if (!mountedRef.current) return;
+        showToastMessage('Credits reset to ₹0.');
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new Event('dashboard-wallet-updated'));
+        }
+      } else {
+        setResetError('Could not reset credits. Try again.');
+      }
+    } catch {
+      if (mountedRef.current) setResetError('Could not reset credits. Try again.');
+    } finally {
+      if (mountedRef.current) setResetSaving(false);
+    }
+  };
+
+  const openEditDialog = () => {
+    if (!canResetCredits || editSaving || !online) return;
+    setEditError('');
+    setEditAmount(
+      summaryView.balance !== null && summaryView.balance !== undefined
+        ? String(summaryView.balance)
+        : '',
+    );
+    setEditDialogOpen(true);
+  };
+
+  const closeEditDialog = () => {
+    if (editSaving) return;
+    setEditDialogOpen(false);
+  };
+
+  const handleEditSubmit = async () => {
+    if (!canResetCredits || editSaving || !online || !client) return;
+    const raw = String(editAmount).trim();
+    const value = Number(raw);
+    if (
+      raw === '' ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 9999999 ||
+      Math.round(value * 100) !== value * 100
+    ) {
+      setEditError('Enter a valid credit amount (0 or more, up to 2 decimals).');
+      return;
+    }
+    setEditSaving(true);
+    setEditError('');
+    try {
+      const result = await invokeDashboardFunction(client, 'wallet-ops', {
+        action: 'set_credits',
+        balance: value,
+        reference: 'Admin edit',
+        note: 'Credits set by admin',
+        idempotency_key: generateIdempotencyKey(),
+      });
+      if (!mountedRef.current) return;
+      if (result && result.ok) {
+        setEditDialogOpen(false);
+        await load();
+        if (!mountedRef.current) return;
+        const shown =
+          typeof result.balance_after === 'number' && Number.isFinite(result.balance_after)
+            ? result.balance_after
+            : value;
+        showToastMessage(`Credits set to ${formatRupees(shown)}.`);
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new Event('dashboard-wallet-updated'));
+        }
+      } else {
+        setEditError('Could not update credits. Try again.');
+      }
+    } catch {
+      if (mountedRef.current) setEditError('Could not update credits. Try again.');
+    } finally {
+      if (mountedRef.current) setEditSaving(false);
+    }
+  };
+
+  const openClearDialog = () => {
+    if (!canResetCredits || clearSaving || !online) return;
+    setClearError('');
+    setClearDialogOpen(true);
+  };
+
+  const closeClearDialog = () => {
+    if (clearSaving) return;
+    setClearDialogOpen(false);
+  };
+
+  const handleClearHistory = async () => {
+    if (!canResetCredits || clearSaving || !online || !client) return;
+    setClearSaving(true);
+    setClearError('');
+    try {
+      const result = await invokeDashboardFunction(client, 'wallet-ops', {
+        action: 'clear_history',
+      });
+      if (!mountedRef.current) return;
+      if (result && result.ok) {
+        setClearDialogOpen(false);
+        await load();
+        if (!mountedRef.current) return;
+        showToastMessage('Top-up history cleared.');
+      } else {
+        setClearError('Could not clear top-up history. Try again.');
+      }
+    } catch {
+      if (mountedRef.current) setClearError('Could not clear top-up history. Try again.');
+    } finally {
+      if (mountedRef.current) setClearSaving(false);
+    }
+  };
+
   const skipLink = (
     <a className="p8-skip-link" href="#main-content">
       Skip to main content
@@ -851,6 +1260,13 @@ export default function CreditPage() {
   const hasCharges = view.charges_by_day.length > 0;
   const hasPerCall = view.per_call_charges.length > 0;
   const canShowSummary = summary !== null;
+  const requestAmountValue = Number(requestForm.amount);
+  const requestCredits =
+    Number.isFinite(requestAmountValue) && requestAmountValue > 0
+      ? roundMoney(requestAmountValue)
+      : 0;
+  const requestGst = calculateGst(requestCredits);
+  const requestTotal = roundMoney(requestCredits + requestGst);
 
   return (
     <>
@@ -928,131 +1344,206 @@ export default function CreditPage() {
           </p>
         ) : null}
 
-        {canShowSummary ? (
-          <section className="p8-card p8-hero" aria-labelledby="credit-balance-heading">
-            <p className="p8-label" id="credit-balance-heading">
-              Prepaid credit balance
-            </p>
-            <p
-              className="p8-big-number p8-numeric"
-              data-negative={balanceValue !== null && balanceValue < 0 ? 'true' : 'false'}
-            >
-              {formatRupees(summaryView.balance)}
-            </p>
-            <p className="p8-muted">
-              Sum of top-ups, per-call charges, adjustments and refunds.
-            </p>
-            <p className="p8-days">{formatDaysCredit(summaryView.days_of_credit_left, summaryView)}</p>
-            {summaryView.average_daily_usage ? (
-              <p className="p8-meta">
-                Estimated from the last {summaryView.average_daily_usage.window_days} days of
-                charges.
-              </p>
-            ) : null}
-
-            <div
-              className="p8-meter"
-              role="meter"
-              aria-label="Credit balance against the low-credit level"
-              aria-valuemin={0}
-              aria-valuemax={meterMax}
-              aria-valuenow={meterNow}
-              aria-valuetext={meterText}
-            >
-              <span
-                className="p8-meter-fill"
-                style={{ width: `${meterPercent}%` }}
-                data-state={balanceValue !== null && balanceValue < 0 ? 'negative' : 'normal'}
-                aria-hidden="true"
-              />
-            </div>
-            <p className="p8-meter-text">
-              {meterLabel}
-              {balanceValue !== null && balanceValue < 0 ? '. Balance is below zero.' : ''}
-            </p>
-
-            {summaryView.rate_in_force ? (
-              <p className="p8-rate">
-                Call rate: {formatRupees(summaryView.rate_in_force.client_rate_per_min)} per
-                minute (effective from {summaryView.rate_in_force.effective_from}).
-              </p>
-            ) : (
-              <p className="p8-rate">
-                Call cost tracking is not set up yet. Add your per-minute rate to show call
-                charges.
-              </p>
-            )}
-            <details className="p8-disclosure p8-disclosure--inline">
-              <summary className="p8-disclosure__summary">How call charges work</summary>
-              <p className="p8-muted">
-                Past calls keep their stored charge; a rate change applies from its effective date.
-              </p>
-              <p className="p8-note">{HONESTY_RATE_ONLY}</p>
-            </details>
-          </section>
-        ) : null}
-
-        {balanceValue !== null && balanceValue <= 0 ? (
-          <p className="p8-banner p8-banner-warning" role="status">
-            Credit balance is {formatRupees(balanceValue)}. The AI phone line still answers calls;
-            add a top-up to keep credit ready.
-          </p>
-        ) : null}
-
         {canTopup ? (
           <section className="p8-card p8-topup-card" aria-labelledby="credit-topup-heading">
             <div className="p8-card-head">
               <div>
                 <h2 className="p8-section-title" id="credit-topup-heading">
-                  Add a top-up
+                  Add credits
                 </h2>
                 <p className="p8-muted">
-                  Enter any amount. GST is calculated automatically at 18%.
+                  Add credits after verifying the payment. GST is calculated automatically at 18%.
                 </p>
               </div>
               <span className="p8-chip p8-chip-info">Admin</span>
             </div>
             <p className="p8-muted">
-              Adds a top-up entry to the credit ledger. Entries cannot be edited or deleted.
+              Current balance: <strong>{formatRupees(summaryView.balance)}</strong>. Top-up entries cannot be edited or deleted.
             </p>
+            <div className="p8-row p8-row--actions">
+              <button
+                type="button"
+                ref={openerRef}
+                className="p8-btn p8-btn-primary"
+                onClick={openDialog}
+                disabled={saving || !online}
+              >
+                Add credits
+              </button>
+              {canResetCredits ? (
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-secondary"
+                  onClick={openEditDialog}
+                  disabled={saving || editSaving || !online}
+                >
+                  Edit credits
+                </button>
+              ) : null}
+              {canResetCredits ? (
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-secondary"
+                  onClick={openResetDialog}
+                  disabled={saving || resetSaving || !online}
+                >
+                  Reset credits
+                </button>
+              ) : null}
+            </div>
+            {!online ? <p className="p8-muted">Changes are turned off while offline.</p> : null}
+          </section>
+        ) : canRequestTopup ? (
+          <section className="p8-card p8-topup-card" aria-labelledby="credit-topup-heading">
+            <div className="p8-card-head">
+              <div>
+                <h2 className="p8-section-title" id="credit-topup-heading">
+                  Add credits
+                </h2>
+                <p className="p8-muted">
+                  Pay via UPI QR, then submit your UTR / reference. Credits are added after admin verification.
+                </p>
+              </div>
+              <span className="p8-chip p8-chip-info">Manager</span>
+            </div>
             <button
               type="button"
               ref={openerRef}
               className="p8-btn p8-btn-primary"
-              onClick={openDialog}
-              disabled={saving || !online}
+              onClick={openRequestDialog}
+              disabled={requestSaving || !online}
             >
-              Record a top-up
+              Pay &amp; request credits
             </button>
             {!online ? <p className="p8-muted">Changes are turned off while offline.</p> : null}
           </section>
         ) : null}
 
-        {summary !== null && view.alert.tone === 'warning' ? (
-          <p className="p8-banner p8-banner-warning" role="status">
-            {alertCopy}
-          </p>
-        ) : summary !== null ? (
-          <div className="p8-note">
-            <p>{alertCopy}</p>
-            {view.alert.level === 'unset' && canAlerts ? (
-              <p>
-                <Link href="/settings#settings-notifications">
-                  Set a low-credit level in Settings
-                </Link>
+        {canReviewRequests || canRequestTopup ? (
+          <section className="p8-card" aria-labelledby="credit-requests-heading">
+            <h2 className="p8-section-title" id="credit-requests-heading">
+              {canReviewRequests ? 'Payment requests' : 'My payment requests'}
+            </h2>
+            <p className="p8-muted">
+              {canReviewRequests
+                ? 'Verify the UPI payment in your bank app, then approve to add credits.'
+                : 'Pending requests are verified by the admin before credits are added.'}
+            </p>
+            {requestsActionError ? (
+              <p className="p8-banner p8-banner-danger" role="alert">
+                {requestsActionError}
               </p>
             ) : null}
-          </div>
+            {requestsError ? (
+              <div className="p8-banner p8-banner-danger" role="alert">
+                <p>{requestsError}</p>
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-secondary"
+                  onClick={() => load()}
+                  disabled={refreshing}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : requests.length === 0 ? (
+              <div className="p8-empty">
+                <strong className="p8-empty-title">No payment requests yet.</strong>
+                <p>
+                  {canReviewRequests
+                    ? 'Requests submitted by the client will appear here.'
+                    : 'Use Add credits to pay via UPI QR and submit a request.'}
+                </p>
+              </div>
+            ) : (
+              <div className="p8-table-wrap">
+                <table className="p8-table p8-table--cards">
+                  <thead>
+                    <tr>
+                      <th scope="col">Requested</th>
+                      <th scope="col">Credits</th>
+                      <th scope="col">GST</th>
+                      <th scope="col">Total</th>
+                      <th scope="col">Reference / UTR</th>
+                      <th scope="col">Status</th>
+                      {canReviewRequests ? <th scope="col">Action</th> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {requests.slice(0, 30).map((requestRow, index) => {
+                      const requesterName =
+                        (profilesById[requestRow.requested_by] &&
+                          profilesById[requestRow.requested_by].full_name) ||
+                        (requestRow.requested_by === profile?.id ? profile?.full_name : '') ||
+                        'Client';
+                      const statusLabel =
+                        requestRow.status === 'approved'
+                          ? 'Approved'
+                          : requestRow.status === 'rejected'
+                            ? 'Rejected'
+                            : 'Pending';
+                      const statusClass =
+                        requestRow.status === 'approved'
+                          ? 'p8-chip p8-chip-success'
+                          : requestRow.status === 'rejected'
+                            ? 'p8-chip p8-chip-danger'
+                            : 'p8-chip p8-chip-warning';
+                      return (
+                        <tr key={`request-${requestRow.id ?? index}`}>
+                          <td data-label="Requested" data-primary="true">
+                            {formatDateTime(requestRow.created_at)}
+                            {canReviewRequests ? (
+                              <span className="p8-meta"> · {requesterName}</span>
+                            ) : null}
+                          </td>
+                          <td data-label="Credits" className="p8-numeric">
+                            {formatRupees(requestRow.amount)}
+                          </td>
+                          <td data-label="GST" className="p8-numeric">
+                            {formatRupees(requestRow.gst_amount)}
+                          </td>
+                          <td data-label="Total" data-primary="true" className="p8-numeric">
+                            {formatRupees(requestRow.total_amount)}
+                          </td>
+                          <td data-label="Reference / UTR">{requestRow.reference || '—'}</td>
+                          <td data-label="Status">
+                            <span className={statusClass}>{statusLabel}</span>
+                          </td>
+                          {canReviewRequests ? (
+                            <td data-label="Action">
+                              {requestRow.status === 'pending' ? (
+                                <div className="p8-row p8-row--actions">
+                                  <button
+                                    type="button"
+                                    className="p8-btn p8-btn-primary"
+                                    onClick={() => handleReviewRequest(requestRow, 'approve')}
+                                    disabled={reviewingId !== null || !online}
+                                  >
+                                    {reviewingId === requestRow.id ? 'Working…' : 'Approve'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="p8-btn p8-btn-secondary"
+                                    onClick={() => handleReviewRequest(requestRow, 'reject')}
+                                    disabled={reviewingId !== null || !online}
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          ) : null}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         ) : null}
-
-        <details className="p8-card p8-disclosure">
-          <summary className="p8-disclosure__summary">
-            <span className="p8-section-title" id="credit-honesty-heading">
-              How credit alerts work
-            </span>
-          </summary>
-          <p>{HONESTY_CREDIT_NEVER_STOPS}</p>
-        </details>
 
         {mode === 'agent' ? <p className="p8-note">{AGENT_NOTE}</p> : null}
         {mode === 'manager' ? <p className="p8-note">{MANAGER_NOTE}</p> : null}
@@ -1060,187 +1551,28 @@ export default function CreditPage() {
 
         {canLedger ? (
           <>
-            <section className="p8-card" aria-labelledby="credit-charges-heading">
+            <section className="p8-card" aria-labelledby="credit-topups-heading">
               <div className="p8-card-head">
-                <h2 className="p8-section-title" id="credit-charges-heading">
-                  Charges
-                </h2>
-                <div className="p8-toggle" role="group" aria-label="Charges view">
-                  <button
-                    type="button"
-                    aria-pressed={chargesView === 'day'}
-                    onClick={() => setChargesView('day')}
-                  >
-                    By day
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={chargesView === 'per_call'}
-                    onClick={() => setChargesView('per_call')}
-                  >
-                    Per-call charges
-                  </button>
-                </div>
-              </div>
-              <p className="p8-muted">
-                Charges appear after a completed call is processed. Charge = billed minutes × the
-                client rate in force on the call date. Unconnected outbound callbacks are not
-                charged; uncharged calls are not listed.
-              </p>
-
-              {sectionErrors.calls ? (
-                <div className="p8-banner p8-banner-danger" role="alert">
-                  <p>{LOAD_ERROR_COPY}</p>
-                  <button
-                    type="button"
-                    className="p8-btn p8-btn-secondary"
-                    onClick={() => load()}
-                    disabled={refreshing}
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : null}
-
-              {sectionErrors.ledger ? (
-                <div className="p8-banner p8-banner-danger" role="alert">
-                  <p>{LOAD_ERROR_COPY}</p>
-                  <button
-                    type="button"
-                    className="p8-btn p8-btn-secondary"
-                    onClick={() => load()}
-                    disabled={refreshing}
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : chargesView === 'day' ? (
-                hasCharges ? (
-                  <div className="p8-day-list">
-                    {view.charges_by_day.map((day) => {
-                      const open = expandedDates[day.date] === true;
-                      const controlsId = `credit-day-${day.date}`;
-                      return (
-                        <article className="p8-day-row" key={day.date}>
-                          <div className="p8-day-summary">
-                            <span className="p8-day-date">{day.label}</span>
-                            <span className="p8-numeric">{formatRupees(day.total)}</span>
-                            <span>{formatCount(day.count, 'call')}</span>
-                            <button
-                              type="button"
-                              className="p8-btn p8-btn-secondary"
-                              aria-expanded={open}
-                              aria-controls={controlsId}
-                              onClick={() => toggleDay(day)}
-                            >
-                              {open ? 'Hide calls' : 'Show calls'}
-                            </button>
-                          </div>
-                          {open ? (
-                            <ul className="p8-call-list" id={controlsId}>
-                              {day.calls.map((call, index) => (
-                                <li
-                                  className="p8-call-row"
-                                  key={`${day.date}-${call.id ?? call.call_id ?? index}`}
-                                >
-                                  {call.call_record_unavailable ? (
-                                    <span>Call record unavailable</span>
-                                  ) : (
-                                    <Link href={`/call?id=${call.call_id}`}>
-                                      Call · {formatDateTime(call.started_at)}
-                                    </Link>
-                                  )}
-                                  {call.call_details_unavailable ? (
-                                    <span>Call details unavailable</span>
-                                  ) : null}
-                                  {call.duration_sec !== null ? (
-                                    <span>{formatDuration(call.duration_sec)}</span>
-                                  ) : null}
-                                  {call.billed_minutes !== null ? (
-                                    <span className="p8-numeric">
-                                      {call.billed_minutes} billed min
-                                    </span>
-                                  ) : null}
-                                  <span>{directionLabel(call.direction)}</span>
-                                  <span className="p8-numeric">{formatRupees(call.charge)}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-                        </article>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="p8-empty">
-                    <strong className="p8-empty-title">No charges in the last 30 days.</strong>
-                    <p>
-                      Charges appear here after a completed call is processed. Unconnected
-                      outbound callbacks are not charged.
-                    </p>
-                  </div>
-                )
-              ) : hasPerCall ? (
-                <div className="p8-table-wrap">
-                  <table className="p8-table p8-table--cards">
-                    <thead>
-                      <tr>
-                        <th scope="col">Call</th>
-                        <th scope="col">Started</th>
-                        <th scope="col">Direction</th>
-                        <th scope="col">Billed minutes</th>
-                        <th scope="col">Charge</th>
-                        <th scope="col">Charged at</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {view.per_call_charges.map((call, index) => (
-                        <tr key={`per-call-${call.id ?? call.call_id ?? index}`}>
-                          <td data-label="Call" data-primary="true">
-                            {call.call_record_unavailable ? (
-                              <span>Call record unavailable</span>
-                            ) : (
-                              <Link href={`/call?id=${call.call_id}`}>
-                                Call · {formatDateTime(call.started_at)}
-                              </Link>
-                            )}
-                            {call.call_details_unavailable ? (
-                              <span> Call details unavailable</span>
-                            ) : null}
-                          </td>
-                          <td data-label="Started">{formatDateTime(call.started_at)}</td>
-                          <td data-label="Direction">{directionLabel(call.direction)}</td>
-                          <td data-label="Billed minutes" className="p8-numeric">
-                            {call.billed_minutes !== null ? call.billed_minutes : '—'}
-                          </td>
-                          <td data-label="Charge" data-primary="true" className="p8-numeric">
-                            {formatRupees(call.charge)}
-                          </td>
-                          <td data-label="Charged at">{formatDateTime(call.created_at)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="p8-empty">
-                  <strong className="p8-empty-title">No charges in the last 30 days.</strong>
-                  <p>
-                    Charges appear here after a completed call is processed. Unconnected outbound
-                    callbacks are not charged.
+                <div>
+                  <h2 className="p8-section-title" id="credit-topups-heading">
+                    Top-up history
+                  </h2>
+                  <p className="p8-muted">
+                    Latest 50 top-ups, newest first. GST is recorded on each entry and invoiced
+                    outside the dashboard; it is not added to the credit balance.
                   </p>
                 </div>
-              )}
-            </section>
-
-            <section className="p8-card" aria-labelledby="credit-topups-heading">
-              <h2 className="p8-section-title" id="credit-topups-heading">
-                Top-ups
-              </h2>
-              <p className="p8-muted">
-                Latest 50 top-ups, newest first. GST is recorded on each entry and invoiced outside
-                the dashboard; it is not added to the credit balance.
-              </p>
+                {canResetCredits ? (
+                  <button
+                    type="button"
+                    className="p8-btn p8-btn-secondary"
+                    onClick={openClearDialog}
+                    disabled={clearSaving || refreshing || !online}
+                  >
+                    Clear history
+                  </button>
+                ) : null}
+              </div>
 
               {sectionErrors.ledger ? (
                 <div className="p8-banner p8-banner-danger" role="alert">
@@ -1305,168 +1637,7 @@ export default function CreditPage() {
                 </>
               )}
             </section>
-
-            {view.has_adjustments ? (
-              <section className="p8-card" aria-labelledby="credit-adjustments-heading">
-                <h2 className="p8-section-title" id="credit-adjustments-heading">
-                  Adjustments &amp; refunds
-                </h2>
-                <p className="p8-muted">
-                  Entries already included in the balance. They are not created from this screen.
-                </p>
-                <div className="p8-table-wrap">
-                  <table className="p8-table p8-table--cards">
-                    <thead>
-                      <tr>
-                        <th scope="col">Kind</th>
-                        <th scope="col">Recorded</th>
-                        <th scope="col">Amount</th>
-                        <th scope="col">Reference</th>
-                        <th scope="col">Note</th>
-                        <th scope="col">Recorded by</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {view.adjustments.map((row, index) => (
-                        <tr key={`adjustment-${row.id ?? index}`}>
-                          <td data-label="Kind" data-primary="true">
-                            <span className="p8-chip p8-chip-neutral">
-                              {row.kind === 'refund' ? 'Refund' : 'Adjustment'}
-                            </span>
-                          </td>
-                          <td data-label="Recorded" data-primary="true">
-                            {formatDateTime(row.created_at)}
-                          </td>
-                          <td data-label="Amount" className="p8-numeric">
-                            {formatRupees(row.amount)}
-                          </td>
-                          <td data-label="Reference">
-                            {row.reference.length > 0 ? row.reference : '—'}
-                          </td>
-                          <td data-label="Note">{row.note.length > 0 ? row.note : '—'}</td>
-                          <td data-label="Recorded by">{row.recorded_by_name || '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            ) : null}
           </>
-        ) : null}
-
-        {canAlerts ? (
-          <section className="p8-card" aria-labelledby="credit-alert-settings-heading">
-            <h2 className="p8-section-title" id="credit-alert-settings-heading">
-              Alert settings
-            </h2>
-            <p className="p8-muted">
-              These settings are managed in Settings. Alerts repeat while credit is low, at about
-              one day of credit left, at zero and within the negative grace limit.
-            </p>
-            {sectionErrors.alerts ? (
-              <div className="p8-banner p8-banner-danger" role="alert">
-                <p>{LOAD_ERROR_COPY}</p>
-                <button
-                  type="button"
-                  className="p8-btn p8-btn-secondary"
-                  onClick={() => load()}
-                  disabled={refreshing}
-                >
-                  Retry
-                </button>
-              </div>
-            ) : (
-              <dl className="p8-dl">
-                <div>
-                  <dt>Low-credit level</dt>
-                  <dd>
-                    {settings && settings.low_balance_amount !== null &&
-                    settings.low_balance_amount !== undefined
-                      ? formatRupees(settings.low_balance_amount)
-                      : 'Not set'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Negative grace</dt>
-                  <dd>
-                    {settings && settings.negative_grace !== null &&
-                    settings.negative_grace !== undefined
-                      ? formatRupees(settings.negative_grace)
-                      : 'Not set'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Alert email</dt>
-                  <dd>
-                    {alertEmailLabel(settings)}
-                    <p className="p8-meta">{HONESTY_EMAIL}</p>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Daily summary</dt>
-                  <dd>
-                    {dailySummaryLabel(settings)}
-                    <p className="p8-meta">{HONESTY_DIGEST}</p>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Alert WhatsApp</dt>
-                  <dd>Not available yet.</dd>
-                </div>
-              </dl>
-            )}
-            <p className="p8-meta">
-              <Link href="/settings#settings-notifications">Edit alert settings in Settings</Link>
-            </p>
-          </section>
-        ) : null}
-
-        {canGuard ? (
-          <section className="p8-card" aria-labelledby="credit-guard-heading">
-            <h2 className="p8-section-title" id="credit-guard-heading">
-              Credit guard
-            </h2>
-            {sectionErrors.guard ? (
-              <div className="p8-banner p8-banner-danger" role="alert">
-                <p>{LOAD_ERROR_COPY}</p>
-                <button
-                  type="button"
-                  className="p8-btn p8-btn-secondary"
-                  onClick={() => load()}
-                  disabled={refreshing}
-                >
-                  Retry
-                </button>
-              </div>
-            ) : jobRun ? (
-              <div className="p8-row">
-                <p className="p8-muted">
-                  Credit guard last run: {formatDateTime(jobRun.started_at)} —{' '}
-                  {jobRun.ok === true ? 'OK' : 'Failed'}.
-                </p>
-                <span
-                  className={
-                    jobRun.ok === true
-                      ? 'p8-chip p8-chip-success'
-                      : 'p8-chip p8-chip-danger'
-                  }
-                >
-                  <StatusIcon ok={jobRun.ok === true} />
-                  {jobRun.ok === true ? 'OK' : 'Failed'}
-                </span>
-                {mode === 'admin' && jobRun.id !== null && jobRun.id !== undefined ? (
-                  <span className="p8-meta">Job {String(jobRun.id)}</span>
-                ) : null}
-              </div>
-            ) : (
-              <p className="p8-muted">No run recorded yet.</p>
-            )}
-            <p className="p8-muted">
-              Credit guard runs every 5 minutes and raises low-credit, one-day-credit and zero/grace
-              alerts; calls are never stopped automatically.
-            </p>
-          </section>
         ) : null}
 
         {toast ? (
@@ -1485,7 +1656,7 @@ export default function CreditPage() {
           >
             <div className="p8-dialog-body">
               <h2 className="p8-dialog-title" id="credit-topup-title">
-                Record a top-up
+                Add credits
               </h2>
 
               {step === 'form' ? (
@@ -1721,6 +1892,301 @@ export default function CreditPage() {
               )}
             </div>
           </dialog>
+        ) : null}
+
+        {requestDialogOpen ? (
+          <div
+            className="p8-modal-backdrop"
+            role="presentation"
+            onClick={closeRequestDialog}
+          >
+            <div
+              className="p8-modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="credit-request-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h2 className="p8-dialog-title" id="credit-request-title">
+                Add credits — pay via UPI
+              </h2>
+              <form className="p8-form" onSubmit={handleRequestSubmit} noValidate>
+                <div className="p8-field">
+                  <label className="p8-label" htmlFor="credit-request-amount">
+                    Credits amount (INR)
+                  </label>
+                  <input
+                    id="credit-request-amount"
+                    className="p8-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={requestForm.amount}
+                    disabled={requestSaving}
+                    onChange={handleRequestFieldChange('amount')}
+                  />
+                  <p className="p8-field-hint">
+                    Enter the credits you want to add. 18% GST is added to the total payable.
+                  </p>
+                </div>
+
+                <div className="p8-bill" aria-label="Payment bill">
+                  <div>
+                    <span>Credits</span>
+                    <strong className="p8-numeric">{formatRupees(requestCredits)}</strong>
+                  </div>
+                  <div>
+                    <span>GST (18%)</span>
+                    <strong className="p8-numeric">{formatRupees(requestGst)}</strong>
+                  </div>
+                  <div className="p8-bill__total">
+                    <span>Total to pay</span>
+                    <strong className="p8-numeric">{formatRupees(requestTotal)}</strong>
+                  </div>
+                </div>
+
+                <div className="p8-qr-box">
+                  {requestCredits > 0 ? (
+                    qrDataUrl ? (
+                      <img
+                        className="p8-qr"
+                        src={qrDataUrl}
+                        alt={`UPI QR code to pay ${formatRupees(requestTotal)}`}
+                      />
+                    ) : (
+                      <p className="p8-muted">{qrError || 'Generating QR code…'}</p>
+                    )
+                  ) : (
+                    <p className="p8-muted">Enter an amount to generate the payment QR.</p>
+                  )}
+                  <p className="p8-qr-id">
+                    UPI ID: <strong>{UPI_ID}</strong>
+                  </p>
+                  <p className="p8-field-hint">
+                    Scan with any UPI app, pay the total amount, then submit this request. Adding
+                    the UTR / reference number helps the admin verify faster, but it is optional.
+                  </p>
+                </div>
+
+                <div className="p8-field">
+                  <label className="p8-label" htmlFor="credit-request-reference">
+                    UTR / payment reference (optional)
+                  </label>
+                  <input
+                    id="credit-request-reference"
+                    className="p8-input"
+                    type="text"
+                    maxLength={120}
+                    value={requestForm.reference}
+                    disabled={requestSaving}
+                    onChange={handleRequestFieldChange('reference')}
+                  />
+                  <p className="p8-field-hint">
+                    Add the UTR from your payment app if you have it. You can also submit without
+                    it.
+                  </p>
+                </div>
+
+                <div className="p8-field">
+                  <label className="p8-label" htmlFor="credit-request-note">
+                    Note (optional)
+                  </label>
+                  <input
+                    id="credit-request-note"
+                    className="p8-input"
+                    type="text"
+                    maxLength={500}
+                    value={requestForm.note}
+                    disabled={requestSaving}
+                    onChange={handleRequestFieldChange('note')}
+                  />
+                </div>
+
+                {requestError ? (
+                  <p className="p8-banner p8-banner-danger" role="alert">
+                    {requestError}
+                  </p>
+                ) : null}
+                {!online ? <p className="p8-muted">Changes are turned off while offline.</p> : null}
+
+                <div className="p8-dialog-actions">
+                  <button
+                    type="button"
+                    className="p8-btn p8-btn-secondary"
+                    onClick={closeRequestDialog}
+                    disabled={requestSaving}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="p8-btn p8-btn-primary"
+                    disabled={requestSaving || !online}
+                  >
+                    {requestSaving ? 'Submitting…' : 'Submit payment request'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        ) : null}
+
+        {editDialogOpen ? (
+          <div className="p8-modal-backdrop" role="presentation" onClick={closeEditDialog}>
+            <div
+              className="p8-modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="credit-set-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h2 className="p8-dialog-title" id="credit-set-title">
+                Edit credits
+              </h2>
+              <p className="p8-muted">
+                Current balance: <strong>{formatRupees(summaryView.balance)}</strong>
+              </p>
+              <div className="p8-field">
+                <label className="label" htmlFor="credit-set-amount">
+                  New credit balance (INR)
+                </label>
+                <input
+                  id="credit-set-amount"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  className="p8-input"
+                  value={editAmount}
+                  onChange={(event) => setEditAmount(event.target.value)}
+                  disabled={editSaving}
+                  autoFocus
+                />
+                {editAmount !== '' && Number.isFinite(Number(editAmount)) && Number(editAmount) >= 0 ? (
+                  <p className="p8-field-hint">
+                    Balance will be set to <strong>{formatRupees(Number(editAmount))}</strong>.
+                  </p>
+                ) : null}
+              </div>
+              <p>
+                This adds one adjustment entry for the difference between the current balance and
+                the amount you enter. Top-up history is not changed.
+              </p>
+              {editError ? (
+                <p className="p8-banner p8-banner-danger" role="alert">
+                  {editError}
+                </p>
+              ) : null}
+              <div className="p8-dialog-actions">
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-secondary"
+                  onClick={closeEditDialog}
+                  disabled={editSaving}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-primary"
+                  onClick={handleEditSubmit}
+                  disabled={editSaving || !online}
+                >
+                  {editSaving ? 'Saving...' : 'Save credits'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {resetDialogOpen ? (
+          <div className="p8-modal-backdrop" role="presentation" onClick={closeResetDialog}>
+            <div
+              className="p8-modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="credit-reset-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h2 className="p8-dialog-title" id="credit-reset-title">
+                Reset credits
+              </h2>
+              <p className="p8-muted">
+                Current balance: <strong>{formatRupees(summaryView.balance)}</strong>
+              </p>
+              <p>
+                This adds an adjustment entry and sets the credit balance to ₹0. This cannot be
+                undone.
+              </p>
+              {resetError ? (
+                <p className="p8-banner p8-banner-danger" role="alert">
+                  {resetError}
+                </p>
+              ) : null}
+              <div className="p8-dialog-actions">
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-secondary"
+                  onClick={closeResetDialog}
+                  disabled={resetSaving}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-primary"
+                  onClick={handleResetSubmit}
+                  disabled={resetSaving || !online}
+                >
+                  {resetSaving ? 'Resetting…' : 'Reset credits to ₹0'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {clearDialogOpen ? (
+          <div className="p8-modal-backdrop" role="presentation" onClick={closeClearDialog}>
+            <div
+              className="p8-modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="credit-clear-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h2 className="p8-dialog-title" id="credit-clear-title">
+                Clear top-up history
+              </h2>
+              <p>
+                This hides all top-up entries from the history list. The wallet balance is not
+                changed.
+              </p>
+              {clearError ? (
+                <p className="p8-banner p8-banner-danger" role="alert">
+                  {clearError}
+                </p>
+              ) : null}
+              <div className="p8-dialog-actions">
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-secondary"
+                  onClick={closeClearDialog}
+                  disabled={clearSaving}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="p8-btn p8-btn-primary"
+                  onClick={handleClearHistory}
+                  disabled={clearSaving || !online}
+                >
+                  {clearSaving ? 'Clearing…' : 'Clear history'}
+                </button>
+              </div>
+            </div>
+          </div>
         ) : null}
 
         {footer}

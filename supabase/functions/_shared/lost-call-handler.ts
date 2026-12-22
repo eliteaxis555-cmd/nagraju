@@ -36,6 +36,7 @@ import {
   jsonResponse,
   methodNotAllowed,
   preflightResponse,
+  readRequestTextWithCap,
 } from './dashboard-auth.ts';
 import {
   buildLostCallCheckResponse,
@@ -242,32 +243,14 @@ async function readJsonBodyWithCap(
   request: Request,
   maxBytes: number,
 ): Promise<CappedJsonBodyResult> {
-  const contentLengthHeader =
-    request && request.headers ? request.headers.get('content-length') : null;
-  if (typeof contentLengthHeader === 'string' && /^\d+$/.test(contentLengthHeader.trim())) {
-    const declared = Number(contentLengthHeader.trim());
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return { ok: false, response: tooLargeResponse() };
-    }
+  const textResult = await readRequestTextWithCap(request, maxBytes);
+  if (!textResult.ok) {
+    return {
+      ok: false,
+      response: textResult.tooLarge ? tooLargeResponse() : invalidPayloadResponse(),
+    };
   }
-  let raw: string;
-  try {
-    raw = await request.text();
-  } catch {
-    return { ok: false, response: invalidPayloadResponse() };
-  }
-  if (typeof raw !== 'string') {
-    return { ok: false, response: invalidPayloadResponse() };
-  }
-  let bytes: number;
-  try {
-    bytes = new TextEncoder().encode(raw).length;
-  } catch {
-    return { ok: false, response: invalidPayloadResponse() };
-  }
-  if (bytes > maxBytes) {
-    return { ok: false, response: tooLargeResponse() };
-  }
+  const raw = textResult.raw;
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

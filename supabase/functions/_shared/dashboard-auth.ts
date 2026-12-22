@@ -5,8 +5,8 @@
  *
  * Erasable TypeScript only: no enums, no namespaces, no Node/Deno imports, no
  * environment reads, no I/O and no logging. Only Web globals (Request,
- * Response, Headers, TextEncoder) are used so `node --test` runs this module
- * today and Deno runs it unchanged in the Edge entries.
+ * Response, Headers, TextEncoder, TextDecoder) are used so `node --test` runs
+ * this module today and Deno runs it unchanged in the Edge entries.
  *
  * Security contract (T-5-06): authenticateDashboardRequest checks the
  * Authorization header, verifies the user access token through the injected
@@ -246,6 +246,101 @@ export type DashboardBodyResult =
   | { ok: true; body: Record<string, unknown> }
   | { ok: false; response: Response };
 
+export type CappedRequestTextResult =
+  | { ok: true; raw: string }
+  | { ok: false; tooLarge: boolean };
+
+/**
+ * Read a request body as UTF-8 text with a hard byte cap. Uses a streaming
+ * reader when available so an oversized chunked/no-Content-Length body is
+ * cancelled as soon as the cap is crossed instead of buffering the full body.
+ * Falls back to request.text() for simple test doubles without a stream.
+ */
+export async function readRequestTextWithCap(
+  request: Request,
+  maxBytes: number = MAX_DASHBOARD_BODY_BYTES,
+): Promise<CappedRequestTextResult> {
+  const limit =
+    typeof maxBytes === 'number' && Number.isFinite(maxBytes) && maxBytes >= 0
+      ? Math.floor(maxBytes)
+      : MAX_DASHBOARD_BODY_BYTES;
+  try {
+    const contentLength = request && request.headers ? request.headers.get('content-length') : null;
+    if (typeof contentLength === 'string' && /^\d+$/.test(contentLength.trim())) {
+      const declared = Number(contentLength.trim());
+      if (Number.isFinite(declared) && declared > limit) {
+        return { ok: false, tooLarge: true };
+      }
+    }
+
+    const body = request ? (request as unknown as { body?: unknown }).body : null;
+    const stream =
+      body !== null && typeof body === 'object'
+        ? (body as { getReader?: unknown })
+        : null;
+    if (stream && typeof stream.getReader === 'function') {
+      const reader = (stream as {
+        getReader(): {
+          read(): Promise<{ done?: boolean; value?: unknown }>;
+          cancel?: () => unknown;
+        };
+      }).getReader();
+      const decoder = new TextDecoder();
+      const encoder = new TextEncoder();
+      let total = 0;
+      let raw = '';
+      const cancel = async (): Promise<void> => {
+        try {
+          if (typeof reader.cancel === 'function') await reader.cancel();
+        } catch {
+          // Best-effort stream cancellation.
+        }
+      };
+      try {
+        for (;;) {
+          const step = await reader.read();
+          if (!step || step.done === true) break;
+          const value = step.value;
+          let chunk: Uint8Array;
+          if (value instanceof Uint8Array) chunk = value;
+          else if (value instanceof ArrayBuffer) chunk = new Uint8Array(value);
+          else if (ArrayBuffer.isView(value)) {
+            chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+          } else if (typeof value === 'string') chunk = encoder.encode(value);
+          else {
+            await cancel();
+            return { ok: false, tooLarge: false };
+          }
+          total += chunk.byteLength;
+          if (total > limit) {
+            await cancel();
+            return { ok: false, tooLarge: true };
+          }
+          raw += decoder.decode(chunk, { stream: true });
+        }
+        raw += decoder.decode();
+        return { ok: true, raw };
+      } catch {
+        await cancel();
+        return { ok: false, tooLarge: false };
+      }
+    }
+
+    let raw: string;
+    try {
+      raw = await request.text();
+    } catch {
+      return { ok: false, tooLarge: false };
+    }
+    if (typeof raw !== 'string') return { ok: false, tooLarge: false };
+    const bytes = new TextEncoder().encode(raw).length;
+    if (bytes > limit) return { ok: false, tooLarge: true };
+    return { ok: true, raw };
+  } catch {
+    return { ok: false, tooLarge: false };
+  }
+}
+
 /**
  * Read and validate a JSON object body with a hard 64 KiB cap. Never echoes
  * raw body content, invalid JSON text or parser messages.
@@ -268,22 +363,9 @@ export async function readJsonBody(
   });
 
   try {
-    const contentLength = request && request.headers ? request.headers.get('content-length') : null;
-    if (typeof contentLength === 'string' && /^\d+$/.test(contentLength.trim())) {
-      const declared = Number(contentLength.trim());
-      if (Number.isFinite(declared) && declared > limit) return tooLarge();
-    }
-
-    let raw: string;
-    try {
-      raw = await request.text();
-    } catch {
-      return invalidJson();
-    }
-    if (typeof raw !== 'string') return invalidJson();
-
-    const bytes = new TextEncoder().encode(raw).length;
-    if (bytes > limit) return tooLarge();
+    const textResult = await readRequestTextWithCap(request, limit);
+    if (!textResult.ok) return textResult.tooLarge ? tooLarge() : invalidJson();
+    const raw = textResult.raw;
 
     let parsed: unknown;
     try {

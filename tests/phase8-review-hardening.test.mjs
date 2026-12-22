@@ -7,6 +7,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  readJsonBody,
+  readRequestTextWithCap,
+} from '../supabase/functions/_shared/dashboard-auth.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -245,6 +249,69 @@ test('LW-04: reports page and helper have no dead email_not_configured branch', 
   assert.ok(!page.includes("code === 'email_not_configured'"));
   assert.ok(handler.includes('email_copy'));
   assert.ok(page.includes('buildManualBackupResult(result.data)'));
+});
+
+test('LW-06: request body caps stream and cancel oversized chunked bodies before buffering', async () => {
+  const authSource = read('supabase/functions/_shared/dashboard-auth.ts');
+  const lostSource = read('supabase/functions/_shared/lost-call-handler.ts');
+  assert.ok(authSource.includes('export async function readRequestTextWithCap'));
+  assert.ok(authSource.includes('getReader()'));
+  assert.ok(authSource.includes('reader.cancel()'));
+  assert.ok(lostSource.includes('readRequestTextWithCap(request, maxBytes)'));
+  assert.ok(!lostSource.includes('await request.text()'));
+
+  let cancelled = false;
+  let readCalls = 0;
+  const chunk = new Uint8Array(70000).fill(97);
+  const fakeOversized = {
+    headers: new Headers({ 'content-type': 'application/json' }),
+    body: {
+      getReader() {
+        return {
+          async read() {
+            readCalls += 1;
+            return { done: false, value: chunk };
+          },
+          async cancel() {
+            cancelled = true;
+          },
+        };
+      },
+    },
+    async text() {
+      throw new Error('must not buffer full body');
+    },
+  };
+  const result = await readJsonBody(fakeOversized);
+  assert.equal(result.ok, false);
+  assert.equal(result.response.status, 413);
+  assert.deepEqual(await result.response.json(), {
+    ok: false,
+    error: 'payload_too_large',
+  });
+  assert.equal(cancelled, true);
+  assert.equal(readCalls, 1);
+
+  const smallCap = await readRequestTextWithCap(
+    {
+      headers: new Headers(),
+      body: {
+        getReader() {
+          let sent = false;
+          return {
+            async read() {
+              if (sent) return { done: true, value: undefined };
+              sent = true;
+              return { done: false, value: new TextEncoder().encode('{"a":1}') };
+            },
+            async cancel() {},
+          };
+        },
+      },
+    },
+    16,
+  );
+  assert.deepEqual(smallCap, { ok: true, raw: '{"a":1}' });
 });
 
 test('LW-03: backup list failure reports unknown copies and upload paths use millisecond precision', () => {

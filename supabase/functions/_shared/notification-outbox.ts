@@ -8,6 +8,9 @@
  *
  * Flow: claim pending notifications (RPC phase8_claim_notifications), read
  * the allowlisted settings.alert_email, then for each claimed row:
+ *   - if reading alert_email fails (throws or returns a failed/malformed
+ *     result), leave rows in the sending state for the stale-reset retry path
+ *     and count them as failed (never permanently not_configured);
  *   - if the recipient is blank or the email sender is unavailable, record
  *     not_configured with sent=false and make ZERO provider calls;
  *   - otherwise send one email with a fixed subject derived from the
@@ -174,22 +177,32 @@ function normaliseClaimedRow(row: Record<string, unknown>): ClaimedNotification 
   return { id, kind, ref_id: refId, body };
 }
 
-function extractAlertEmail(result: unknown): string | null {
+type AlertEmailRead =
+  | { ok: true; email: string | null }
+  | { ok: false };
+
+function parseAlertEmailResult(result: unknown): AlertEmailRead {
   if (typeof result === 'string') {
     const trimmed = result.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    return { ok: true, email: trimmed.length > 0 ? trimmed : null };
   }
-  if (!isPlainObject(result)) return null;
-  if (result.ok === false) return null;
+  if (!isPlainObject(result)) return { ok: false };
+  if (result.ok === false) return { ok: false };
   const raw =
     typeof result.email === 'string'
       ? result.email
       : typeof result.alert_email === 'string'
         ? result.alert_email
-        : null;
-  if (raw === null) return null;
+        : result.email === null || result.alert_email === null
+          ? ''
+          : null;
+  if (raw === null) {
+    // Missing email keys on a successful response is a valid unconfigured
+    // settings row only when the object explicitly carries ok: true.
+    return result.ok === true ? { ok: true, email: null } : { ok: false };
+  }
   const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  return { ok: true, email: trimmed.length > 0 ? trimmed : null };
 }
 
 function isSenderUsable(sender: unknown): sender is OutboxEmailSender {
@@ -227,12 +240,28 @@ export async function drainNotificationOutbox(deps: {
     if (rows.length === 0) return counts;
 
     let recipient: string | null = null;
-    try {
-      if (typeof deps.store.getAlertEmail === 'function') {
-        recipient = extractAlertEmail(await deps.store.getAlertEmail());
+    let recipientReadOk = true;
+    if (typeof deps.store.getAlertEmail === 'function') {
+      try {
+        const parsedEmail = parseAlertEmailResult(await deps.store.getAlertEmail());
+        if (parsedEmail.ok) {
+          recipient = parsedEmail.email;
+        } else {
+          recipientReadOk = false;
+        }
+      } catch {
+        recipientReadOk = false;
       }
-    } catch {
-      recipient = null;
+    }
+
+    if (!recipientReadOk) {
+      // Transient settings read failure: do not finalize claimed rows as
+      // not_configured. Leave them in 'sending' so phase8_claim_notifications
+      // resets stale sending rows back to pending for retry.
+      for (const row of rows) {
+        counts.failed += 1;
+      }
+      return counts;
     }
 
     const senderUsable = isSenderUsable(deps.emailSender);

@@ -1183,8 +1183,51 @@ test('15. notification outbox isolates per-row errors, handles provider outcomes
   });
   assert.deepEqual(
     await drainNotificationOutbox({ store: getEmailError, emailSender: makeSender() }),
-    { sent: 0, not_configured: 1, failed: 0 },
+    { sent: 0, not_configured: 0, failed: 1 },
   );
+  assert.equal(
+    getEmailError.calls.filter((c) => c.method === 'finishNotification').length,
+    0,
+    'transient alert email read failure leaves row sending for stale reset',
+  );
+
+  const getEmailFailedResult = makeOutboxStore({
+    claimPendingNotifications: async () => ({ ok: true, rows: [rows[0]] }),
+    getAlertEmail: async () => ({ ok: false, error: 'store_error' }),
+  });
+  assert.deepEqual(
+    await drainNotificationOutbox({ store: getEmailFailedResult, emailSender: makeSender() }),
+    { sent: 0, not_configured: 0, failed: 1 },
+  );
+  assert.equal(
+    getEmailFailedResult.calls.filter((c) => c.method === 'finishNotification').length,
+    0,
+  );
+
+  const getEmailMalformed = makeOutboxStore({
+    claimPendingNotifications: async () => ({ ok: true, rows: [rows[0]] }),
+    getAlertEmail: async () => null,
+  });
+  assert.deepEqual(
+    await drainNotificationOutbox({ store: getEmailMalformed, emailSender: makeSender() }),
+    { sent: 0, not_configured: 0, failed: 1 },
+  );
+
+  // A successful settings row with an explicit null/blank email is genuinely
+  // not_configured and is finalized as such.
+  for (const blank of [{ ok: true, email: null }, { ok: true, email: '  ' }]) {
+    const blankStore = makeOutboxStore({
+      claimPendingNotifications: async () => ({ ok: true, rows: [rows[0]] }),
+      getAlertEmail: async () => blank,
+    });
+    assert.deepEqual(
+      await drainNotificationOutbox({ store: blankStore, emailSender: makeSender() }),
+      { sent: 0, not_configured: 1, failed: 0 },
+    );
+    const finishes = blankStore.calls.filter((c) => c.method === 'finishNotification');
+    assert.equal(finishes.length, 1);
+    assert.equal(finishes[0].status, 'not_configured');
+  }
 
   // Malformed rows ignored; batch limit clamps 1..50.
   const limitStore = makeOutboxStore({

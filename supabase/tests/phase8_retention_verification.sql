@@ -271,9 +271,9 @@ begin
         (coalesce(sum(
           case when (o.metadata ->> 'size') ~ '^[0-9]+$'
                then (o.metadata ->> 'size')::bigint else 0 end
-        ), 0)::numeric / (1024::numeric * 1024 * 1024)) * 100, 1), 0)$q$
-      into v_storage_expected
-      from storage.objects o;
+        ), 0)::numeric / (1024::numeric * 1024 * 1024)) * 100, 1), 0)
+      from storage.objects o$q$
+      into v_storage_expected;
     if v_storage is not distinct from coalesce(v_storage_expected, 0) then
       raise notice 'PASS: phase8_storage_percent matches storage.objects metadata size / 1 GB';
     else
@@ -704,7 +704,7 @@ begin
      and v_starred is true then
     raise notice 'PASS: trimmed call keeps audio state/path/bytes/star and clears transcript only';
   else
-    raise exception 'FAIL: trimmed call audio/transcript state wrong (%)',
+    raise exception 'FAIL: trimmed call audio/transcript state wrong (%, %, %, %, %)',
       v_transcript, v_state, v_path, v_bytes, v_starred;
   end if;
 
@@ -1072,7 +1072,7 @@ begin
      and v_starred is true then
     raise notice 'PASS: clear sets evicted and nulls archive fields, setting audio_evicted_at and keeping transcript/star';
   else
-    raise exception 'FAIL: clear call fields wrong (%)',
+    raise exception 'FAIL: clear call fields wrong (%, %, %, %, %, %, %)',
       v_state, v_path, v_bytes, v_archived_at, v_evicted_at, v_transcript, v_starred;
   end if;
 
@@ -1123,7 +1123,7 @@ begin
      and v_starred is false then
     raise notice 'PASS: mark sets archived/path/bytes/archived_at now and keeps transcript';
   else
-    raise exception 'FAIL: marked call fields wrong (%)',
+    raise exception 'FAIL: marked call fields wrong (%, %, %, %, %, %)',
       v_state, v_path, v_bytes, v_archived_at, v_transcript, v_starred;
   end if;
 
@@ -1147,7 +1147,7 @@ begin
      and v_bytes = 500 then
     raise notice 'PASS: mark already archived call changes nothing and returns changed false';
   else
-    raise exception 'FAIL: mark archived call mutated (%)', v_res, v_path, v_bytes;
+    raise exception 'FAIL: mark archived call mutated (%, %, %)', v_res, v_path, v_bytes;
   end if;
 
   v_res := public.phase8_audio_archive_mark(

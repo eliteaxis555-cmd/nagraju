@@ -743,7 +743,7 @@ begin
      and position('synthetic transcript text 87' in v_body) = 0 then
     raise notice 'PASS: digest delivery inserts daily_digest notification with counts-only PII-free body';
   else
-    raise exception 'FAIL: digest delivery notification wrong (%)', v_kind, v_ref, v_body, v_sent, v_status;
+    raise exception 'FAIL: digest delivery notification wrong (%, %, %, %, %)', v_kind, v_ref, v_body, v_sent, v_status;
   end if;
 
   select count(*)::int into v_count
@@ -787,7 +787,7 @@ begin
      and position('calls 3' in v_body) = 0 then
     raise notice 'PASS: repeated digest delivery for same IST day updates the single row';
   else
-    raise exception 'FAIL: digest delivery upsert wrong (%)', v_id2, v_count, v_body, v_sent, v_status;
+    raise exception 'FAIL: digest delivery upsert wrong (%, %, %, %, %)', v_id2, v_count, v_body, v_sent, v_status;
   end if;
 
   v_res3 := public.phase8_record_digest_delivery(
@@ -817,7 +817,7 @@ begin
      ) then
     raise notice 'PASS: digest delivery keeps one row per IST day';
   else
-    raise exception 'FAIL: digest delivery second day wrong (%)', v_res3, v_count;
+    raise exception 'FAIL: digest delivery second day wrong (%, %)', v_res3, v_count;
   end if;
 
   begin

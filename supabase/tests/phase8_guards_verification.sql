@@ -181,7 +181,7 @@ begin
       v_jsons[i]
     );
     v_gate := public.phase8_sla_gate_open();
-    if v_gate is v_expected[i] then
+    if v_gate is not distinct from v_expected[i] then
       raise notice 'PASS: phase8_sla_gate_open % for %', v_gate, v_jsons[i];
     else
       raise exception 'FAIL: phase8_sla_gate_open % for % (expected %)',
@@ -295,7 +295,7 @@ begin
      and (select count(*) from public.wallet_entries) = 1 then
     raise notice 'PASS: wallet guard never mutates settings or wallet rows';
   else
-    raise exception 'FAIL: wallet guard mutated settings/wallet (%)';
+    raise exception 'FAIL: wallet guard mutated settings/wallet';
   end if;
 
   v_res := public.phase8_wallet_guard_cycle('2026-12-21T04:00:00.000Z'::timestamptz);
@@ -508,7 +508,7 @@ begin
      and v_events = 0 then
     raise notice 'PASS: ticket SLA gate closed performs zero DML';
   else
-    raise exception 'FAIL: ticket SLA gate closed mutated data (%)';
+    raise exception 'FAIL: ticket SLA gate closed mutated data';
   end if;
 
   execute $q$update public.tickets set status = 'closed' where id = '00000000-0000-4000-8000-000000008501'$q$;

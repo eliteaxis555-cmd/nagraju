@@ -103,7 +103,7 @@ test('HI-01: 017 restricts wallet_entries ledger reads to admin/manager/viewer a
   for (const marker of [
     'wallet_entries_select_ledger_roles',
     'wallet_entries_select_active',
-    "p.cmd in ('a', 'w', 'd')",
+    "p.polcmd in ('a', 'w', 'd')",
     'security_invoker',
     'agent ledger denied',
     'is_active_user()',

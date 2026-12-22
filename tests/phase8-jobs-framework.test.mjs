@@ -322,7 +322,7 @@ test('3. all 14 new functions are SECURITY DEFINER pinned search_path with corre
   for (const name of triggers) {
     assert.match(
       cleaned,
-      new RegExp(`revoke all on function public\\.${name}\\(\\) from public, anon, authenticated;`, 'i'),
+      new RegExp(`revoke all on function public\\.${name}\\(\\) from public, anon, authenticated(?:, service_role)?;`, 'i'),
     );
     assert.ok(
       !new RegExp(`grant execute on function public\\.${name}\\(\\)`, 'i').test(cleaned),

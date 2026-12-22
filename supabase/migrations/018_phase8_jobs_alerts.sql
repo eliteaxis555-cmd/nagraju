@@ -776,7 +776,7 @@ begin
 end;
 $$;
 
-revoke all on function public.phase8_sync_digest_schedule() from public, anon, authenticated;
+revoke all on function public.phase8_sync_digest_schedule() from public, anon, authenticated, service_role;
 
 drop trigger if exists phase8_sync_digest_schedule_trigger on public.settings;
 create trigger phase8_sync_digest_schedule_trigger
@@ -898,7 +898,7 @@ begin
 end;
 $$;
 
-revoke all on function public.phase8_ticket_alert_trigger() from public, anon, authenticated;
+revoke all on function public.phase8_ticket_alert_trigger() from public, anon, authenticated, service_role;
 
 drop trigger if exists phase8_ticket_alert_trigger on public.tickets;
 create trigger phase8_ticket_alert_trigger
@@ -936,7 +936,7 @@ begin
 end;
 $$;
 
-revoke all on function public.phase8_webhook_exhausted_trigger() from public, anon, authenticated;
+revoke all on function public.phase8_webhook_exhausted_trigger() from public, anon, authenticated, service_role;
 
 drop trigger if exists phase8_webhook_exhausted_trigger on public.webhook_events;
 create trigger phase8_webhook_exhausted_trigger

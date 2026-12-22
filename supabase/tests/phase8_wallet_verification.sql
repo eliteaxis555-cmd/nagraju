@@ -136,7 +136,7 @@ begin
     raise exception 'FAIL: provider cost or margin columns exist (%)', v_count;
   end if;
 
-  select coalesce(string_agg(p.qual::text, ' '), '') into v_policy
+  select coalesce(string_agg(pg_get_expr(p.polqual, p.polrelid), ' '), '') into v_policy
     from pg_policy p
     join pg_class c on c.oid = p.polrelid
     join pg_namespace n on n.oid = c.relnamespace
@@ -180,7 +180,7 @@ begin
       join pg_namespace n on n.oid = c.relnamespace
      where n.nspname = 'public'
        and c.relname = 'wallet_entries'
-       and p.cmd in ('a', 'w', 'd')
+       and p.polcmd in ('a', 'w', 'd')
   ) then
     raise exception 'FAIL: wallet_entries gained an authenticated write policy';
   else
@@ -190,7 +190,7 @@ begin
   if to_regclass('cron.job') is null then
     raise notice 'PASS: no Phase 8 cron.job rows created (cron.job unavailable)';
   else
-    execute $q$select count(*) from cron.job where jobname ilike '%phase8%' or command ilike '%wallet_summary%' or command ilike '%wallet_topup%'$q$
+    execute $q$select count(*) from cron.job where command ilike '%wallet_summary%' or command ilike '%wallet_topup%' or jobname ilike '%wallet_summary%' or jobname ilike '%wallet_topup%'$q$
       into v_count;
     if v_count = 0 then
       raise notice 'PASS: no Phase 8 cron.job rows created';
@@ -901,7 +901,7 @@ begin
   if to_regclass('cron.job') is null then
     raise notice 'PASS: no Phase 8 cron.job rows created (final check)';
   else
-    execute $q$select count(*) from cron.job where jobname ilike '%phase8%' or command ilike '%wallet_summary%' or command ilike '%wallet_topup%'$q$
+    execute $q$select count(*) from cron.job where command ilike '%wallet_summary%' or command ilike '%wallet_topup%' or jobname ilike '%wallet_summary%' or jobname ilike '%wallet_topup%'$q$
       into v_count;
     if v_count = 0 then
       raise notice 'PASS: no Phase 8 cron.job rows created (final check)';

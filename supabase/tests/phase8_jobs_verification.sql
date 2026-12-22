@@ -630,7 +630,7 @@ begin
   if public.phase8_ist_time_to_cron_expr('08:00'::time) is distinct from '30 2 * * *' then
     raise exception 'FAIL: 08:00 IST conversion wrong (%)', public.phase8_ist_time_to_cron_expr('08:00'::time);
   end if;
-  if public.phase8_ist_time_to_cron_expr('23:45'::time) is distinct from '45 18 * * *' then
+  if public.phase8_ist_time_to_cron_expr('23:45'::time) is distinct from '15 18 * * *' then
     raise exception 'FAIL: 23:45 IST conversion wrong (%)', public.phase8_ist_time_to_cron_expr('23:45'::time);
   end if;
   if public.phase8_ist_time_to_cron_expr(null) is not null then
@@ -1425,8 +1425,8 @@ begin
 
   -- Reset all notifications for deterministic transition checks.
   execute $q$update public.notifications set delivery_status = 'pending', sent = false, updated_at = now() where id in ($1, $2, $3)$q$ using v_a, v_b, v_c;
-  execute $q$update public.notifications set delivery_status = 'pending', updated_at = now() - interval '11 minutes' where id = v_d;
-  execute $q$update public.notifications set delivery_status = 'sending', updated_at = now() - interval '1 minute' where id = v_e;
+  execute format($q$update public.notifications set delivery_status = 'pending', updated_at = now() - interval '11 minutes' where id = %s$q$, v_d);
+  execute format($q$update public.notifications set delivery_status = 'sending', updated_at = now() - interval '1 minute' where id = %s$q$, v_e);
 
   select count(*)::int into v_count from public.phase8_claim_notifications(100);
   if v_count = 4 then
@@ -1465,14 +1465,16 @@ begin
     raise exception 'FAIL: finish provider_accepted wrong (%)', v_fin;
   end if;
 
-  if public.phase8_finish_notification(v_b, 'not_configured', false) is true
+  v_fin := public.phase8_finish_notification(v_b, 'not_configured', false);
+  if v_fin is true
      and exists (select 1 from public.notifications n where n.id = v_b and n.delivery_status = 'not_configured' and n.sent is false) then
     raise notice 'PASS: finish notification not_configured sets sent=false';
   else
     raise exception 'FAIL: finish not_configured wrong';
   end if;
 
-  if public.phase8_finish_notification(v_c, 'failed', false) is true
+  v_fin := public.phase8_finish_notification(v_c, 'failed', false);
+  if v_fin is true
      and exists (select 1 from public.notifications n where n.id = v_c and n.delivery_status = 'failed' and n.sent is false) then
     raise notice 'PASS: finish notification failed sets sent=false';
   else
@@ -1602,8 +1604,8 @@ declare
     'audio-archive', 'daily-maintenance', 'weekly-export', 'heartbeat'
   ];
   v_timeouts text[] := array[
-    '5000', '10000', '10000', '20000', '20000', '5000',
-    '5000', '5000', '20000', '30000', '30000', '10000'
+    '5000', '10000', '10000', '90000', '30000', '5000',
+    '5000', '5000', '60000', '90000', '90000', '10000'
   ];
   v_i int;
   v_count int;

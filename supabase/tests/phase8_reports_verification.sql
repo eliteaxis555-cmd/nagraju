@@ -153,7 +153,7 @@ begin
 
     v_raised := false;
     begin
-      execute format('select public.%I(date %L, date %L)', v_name, '2099-01-01', null);
+      execute format('select public.%I(date %L, %L::date)', v_name, '2099-01-01', null);
     exception when others then
       if sqlerrm like '%invalid_range%' then
         v_raised := true;
@@ -307,11 +307,11 @@ begin
      'callback_request', 'other', 'positive', 'Synth question two?')$q$;
 
   execute $q$insert into public.calls
-    (id, interaction_id, direction, purpose, started_at, duration_sec,
+    (id, interaction_id, direction, purpose, started_at, ended_at, duration_sec,
      intent, outcome, estimate_required)
     values
     ('00000000-0000-4000-8000-000000001010', '20990312/synth-r-10', 'inbound', 'inbound',
-     timestamptz '2099-03-12 17:00:00+05:30', 0, 'house_construction', 'info_given', 'no')$q$;
+     timestamptz '2099-03-12 17:00:00+05:30', timestamptz '2099-03-12 17:00:00+05:30', 0, 'house_construction', 'info_given', 'no')$q$;
 
   execute $q$insert into public.calls
     (id, interaction_id, direction, purpose, started_at, duration_sec, intent)
@@ -722,7 +722,7 @@ begin
      and (v_apr -> 'mismatches' -> 0 ->> 'reason') = 'quoted_item_unconfirmed_or_unitless' then
     raise notice 'PASS: mismatches/outside_estimates/brands latest 50 newest first';
   else
-    raise exception 'FAIL: report_products cap newest ordering wrong (%)';
+    raise exception 'FAIL: report_products cap newest ordering wrong';
   end if;
 
   if position('+9190000009' in v_products::text) = 0

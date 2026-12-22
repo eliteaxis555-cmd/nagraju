@@ -52,7 +52,7 @@ Zero-dependency local SEC-05 DPDP contract: an honest local checker CLI (prompt/
 ## Verification
 
 - `node --test tests/phase9-dpdp-contract.test.mjs` → 15 tests, 15 pass, 0 fail.
-- `node --test tests/*.test.mjs` → 1413 tests, 1413 pass, 0 fail, 0 skipped (includes concurrent Phase 9 plans 09-01/09-02 test files present in the shared workspace).
+- `node --test tests/*.test.mjs` → 1431 tests, 1431 pass, 0 fail, 0 skipped on final rerun (includes concurrent Phase 9 plans 09-01/09-02 test files present in the shared workspace; earlier run with fewer concurrent files was 1413/1413).
 - `node scripts/phase9-dpdp-check.mjs --json` → exit 0, `ok: true`, all 10 local checks true, `hosted_walkthrough: 'pending_checkpoint'`, `launch_disclosure_gate: 'BLOCKED_PENDING_HOSTED_BASELINE_VERIFICATION'`, `forbidden_literals_found: 0`.
 
 ## Coverage of Must-Haves

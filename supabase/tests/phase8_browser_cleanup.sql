@@ -19,26 +19,35 @@
 --      'phase8_fixture_%' or body like 'Synthetic Phase 8%';
 --   2. fixture wallet_entries: id in (800841..800846) or reference
 --      PHASE8-BROWSER-SYNTHETIC or note like 'Synthetic Phase 8%';
---   3. fixture followups: id 0811 or source_call_id in fixture calls or
+--   3. fixture missed-call source rows: followup_id = fixture followup 0811
+--      or synthetic source keys (phase8-browser-%, synthetic-phase8-%,
+--      phase8-fixture-%);
+--   4. fixture followups: id 0811 or source_call_id in fixture calls or
 --      contact_id in fixture contacts;
---   4. fixture ticket_events: ticket_id in fixture tickets or call_id in
+--   5. fixture ticket_events: ticket_id in fixture tickets or call_id in
 --      fixture calls;
---   5. fixture calls: id in fixture calls or interaction_id like
+--   6. fixture calls: id in fixture calls or interaction_id like
 --      'synthetic-phase8-%';
---   6. fixture tickets: id in fixture tickets or summary like
+--   7. fixture tickets: id in fixture tickets or summary like
 --      'Synthetic Phase 8%';
---   7. fixture contact_notes: contact_id in fixture contacts;
---   8. fixture contacts: id in fixture contacts or phone_e164 in fixture
+--   8. fixture contact_notes: contact_id in fixture contacts;
+--   9. fixture contacts: id in fixture contacts or phone_e164 in fixture
 --      phones or name like 'Synthetic Phase8%';
---   9. fixture rate: id 8000001;
---  10. AFTER those source deletes: fixture-keyed audit_log rows where entity
+--  10. fixture rate: id 8000001;
+--  11. AFTER those source deletes: fixture-keyed audit_log rows where entity
 --      in (call, followup, contact, ticket) and entity_id in fixture id texts;
---  11. safe settings reset WITHOUT deleting the settings row:
+--  12. safe settings reset WITHOUT deleting the settings row:
 --      update public.settings set digest_enabled = false, digest_time = null,
 --      alert_email = null, alert_whatsapp = null, low_balance_amount = null,
 --      negative_grace = null, audio_mode = 'on_demand',
 --      purchased_concurrency_limit = null, transcript_retention_days = null,
 --      transfer_enabled = false, callback_auto_enabled = false where id = 1;
+--
+-- Trigger side effect note: inserting fixture tickets 0831/0832 (estimate
+-- request) and 0833 (complaint) fires Phase 8 phase8_ticket_alert_trigger,
+-- which creates pending ticket_estimate_request/ticket_complaint notification
+-- rows keyed to those fixture ticket ids. Step 1 removes them by fixture
+-- ref_id. The fixture itself inserts no notification or job_runs rows.
 --
 -- This cleanup NEVER deletes public.settings, public.profiles or auth rows and
 -- never modifies profiles/auth rows. It is safe on re-run and safe when rows
@@ -50,6 +59,10 @@
 --   * fixture audit rows are deleted after the fixture source deletes;
 --   * walkthrough job_runs / job_dispatches / notifications for non-fixture
 --     ids remain (plus optional operator cleanup by recorded ids/windows);
+--   * phase8_missed_call_sources rows from a walkthrough synthetic CSV upload
+--     whose source_key does not match the synthetic prefixes above remain;
+--     record the uploaded source keys and delete them with the optional
+--     targeted cleanup below;
 --   * optional Storage backup objects in phase8-weekly-backups remain unless
 --     the operator removes them;
 --   * the Vault secret phase8_cron_secret and cron.job rows remain;
@@ -61,6 +74,7 @@
 -- Optional targeted cleanup SQL keyed to recorded ids (operator only, never
 -- run blindly; run only after recording the exact ids from the walkthrough):
 --   delete from public.wallet_entries where id = <recorded-wallet-entry-id>;
+--   delete from public.phase8_missed_call_sources where source_key = '<recorded-source-key>';
 --   delete from public.followups where id = '<recorded-followup-id>';
 --   delete from public.calls where id = '<recorded-call-id>';
 --   delete from public.audit_log
@@ -104,7 +118,16 @@ delete from public.wallet_entries
     or note like 'Synthetic Phase 8%';
 
 -- ----------------------------------------------------------------------------
--- 3. Fixture followups (before tickets/contacts)
+-- 3. Fixture missed-call source rows (before followups; synthetic keys only)
+-- ----------------------------------------------------------------------------
+delete from public.phase8_missed_call_sources
+ where followup_id = '00000000-0000-4000-8000-000000000811'
+    or source_key like 'phase8-browser-%'
+    or source_key like 'synthetic-phase8-%'
+    or source_key like 'phase8-fixture-%';
+
+-- ----------------------------------------------------------------------------
+-- 4. Fixture followups (before tickets/contacts)
 -- ----------------------------------------------------------------------------
 delete from public.followups
  where id = '00000000-0000-4000-8000-000000000811'
@@ -126,7 +149,7 @@ delete from public.followups
     );
 
 -- ----------------------------------------------------------------------------
--- 4. Fixture ticket_events (before tickets)
+-- 5. Fixture ticket_events (before tickets)
 -- ----------------------------------------------------------------------------
 delete from public.ticket_events
  where ticket_id in (
@@ -147,7 +170,7 @@ delete from public.ticket_events
     );
 
 -- ----------------------------------------------------------------------------
--- 5. Fixture calls (after wallet_entries/ticket_events; before tickets)
+-- 6. Fixture calls (after wallet_entries/ticket_events; before tickets)
 -- ----------------------------------------------------------------------------
 delete from public.calls
  where id in (
@@ -163,7 +186,7 @@ delete from public.calls
     or interaction_id like 'synthetic-phase8-%';
 
 -- ----------------------------------------------------------------------------
--- 6. Fixture tickets (contact FK -> contacts; delete before contacts)
+-- 7. Fixture tickets (contact FK -> contacts; delete before contacts)
 -- ----------------------------------------------------------------------------
 delete from public.tickets
  where id in (
@@ -175,7 +198,7 @@ delete from public.tickets
     or summary like 'Synthetic Phase 8%';
 
 -- ----------------------------------------------------------------------------
--- 7. Fixture contact_notes (before contacts)
+-- 8. Fixture contact_notes (before contacts)
 -- ----------------------------------------------------------------------------
 delete from public.contact_notes
  where contact_id in (
@@ -186,7 +209,7 @@ delete from public.contact_notes
  );
 
 -- ----------------------------------------------------------------------------
--- 8. Fixture contacts
+-- 9. Fixture contacts
 -- ----------------------------------------------------------------------------
 delete from public.contacts
  where id in (
@@ -199,13 +222,13 @@ delete from public.contacts
     or name like 'Synthetic Phase8%';
 
 -- ----------------------------------------------------------------------------
--- 9. Fixture rate
+-- 10. Fixture rate
 -- ----------------------------------------------------------------------------
 delete from public.rates
  where id = 8000001;
 
 -- ----------------------------------------------------------------------------
--- 10. AFTER the fixture source deletes: delete fixture-keyed audit_log rows
+-- 11. AFTER the fixture source deletes: delete fixture-keyed audit_log rows
 --     only (call/followup/contact/ticket entity ids). Settings audit rows stay
 --     as a documented residual and this never predicates on settings audit
 --     content.
@@ -233,7 +256,7 @@ delete from public.audit_log
    );
 
 -- ----------------------------------------------------------------------------
--- 11. Safe settings reset without deleting the settings row (never deletes
+-- 12. Safe settings reset without deleting the settings row (never deletes
 --     settings/profiles/auth; resets only the listed Phase 8 gate fields).
 -- ----------------------------------------------------------------------------
 update public.settings

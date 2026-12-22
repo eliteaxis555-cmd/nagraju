@@ -163,7 +163,7 @@ Deploy the built static **`out/`** directory (from Step 3B) to **Vercel Hobby** 
 
 ## Step 4 - Load the synthetic browser fixture, cleanup order and expected residuals
 
-Open **`supabase/tests/phase8_browser_fixture.sql`** in **SQL Editor** and run the whole file on `wbuqyyyucicobxygadfq`. It is **NOT A MIGRATION**, test-project only, synthetic only, runs in a single transaction, uses `on conflict (id) do nothing`, does not mutate `settings`, `auth` or `profiles`, and does not fabricate `notifications` or `job_runs`. If the fixture was already loaded, run **`supabase/tests/phase8_browser_cleanup.sql`** first, then reload the fixture.
+Open **`supabase/tests/phase8_browser_fixture.sql`** in **SQL Editor** and run the whole file on `wbuqyyyucicobxygadfq`. It is **NOT A MIGRATION**, test-project only, synthetic only, runs in a single transaction, uses `on conflict (id) do nothing`, does not mutate `settings`, `auth` or `profiles`, and does not directly insert `notifications` or `job_runs`. Expected trigger side effect: inserting fixture estimate-request tickets `...0831`/`...0832` and complaint ticket `...0833` fires `phase8_ticket_alert_trigger`, creating pending `ticket_estimate_request`/`ticket_complaint` notification rows keyed to those fixture ticket ids; `phase8_browser_cleanup.sql` removes them by fixture `ref_id`. If the fixture was already loaded, run **`supabase/tests/phase8_browser_cleanup.sql`** first, then reload the fixture.
 
 Fixture rows loaded (fixed synthetic UUIDs `00000000-0000-4000-8000-0000000008xx`, fixed insert order rate -> contacts -> tickets -> calls -> follow-up -> wallet entries):
 
@@ -176,24 +176,26 @@ Fixture rows loaded (fixed synthetic UUIDs `00000000-0000-4000-8000-0000000008xx
 
 **Cleanup after the walkthrough:** run **`supabase/tests/phase8_browser_cleanup.sql`** in SQL Editor (NOT A MIGRATION, single transaction, synthetic only, safe on re-run and safe when rows were already deleted). It runs in this documented FK-safe order and every delete has a WHERE clause:
 
-1. **Fixture notifications:** delete notifications where `ref_id` is in the fixture ids (contacts/tickets/calls/follow-up `...0801`..`...0834`) or `dedupe_key like 'phase8_fixture_%'` or body like `Synthetic Phase 8%`.
+1. **Fixture notifications:** delete notifications where `ref_id` is in the fixture ids (contacts/tickets/calls/follow-up `...0801`..`...0834`) or `dedupe_key like 'phase8_fixture_%'` or body like `Synthetic Phase 8%`; this also removes the pending `ticket_estimate_request`/`ticket_complaint` rows created by the ticket-alert trigger for fixture tickets `...0831`/`...0832`/`...0833`.
 2. **Fixture wallet_entries:** delete wallet entries where id in (`800841`, `800842`, `800843`, `800844`, `800845`, `800846`) or reference = `PHASE8-BROWSER-SYNTHETIC` or note like `Synthetic Phase 8%`.
-3. **Fixture follow-ups:** delete follow-ups where id = `...0811` or `source_call_id` in the fixture calls `...0821`..`...0828` or `contact_id` in fixture contacts `...0801`..`...0804`.
-4. **Fixture ticket_events:** delete ticket events where `ticket_id` in fixture tickets `...0831`..`...0834` or `call_id` in fixture calls `...0821`..`...0828`.
-5. **Fixture calls:** delete calls where id in fixture calls `...0821`..`...0828` or `interaction_id like 'synthetic-phase8-%'`.
-6. **Fixture tickets:** delete tickets where id in fixture tickets `...0831`..`...0834` or `summary like 'Synthetic Phase 8%'`.
-7. **Fixture contact_notes:** delete contact notes where `contact_id` in fixture contacts `...0801`..`...0804`.
-8. **Fixture contacts:** delete contacts where id in fixture contacts `...0801`..`...0804` or `phone_e164` in `+919000000081`..`+919000000084` or `name like 'Synthetic Phase8%'`.
-9. **Fixture rate:** delete the rate where id = `8000001`.
-10. **Fixture-keyed audit rows AFTER the source deletes:** delete `public.audit_log` rows where `entity` in (`call`, `followup`, `contact`, `ticket`) and `entity_id` in the fixture id texts; never predicate on settings audit content.
-11. **Safe settings reset (never delete the settings row):** `update public.settings set digest_enabled = false, digest_time = null, alert_email = null, alert_whatsapp = null, low_balance_amount = null, negative_grace = null, audio_mode = 'on_demand', purchased_concurrency_limit = null, transcript_retention_days = null, transfer_enabled = false, callback_auto_enabled = false where id = 1;`.
+3. **Fixture missed-call source rows:** delete `phase8_missed_call_sources` rows where `followup_id` is the fixture follow-up `...0811` or `source_key` like `phase8-browser-%`, `synthetic-phase8-%` or `phase8-fixture-%` (use synthetic `phase8-browser-*` source keys for walkthrough CSV uploads so cleanup catches them).
+4. **Fixture follow-ups:** delete follow-ups where id = `...0811` or `source_call_id` in the fixture calls `...0821`..`...0828` or `contact_id` in fixture contacts `...0801`..`...0804`.
+5. **Fixture ticket_events:** delete ticket events where `ticket_id` in fixture tickets `...0831`..`...0834` or `call_id` in fixture calls `...0821`..`...0828`.
+6. **Fixture calls:** delete calls where id in fixture calls `...0821`..`...0828` or `interaction_id like 'synthetic-phase8-%'`.
+7. **Fixture tickets:** delete tickets where id in fixture tickets `...0831`..`...0834` or `summary like 'Synthetic Phase 8%'`.
+8. **Fixture contact_notes:** delete contact notes where `contact_id` in fixture contacts `...0801`..`...0804`.
+9. **Fixture contacts:** delete contacts where id in fixture contacts `...0801`..`...0804` or `phone_e164` in `+919000000081`..`+919000000084` or `name like 'Synthetic Phase8%'`.
+10. **Fixture rate:** delete the rate where id = `8000001`.
+11. **Fixture-keyed audit rows AFTER the source deletes:** delete `public.audit_log` rows where `entity` in (`call`, `followup`, `contact`, `ticket`) and `entity_id` in the fixture id texts; never predicate on settings audit content.
+12. **Safe settings reset (never delete the settings row):** `update public.settings set digest_enabled = false, digest_time = null, alert_email = null, alert_whatsapp = null, low_balance_amount = null, negative_grace = null, audio_mode = 'on_demand', purchased_concurrency_limit = null, transcript_retention_days = null, transfer_enabled = false, callback_auto_enabled = false where id = 1;`.
 
-Cleanup **never deletes `public.settings`, `public.profiles` or `auth` rows** and never deletes or updates profiles/auth. **Expected walkthrough residuals** (deliberately left; record them in the observation): settings audit rows created during the walkthrough remain; fixture audit rows are removed after the source deletes; walkthrough-created `job_runs` / `job_dispatches` / notifications for non-fixture ids remain; optional Storage backup objects in `phase8-weekly-backups` remain unless the operator removes them; the Vault secret `phase8_cron_secret` and `cron.job` rows remain; settings fields outside the reset list (for example `sla_hours`, `audio_archive_cap_mb`) remain as edited; any walkthrough-created rows for non-fixture contacts remain unless cleaned with the optional targeted cleanup keyed to recorded ids.
+Cleanup **never deletes `public.settings`, `public.profiles` or `auth` rows** and never deletes or updates profiles/auth. **Expected walkthrough residuals** (deliberately left; record them in the observation): settings audit rows created during the walkthrough remain; fixture audit rows are removed after the source deletes; walkthrough-created `job_runs` / `job_dispatches` / notifications for non-fixture ids remain; `phase8_missed_call_sources` rows from a walkthrough synthetic CSV upload whose `source_key` does not use a `phase8-browser-`/synthetic prefix remain unless removed with the recorded key (record synthetic upload source keys in the observation); optional Storage backup objects in `phase8-weekly-backups` remain unless the operator removes them; the Vault secret `phase8_cron_secret` and `cron.job` rows remain; settings fields outside the reset list (for example `sla_hours`, `audio_archive_cap_mb`) remain as edited; any walkthrough-created rows for non-fixture contacts remain unless cleaned with the optional targeted cleanup keyed to recorded ids.
 
 Optional targeted cleanup SQL keyed to recorded ids (operator only, never run blindly; use only after recording the exact ids from the walkthrough):
 
 ```sql
 -- delete from public.wallet_entries where id = <recorded-wallet-entry-id>;
+-- delete from public.phase8_missed_call_sources where source_key = '<recorded-source-key>';
 -- delete from public.followups where id = '<recorded-followup-id>';
 -- delete from public.calls where id = '<recorded-call-id>';
 -- delete from public.audit_log where entity = 'followup' and entity_id = '<recorded-followup-id>';

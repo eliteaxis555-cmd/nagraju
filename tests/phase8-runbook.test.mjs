@@ -479,7 +479,13 @@ test('4. runbook Step 4 covers fixture rows, pinned cleanup order, safe settings
     'synthetic only',
     'on conflict (id) do nothing',
     'does not mutate `settings`, `auth` or `profiles`',
-    'does not fabricate `notifications` or `job_runs`',
+    'does not directly insert `notifications` or `job_runs`',
+    'phase8_ticket_alert_trigger',
+    'ticket_estimate_request`/`ticket_complaint`',
+    'Fixture missed-call source rows:',
+    'phase8-browser-%',
+    'phase8_missed_call_sources` rows from a walkthrough synthetic CSV upload',
+    'recorded-source-key',
     'Synthetic Phase8 Caller',
     'Synthetic Phase8 Do Not Call',
     'Synthetic Phase8 Product Enquirer',
@@ -520,6 +526,7 @@ test('4. runbook Step 4 covers fixture rows, pinned cleanup order, safe settings
   const order = [
     '**Fixture notifications:**',
     '**Fixture wallet_entries:**',
+    '**Fixture missed-call source rows:**',
     '**Fixture follow-ups:**',
     '**Fixture ticket_events:**',
     '**Fixture calls:**',
@@ -983,6 +990,10 @@ test('9. fixture SQL is a synthetic non-migration with fixed markers/order, nume
   assert.doesNotMatch(fixtureSql, /\binsert\s+into\s+(?:auth\.|public\.(?:settings|profiles|notifications|job_runs))\b/i, 'fixture must not insert settings/auth/profiles/notifications/job_runs');
   assert.doesNotMatch(fixtureSql, /\b(?:update\s+public\.|delete\s+from\s+public\.)\b/i, 'fixture must not update or delete rows');
   assert.doesNotMatch(fixtureSql, /\bdelete\s+from\b/i, 'fixture contains no deletes');
+  assert.ok(!/Bearer\s+[A-Za-z0-9._-]{10,}/i.test(fixture), 'no bearer literal');
+  assert.match(fixture, /phase8_ticket_alert_trigger/, 'fixture documents the ticket-alert trigger side effect');
+  assert.match(fixture, /expected side effect/i, 'fixture documents trigger-generated notifications as expected side effect');
+  assert.match(cleanup, /phase8_missed_call_sources/, 'cleanup documents source-row cleanup/residual');
   assert.match(fixture, /Reload rule/i, 'fixture documents reload rule');
 
   for (const name of migrations) {
@@ -1004,6 +1015,7 @@ test('10. cleanup SQL is marker-scoped, ordered, WHERE on every delete, safe res
   for (const table of [
     'notifications',
     'wallet_entries',
+    'phase8_missed_call_sources',
     'followups',
     'ticket_events',
     'calls',
@@ -1017,7 +1029,7 @@ test('10. cleanup SQL is marker-scoped, ordered, WHERE on every delete, safe res
   }
 
   const deletes = cleanupSql.match(/delete\s+from\s+[\s\S]*?;/gi) || [];
-  assert.equal(deletes.length, 10, `cleanup should have exactly 10 delete statements, got ${deletes.length}`);
+  assert.equal(deletes.length, 11, `cleanup should have exactly 11 delete statements, got ${deletes.length}`);
   for (const stmt of deletes) {
     assert.match(stmt, /\bwhere\b/i, 'every cleanup delete must have a WHERE clause');
     assert.doesNotMatch(stmt, /\bdelete\s+from\s+(?:auth\.|public\.(?:settings|profiles))\b/i, 'cleanup must not delete auth/settings/profiles rows');
@@ -1027,11 +1039,13 @@ test('10. cleanup SQL is marker-scoped, ordered, WHERE on every delete, safe res
   assert.doesNotMatch(cleanupSql, /\bdelete\s+from\s+(?:auth\.|public\.profiles)\b/i, 'cleanup must never delete profiles/auth rows');
   assert.doesNotMatch(cleanupSql, /00000000-0000-4000-8000-00000000084[1-6]/, 'cleanup wallet ids must be numeric, never UUIDs');
 
-  // Ordering: notifications -> wallet_entries -> followups -> ticket_events ->
-  // calls -> tickets -> contact_notes -> contacts -> rates -> audit_log.
+  // Ordering: notifications -> wallet_entries -> phase8_missed_call_sources ->
+  // followups -> ticket_events -> calls -> tickets -> contact_notes ->
+  // contacts -> rates -> audit_log.
   const orderTables = [
     'notifications',
     'wallet_entries',
+    'phase8_missed_call_sources',
     'followups',
     'ticket_events',
     'calls',
@@ -1082,13 +1096,16 @@ test('10. cleanup SQL is marker-scoped, ordered, WHERE on every delete, safe res
     'where id = 8000001',
     "entity in ('call', 'followup', 'contact', 'ticket')",
     'entity_id in (',
+    "source_key like 'phase8-browser-%'",
+    "source_key like 'synthetic-phase8-%'",
+    "source_key like 'phase8-fixture-%'",
   ]) {
     assert.ok(cleanupSql.includes(phrase), `cleanup must include marker/predicate: ${phrase}`);
   }
   for (const id of [...FIXTURE_IDS.contacts, ...FIXTURE_IDS.tickets, ...FIXTURE_IDS.calls, FIXTURE_IDS.followup]) {
     assert.ok(cleanupSql.includes(id), `cleanup must key on fixed id ${id}`);
   }
-  for (const table of ['notifications', 'followups', 'ticket_events', 'calls', 'tickets', 'contact_notes', 'contacts']) {
+  for (const table of ['notifications', 'followups', 'ticket_events', 'calls', 'tickets', 'contact_notes', 'contacts', 'phase8_missed_call_sources']) {
     const stmt = deletes.find((s) => new RegExp(`delete\\s+from\\s+public\\.${table}\\b`, 'i').test(s));
     assert.ok(stmt, `delete statement for ${table} exists`);
     assert.ok(stmt.includes('where'), `delete statement for ${table} has WHERE`);
@@ -1120,8 +1137,11 @@ test('10. cleanup SQL is marker-scoped, ordered, WHERE on every delete, safe res
     'Vault secret phase8_cron_secret and cron.job rows remain',
     'Optional targeted cleanup SQL',
     'recorded-wallet-entry-id',
+    'recorded-source-key',
     'recorded-followup-id',
     'recorded-call-id',
+    'phase8_missed_call_sources rows from a walkthrough synthetic CSV upload',
+    'Trigger side effect note',
     'safe on re-run',
     'NEVER deletes public.settings, public.profiles or auth rows',
     'never modifies profiles/auth rows',

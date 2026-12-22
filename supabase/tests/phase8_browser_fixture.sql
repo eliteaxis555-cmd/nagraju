@@ -12,7 +12,12 @@
 -- synthetic rate id 8000001 and numeric wallet_entries ids 800841..800846 -
 -- wallet_entries.id is bigserial, never a UUID). No real caller or staff PII,
 -- no secrets, and no settings, auth or profile rows are created or modified
--- here. No notifications or job_runs rows are fabricated here.
+-- here. No notification or job_runs rows are inserted directly by this file;
+-- however inserting the fixture estimate_request tickets 0831/0832 and the
+-- complaint ticket 0833 fires Phase 8 phase8_ticket_alert_trigger, which
+-- creates pending ticket_estimate_request/ticket_complaint notification rows
+-- keyed to those fixture ticket ids as an expected side effect. Cleanup
+-- removes them by fixture ref_id; no job_runs are fabricated.
 --
 -- Reload rule: if the fixture was already loaded before, run
 -- supabase/tests/phase8_browser_cleanup.sql first, then re-run this file.
@@ -43,10 +48,14 @@
 --     negative usage linked to fixture calls 0821/0822/0823 (-20/-10/-30);
 --     800845 adjustment 50.00; 800846 refund -5.00.
 --   * This fixture does NOT mutate settings, auth or profiles and does NOT
---     fabricate notifications or job_runs. Keep gates off by default during
---     the walkthrough (digest_enabled false, audio_mode on_demand, automatic
---     callbacks/transfers off) and run supabase/tests/phase8_browser_cleanup.sql
---     after the walkthrough.
+--     insert notification or job_runs rows directly. The estimate/complaint
+--     ticket inserts fire phase8_ticket_alert_trigger, creating pending
+--     ticket_estimate_request/ticket_complaint notification rows keyed to
+--     fixture tickets 0831/0832/0833 as an expected Phase 8 side effect;
+--     phase8_browser_cleanup.sql removes those fixture notifications by
+--     ref_id. Keep gates off by default during the walkthrough (digest_enabled
+--     false, audio_mode on_demand, automatic callbacks/transfers off) and run
+--     supabase/tests/phase8_browser_cleanup.sql after the walkthrough.
 --   * Single transaction: all inserts commit together or none do. Every
 --     fixed-id insert uses on conflict (id) do nothing so reloads are safe
 --     after cleanup.

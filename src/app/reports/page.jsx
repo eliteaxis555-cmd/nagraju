@@ -139,6 +139,13 @@ const MISMATCH_REASON_LABELS = {
   quoted_item_unconfirmed_or_unitless: 'Quoted item unconfirmed or has no unit',
 };
 const RANGE_CHIP_LABELS = ['Today', '7 days', '30 days', 'Custom'];
+const ANALYTICS_TAB_DEFS = [
+  { key: 'callers', label: 'Overview' },
+  { key: 'products', label: 'Products & visits' },
+  { key: 'quality', label: 'Quality' },
+  { key: 'costs', label: 'Costs & limit' },
+  { key: 'safety', label: 'Safety net' },
+];
 const ROLE_LABELS = {
   admin: 'Admin',
   manager: 'Manager',
@@ -270,6 +277,86 @@ function StatusChip({ status, tone }) {
       </svg>
       <span>{status}</span>
     </span>
+  );
+}
+
+function AnalyticsTabIcon({ name }) {
+  return (
+    <svg
+      className="p8-tab-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {name === 'products' ? (
+        <>
+          <path d="M21 8 12 3 3 8l9 5 9-5Z" />
+          <path d="M3 8v8l9 5 9-5V8" />
+          <path d="M12 13v8" />
+        </>
+      ) : name === 'quality' ? (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="m8 12 2.6 2.6L16 9" />
+        </>
+      ) : name === 'costs' ? (
+        <>
+          <rect x="3" y="6" width="18" height="12" rx="2.5" />
+          <circle cx="12" cy="12" r="2.2" />
+          <path d="M7 12h.01M17 12h.01" />
+        </>
+      ) : name === 'safety' ? (
+        <>
+          <path d="M12 3 4.5 6v5.5c0 4.4 3.1 7.6 7.5 9.5 4.4-1.9 7.5-5.1 7.5-9.5V6L12 3Z" />
+          <path d="m9 12 2 2 4-4" />
+        </>
+      ) : (
+        <>
+          <path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function KpiGlyph({ kind }) {
+  return (
+    <svg
+      className="p8-kpi-svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {kind === 'intent' ? (
+        <>
+          <path d="M4 12h4l2.5-6 3 12 2.5-6h4" />
+        </>
+      ) : kind === 'estimates' ? (
+        <>
+          <path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+          <path d="M14 3v5h5M9 13h6M9 17h4" />
+        </>
+      ) : kind === 'visits' ? (
+        <>
+          <path d="M12 21s7-5.2 7-11a7 7 0 1 0-14 0c0 5.8 7 11 7 11Z" />
+          <circle cx="12" cy="10" r="2.4" />
+        </>
+      ) : (
+        <>
+          <path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />
+        </>
+      )}
+    </svg>
   );
 }
 
@@ -950,6 +1037,7 @@ export default function ReportsPage() {
   const [customTo, setCustomTo] = useState('');
   const [appliedRange, setAppliedRange] = useState(null);
   const [rangeError, setRangeError] = useState('');
+  const [activeView, setActiveView] = useState('callers');
   const [cardViews, setCardViews] = useState({ ...CARD_VIEW_DEFAULTS });
   const [cardStates, setCardStates] = useState(() => initialCardStates());
   const [loadedOnce, setLoadedOnce] = useState(false);
@@ -980,6 +1068,7 @@ export default function ReportsPage() {
 
   const mountedRef = useRef(true);
   const rangeSeqRef = useRef(0);
+  const analyticsTabsRef = useRef(null);
   const toastTimerRef = useRef(null);
   const backupSlowTimerRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -1271,6 +1360,20 @@ export default function ReportsPage() {
 
   const setCardView = useCallback((id, value) => {
     setCardViews((prev) => ({ ...prev, [id]: value }));
+  }, []);
+
+  const handleAnalyticsTab = useCallback((key) => {
+    setActiveView(key);
+    const tabsNode = analyticsTabsRef.current;
+    if (!tabsNode || typeof tabsNode.scrollIntoView !== 'function') return;
+    const scrollY =
+      typeof globalThis.scrollY === 'number' && Number.isFinite(globalThis.scrollY)
+        ? globalThis.scrollY
+        : 0;
+    const tabsTop = tabsNode.getBoundingClientRect().top + scrollY;
+    if (scrollY > Math.max(0, tabsTop - 120)) {
+      tabsNode.scrollIntoView({ block: 'start' });
+    }
   }, []);
 
   const viewFor = useCallback(
@@ -1814,9 +1917,38 @@ export default function ReportsPage() {
     : [];
   const capacityEmpty = capacityData ? capacityPeak === null : false;
 
-  const visibleNavCards = REPORT_CHART_CARDS.filter((card) =>
-    canViewReportSection(role, card.id),
-  );
+  const volumeReady = Boolean(volumeData && !volumeState.error);
+  const intentsReady = Boolean(intentsData && !intentsState.error);
+  const productsReady = Boolean(productsData && !productsState.error);
+  const hourMax = Math.max(1, ...hourRows.map((row) => row.count));
+  const topIntent = intentChartRows[0] || null;
+  const topIntentShare =
+    topIntent && intentTotal > 0 ? formatShare(topIntent.count, intentTotal) : '';
+  const topIntents = intentChartRows.slice(0, 3);
+  const topIntentMax = Math.max(1, ...topIntents.map((row) => row.count));
+  const estimateInsideCount = Number(estimatesView.rows[0]?.count) || 0;
+  const estimateOutsideCount = Number(estimatesView.rows[1]?.count) || 0;
+  const estimateUnknownCount = Number(estimatesView.rows[2]?.count) || 0;
+  const estimateNotRecordedCount = Number(estimatesView.rows[3]?.count) || 0;
+  const estimateSplitTotal = Math.max(1, estimatesView.total);
+  const estimateSplitWidth = (count) =>
+    estimatesView.total > 0 ? Math.round((count / estimateSplitTotal) * 100) : 0;
+  const visitTotal = visitRows.reduce((sum, row) => sum + row.count, 0);
+  const visitTopRows = visitRows
+    .slice()
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 3);
+  const topVisit = visitTopRows[0] || null;
+  const visitBarMax = Math.max(1, ...visitTopRows.map((row) => row.count));
+
+  const analyticsTabs = ANALYTICS_TAB_DEFS.filter((tab) => {
+    if (tab.key === 'costs') return access.cost || access.capacity;
+    if (tab.key === 'safety') return safetyEnabled;
+    return true;
+  });
+  const currentView = analyticsTabs.some((tab) => tab.key === activeView)
+    ? activeView
+    : 'callers';
 
   const staleTime = lastLoadedAt || safetyLoadedAt;
   const staleLabel = staleTime
@@ -1881,21 +2013,30 @@ export default function ReportsPage() {
         ) : null}
 
         <section className="p8-card p8-range-row" aria-labelledby="report-range-heading">
-          <h2 className="p8-section-title" id="report-range-heading">
-            Date range (IST calendar days)
-          </h2>
-          <div className="p8-date-chips" role="group" aria-label="Date range (IST calendar days)">
-            {RANGE_CHIP_LABELS.map((presetLabel) => (
-              <button
-                key={presetLabel}
-                type="button"
-                aria-pressed={rangePreset === presetLabel}
-                onClick={() => handlePreset(presetLabel)}
-                disabled={refreshing}
-              >
-                {presetLabel}
-              </button>
-            ))}
+          <div className="p8-range-head">
+            <div className="p8-range-title">
+              <h2 className="p8-section-title" id="report-range-heading">
+                Date range (IST calendar days)
+              </h2>
+              {appliedRange ? (
+                <p className="p8-range-span">
+                  {formatDateLabel(appliedRange.from)} to {formatDateLabel(appliedRange.to)}
+                </p>
+              ) : null}
+            </div>
+            <div className="p8-date-chips" role="group" aria-label="Date range (IST calendar days)">
+              {RANGE_CHIP_LABELS.map((presetLabel) => (
+                <button
+                  key={presetLabel}
+                  type="button"
+                  aria-pressed={rangePreset === presetLabel}
+                  onClick={() => handlePreset(presetLabel)}
+                  disabled={refreshing}
+                >
+                  {presetLabel}
+                </button>
+              ))}
+            </div>
           </div>
           {rangePreset === 'Custom' ? (
             <div className="p8-date-custom">
@@ -1946,60 +2087,208 @@ export default function ReportsPage() {
           </p>
         </section>
 
-        <nav className="p8-card p8-section-nav-group" aria-label="Report sections">
-          <h2 className="p8-section-title">Report sections</h2>
-          <div className="p8-section-nav-group">
-            <p className="p8-section-nav-heading">Caller reports</p>
-            <div className="p8-inline-list">
-              {visibleNavCards.map((card) => (
-                <a className="p8-btn p8-btn-secondary" key={card.id} href={`#${card.id}`}>
-                  {card.question}
-                </a>
-              ))}
+        <section className="p8-analytics-kpis" aria-label="Analytics summary">
+          <article className="p8-kpi-tile">
+            <div className="p8-kpi-head">
+              <span className="p8-kpi-icon" aria-hidden="true">
+                <KpiGlyph kind="calls" />
+              </span>
+              <span className="p8-kpi-label">Call volume</span>
             </div>
-          </div>
-          <div className="p8-section-nav-group">
-            <p className="p8-section-nav-heading">More caller detail</p>
-            <div className="p8-inline-list">
-              <a className="p8-btn p8-btn-secondary" href="#report-quotes">
-                Quoted prices
-              </a>
-              <a className="p8-btn p8-btn-secondary" href="#report-aht">
-                Average handling time
-              </a>
-              <a className="p8-btn p8-btn-secondary" href="#report-sentiment">
-                Sentiment
-              </a>
-              <a className="p8-btn p8-btn-secondary" href="#report-repeat">
-                Repeat callers
-              </a>
+            <p className="p8-kpi-value p8-numeric">{volumeReady ? whenTotal : '—'}</p>
+            <p className="p8-kpi-sub">
+              {volumeReady
+                ? busiest
+                  ? `Peak ${formatHourRange(busiest.hour)} IST`
+                  : whenTotal > 0
+                    ? 'Selected range'
+                    : 'No calls in range'
+                : volumeState.loading
+                  ? 'Loading...'
+                  : 'Unavailable'}
+            </p>
+            <div className="p8-kpi-spark" aria-hidden="true">
+              {hourRows.map((row) => {
+                const height =
+                  volumeReady && row.count > 0
+                    ? Math.max(10, Math.round((row.count / hourMax) * 100))
+                    : 8;
+                return (
+                  <span
+                    key={row.hour}
+                    className="p8-kpi-spark-bar"
+                    style={{ height: `${height}%` }}
+                  />
+                );
+              })}
             </div>
-          </div>
-          {safetyEnabled ? (
-            <div className="p8-section-nav-group">
-              <p className="p8-section-nav-heading">Safety net &amp; exports</p>
-              <div className="p8-inline-list">
-                <a className="p8-btn p8-btn-secondary" href="#safety-jobs">
-                  Job status
-                </a>
-                <a className="p8-btn p8-btn-secondary" href="#safety-lost-call">
-                  Missed-call check &amp; fallback upload
-                </a>
-                <a className="p8-btn p8-btn-secondary" href="#safety-archive">
-                  Audio archive
-                </a>
-                <a className="p8-btn p8-btn-secondary" href="#safety-retention">
-                  Retention &amp; storage
-                </a>
-                <a className="p8-btn p8-btn-secondary" href="#safety-export">
-                  Weekly &amp; manual backup
-                </a>
-              </div>
+          </article>
+
+          <article className="p8-kpi-tile">
+            <div className="p8-kpi-head">
+              <span className="p8-kpi-icon" aria-hidden="true">
+                <KpiGlyph kind="intent" />
+              </span>
+              <span className="p8-kpi-label">Top intent</span>
             </div>
-          ) : null}
+            <p className="p8-kpi-value p8-kpi-value-text">
+              {intentsReady
+                ? topIntent
+                  ? topIntent.label
+                  : intentsEmpty
+                    ? 'No calls'
+                    : 'Not recorded'
+                : '—'}
+            </p>
+            <p className="p8-kpi-sub">
+              {intentsReady
+                ? topIntent
+                  ? `${topIntent.count} calls | ${topIntentShare}`
+                  : intentsEmpty
+                    ? 'Selected range'
+                    : 'No stored intent'
+                : intentsState.loading
+                  ? 'Loading...'
+                  : 'Unavailable'}
+            </p>
+            <div className="p8-kpi-bars" aria-hidden="true">
+              {topIntents.length > 0 && intentsReady ? (
+                topIntents.map((row) => (
+                  <span className="p8-kpi-bar-row" key={row.intent}>
+                    <span
+                      className="p8-kpi-bar"
+                      style={{
+                        width: `${Math.max(8, Math.round((row.count / topIntentMax) * 100))}%`,
+                      }}
+                    />
+                  </span>
+                ))
+              ) : (
+                <>
+                  <span className="p8-kpi-bar-row">
+                    <span className="p8-kpi-bar" style={{ width: '64%' }} />
+                  </span>
+                  <span className="p8-kpi-bar-row">
+                    <span className="p8-kpi-bar" style={{ width: '42%' }} />
+                  </span>
+                  <span className="p8-kpi-bar-row">
+                    <span className="p8-kpi-bar" style={{ width: '26%' }} />
+                  </span>
+                </>
+              )}
+            </div>
+          </article>
+
+          <article className="p8-kpi-tile">
+            <div className="p8-kpi-head">
+              <span className="p8-kpi-icon" aria-hidden="true">
+                <KpiGlyph kind="estimates" />
+              </span>
+              <span className="p8-kpi-label">Estimate requests</span>
+            </div>
+            <p className="p8-kpi-value p8-numeric">
+              {productsReady ? estimatesView.total : '—'}
+            </p>
+            <p className="p8-kpi-sub">
+              {productsReady
+                ? `Inside ${estimateInsideCount} | Outside ${estimateOutsideCount}`
+                : productsState.loading
+                  ? 'Loading...'
+                  : 'Unavailable'}
+            </p>
+            <div className="p8-kpi-split" aria-hidden="true">
+              <span
+                className="p8-kpi-split-seg"
+                data-part="a"
+                style={{ width: `${estimateSplitWidth(estimateInsideCount)}%` }}
+              />
+              <span
+                className="p8-kpi-split-seg"
+                data-part="b"
+                style={{ width: `${estimateSplitWidth(estimateOutsideCount)}%` }}
+              />
+              <span
+                className="p8-kpi-split-seg"
+                data-part="c"
+                style={{ width: `${estimateSplitWidth(estimateUnknownCount)}%` }}
+              />
+              <span
+                className="p8-kpi-split-seg"
+                data-part="d"
+                style={{ width: `${estimateSplitWidth(estimateNotRecordedCount)}%` }}
+              />
+            </div>
+          </article>
+
+          <article className="p8-kpi-tile">
+            <div className="p8-kpi-head">
+              <span className="p8-kpi-icon" aria-hidden="true">
+                <KpiGlyph kind="visits" />
+              </span>
+              <span className="p8-kpi-label">Planned visits</span>
+            </div>
+            <p className="p8-kpi-value p8-numeric">{productsReady ? visitTotal : '—'}</p>
+            <p className="p8-kpi-sub">
+              {productsReady
+                ? topVisit
+                  ? `Top: ${topVisit.label}`
+                  : visitTotal > 0
+                    ? 'Selected range'
+                    : 'No planned visits'
+                : productsState.loading
+                  ? 'Loading...'
+                  : 'Unavailable'}
+            </p>
+            <div className="p8-kpi-bars" aria-hidden="true">
+              {visitTopRows.length > 0 && productsReady ? (
+                visitTopRows.map((row) => (
+                  <span className="p8-kpi-bar-row" key={row.key}>
+                    <span
+                      className="p8-kpi-bar"
+                      data-part="b"
+                      style={{
+                        width: `${Math.max(8, Math.round((row.count / visitBarMax) * 100))}%`,
+                      }}
+                    />
+                  </span>
+                ))
+              ) : (
+                <>
+                  <span className="p8-kpi-bar-row">
+                    <span className="p8-kpi-bar" data-part="b" style={{ width: '58%' }} />
+                  </span>
+                  <span className="p8-kpi-bar-row">
+                    <span className="p8-kpi-bar" data-part="b" style={{ width: '36%' }} />
+                  </span>
+                  <span className="p8-kpi-bar-row">
+                    <span className="p8-kpi-bar" data-part="b" style={{ width: '22%' }} />
+                  </span>
+                </>
+              )}
+            </div>
+          </article>
+        </section>
+
+        <nav className="p8-analytics-tabs" ref={analyticsTabsRef} aria-label="Analytics views">
+          {analyticsTabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={
+                currentView === tab.key
+                  ? 'p8-analytics-tab p8-analytics-tab-active'
+                  : 'p8-analytics-tab'
+              }
+              aria-pressed={currentView === tab.key}
+              onClick={() => handleAnalyticsTab(tab.key)}
+            >
+              <AnalyticsTabIcon name={tab.key} />
+              <span>{tab.label}</span>
+            </button>
+          ))}
         </nav>
 
-        <section className="p8-card" id="report-when" aria-labelledby="report-when-title">
+        <section className="p8-card" id="report-when" hidden={currentView !== 'callers'} aria-labelledby="report-when-title">
           <div className="p8-card-head">
             <h2 className="p8-title" id="report-when-title">
               {QUESTION_WHEN}
@@ -2135,7 +2424,7 @@ export default function ReportsPage() {
           ) : null}
         </section>
 
-        <section className="p8-card" id="report-intents" aria-labelledby="report-intents-title">
+        <section className="p8-card" id="report-intents" hidden={currentView !== 'callers'} aria-labelledby="report-intents-title">
           <div className="p8-card-head">
             <h2 className="p8-title" id="report-intents-title">
               {QUESTION_INTENTS}
@@ -2222,7 +2511,7 @@ export default function ReportsPage() {
           ) : null}
         </section>
 
-        <section className="p8-card" id="report-ending" aria-labelledby="report-ending-title">
+        <section className="p8-card" id="report-ending" hidden={currentView !== 'callers'} aria-labelledby="report-ending-title">
           <div className="p8-card-head">
             <h2 className="p8-title" id="report-ending-title">
               {QUESTION_ENDING}
@@ -2343,7 +2632,7 @@ export default function ReportsPage() {
           ) : null}
         </section>
 
-        <section className="p8-card" id="report-brands" aria-labelledby="report-brands-title">
+        <section className="p8-card" id="report-brands" hidden={currentView !== 'products'} aria-labelledby="report-brands-title">
           <div className="p8-card-head">
             <h2 className="p8-title" id="report-brands-title">
               {QUESTION_BRANDS}
@@ -2450,7 +2739,7 @@ export default function ReportsPage() {
           ) : null}
         </section>
 
-        <section className="p8-card" id="report-estimates" aria-labelledby="report-estimates-title">
+        <section className="p8-card" id="report-estimates" hidden={currentView !== 'products'} aria-labelledby="report-estimates-title">
           <div className="p8-card-head">
             <h2 className="p8-title" id="report-estimates-title">
               {QUESTION_ESTIMATES}
@@ -2574,7 +2863,7 @@ export default function ReportsPage() {
           ) : null}
         </section>
 
-        <section className="p8-card" id="report-visits" aria-labelledby="report-visits-title">
+        <section className="p8-card" id="report-visits" hidden={currentView !== 'products'} aria-labelledby="report-visits-title">
           <div className="p8-card-head">
             <h2 className="p8-title" id="report-visits-title">
               {QUESTION_VISITS}
@@ -2666,7 +2955,7 @@ export default function ReportsPage() {
           ) : null}
         </section>
 
-        <section className="p8-card" id="report-unanswered" aria-labelledby="report-unanswered-title">
+        <section className="p8-card" id="report-unanswered" hidden={currentView !== 'quality'} aria-labelledby="report-unanswered-title">
           <div className="p8-card-head">
             <h2 className="p8-title" id="report-unanswered-title">
               {QUESTION_UNANSWERED}
@@ -2761,7 +3050,7 @@ export default function ReportsPage() {
         </section>
 
         {access.cost ? (
-          <section className="p8-card" id="report-cost" aria-labelledby="report-cost-title">
+          <section className="p8-card" id="report-cost" hidden={currentView !== 'costs'} aria-labelledby="report-cost-title">
             <div className="p8-card-head">
               <h2 className="p8-title" id="report-cost-title">
                 {QUESTION_COST}
@@ -2893,7 +3182,7 @@ export default function ReportsPage() {
         ) : null}
 
         {access.capacity ? (
-          <section className="p8-card" id="report-limit" aria-labelledby="report-limit-title">
+          <section className="p8-card" id="report-limit" hidden={currentView !== 'costs'} aria-labelledby="report-limit-title">
             <div className="p8-card-head">
               <h2 className="p8-title" id="report-limit-title">
                 {QUESTION_LIMIT}
@@ -3125,7 +3414,7 @@ export default function ReportsPage() {
           </section>
         ) : null}
 
-        <section className="p8-detail-stack" aria-labelledby="report-more-heading">
+        <section className="p8-detail-stack" hidden={currentView !== 'quality'} aria-labelledby="report-more-heading">
           <h2 className="p8-section-title" id="report-more-heading">
             More caller detail
           </h2>
@@ -3434,7 +3723,7 @@ export default function ReportsPage() {
         </section>
 
         {safetyEnabled ? (
-          <section className="p8-detail-stack" id="safety-net" aria-labelledby="safety-net-heading">
+          <section className="p8-detail-stack" id="safety-net" hidden={currentView !== 'safety'} aria-labelledby="safety-net-heading">
             <div className="p8-card">
               <div className="p8-card-head">
                 <h2 className="p8-title" id="safety-net-heading">

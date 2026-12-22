@@ -157,8 +157,27 @@ test('2. migration 017 adds idempotency_key and both wallet ledger indexes', () 
   assert.ok(!/truncate/i.test(cleaned), '017 must not truncate');
   assert.ok(!/create\s+extension/i.test(cleaned), '017 must not create extensions');
   assert.ok(!/alter\s+publication/i.test(cleaned), '017 must not alter Realtime publications');
-  assert.ok(!/create\s+(or\s+replace\s+)?policy/i.test(cleaned), '017 must not create RLS policies');
-  assert.ok(!/drop\s+policy/i.test(cleaned), '017 must not drop RLS policies');
+  assert.ok(
+    !/create\s+(or\s+replace\s+)?policy/i.test(cleaned) ||
+      /create policy wallet_entries_select_ledger_roles on public\.wallet_entries/i.test(cleaned),
+    '017 only creates the restrictive wallet_entries ledger policy',
+  );
+  assert.match(
+    cleaned,
+    /drop policy if exists wallet_entries_select_active on public\.wallet_entries;/i,
+    '017 replaces the 006 wallet_entries policy',
+  );
+  assert.match(
+    cleaned,
+    /create policy wallet_entries_select_ledger_roles on public\.wallet_entries\s+for select to authenticated\s+using \(\s*public\.is_active_user\(\)\s+and public\.current_profile_role\(\) in \('admin', 'manager', 'viewer'\)\s*\);/i,
+    '017 restricts wallet_entries SELECT to active admin/manager/viewer',
+  );
+  assert.match(
+    cleaned,
+    /create or replace view public\.v_wallet\s+with \(security_invoker = false\)\s+as\s+select coalesce\(sum\(w\.amount\), 0\) as balance\s+from public\.wallet_entries w\s+where public\.is_active_user\(\);/i,
+    '017 keeps aggregate v_wallet readable by active roles via is_active_user()',
+  );
+  assert.ok(!/create\s+policy[^;]*\bwallet_entries\b[^;]*\bfor\s+(insert|update|delete|all)\b/i.test(cleaned));
   assert.ok(!/alter\s+table\s+public\.\w+\s+enable\s+row\s+level/i.test(cleaned));
   assert.ok(!/trigger/i.test(cleaned), '017 must not create triggers');
 });
@@ -195,12 +214,17 @@ test('3. both wallet functions are SECURITY DEFINER with pinned empty search_pat
     '017 must not grant table writes',
   );
   assert.ok(
-    !/revoke\s+all\s+on\s+table\b/i.test(cleaned),
-    '017 must not touch table-level grants',
+    !/revoke\s+all\s+on\s+table\b/i.test(cleaned.replace(/revoke all on table public\.v_wallet from public, anon, authenticated;/i, '')),
+    '017 only revokes table privileges on the aggregate v_wallet view',
   );
   assert.ok(
-    !/\bsecurity\s+invoker\b/i.test(cleaned),
+    !/\bsecurity\s+invoker\s*=\s*true\b/i.test(cleaned),
     '017 must not create SECURITY INVOKER objects',
+  );
+  assert.ok(
+    /revoke all on table public\.v_wallet from public, anon, authenticated;/i.test(cleaned) &&
+      /grant select on table public\.v_wallet to authenticated;/i.test(cleaned),
+    '017 reasserts v_wallet select-only authenticated grant',
   );
 });
 

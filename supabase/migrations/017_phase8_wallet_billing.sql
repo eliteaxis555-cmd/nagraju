@@ -63,11 +63,21 @@
 --        idempotency_key_present and balance_after only - never reference or
 --        note text and never provider cost or margin fields.
 --
+--  4. Ledger read restriction (HI-01, SEC-01/SEC-02):
+--        Replace the 006 wallet_entries_select_active policy with
+--        wallet_entries_select_ledger_roles so only active admin/manager/
+--        viewer profiles can SELECT ledger rows; agents use wallet_summary.
+--        Recreate the aggregate v_wallet as an owner-privileged view gated by
+--        public.is_active_user() so the balance card stays available to every
+--        active role without exposing ledger columns. No column or row data
+--        is widened for anon/unauthenticated or write access.
+--
 -- Security: both functions are SECURITY DEFINER with pinned search_path = ''
 -- and schema-qualified references; EXECUTE is revoked from public, anon and
 -- authenticated and granted ONLY to service_role. No authenticated write
--- grants, RLS policy widening, table-level writes or view changes are made
--- here. No new tables, triggers, sequences or Realtime publication changes.
+-- grants, RLS policy widening, table-level writes or view writes are added.
+-- The only RLS change is the narrower wallet_entries SELECT policy above.
+-- No new tables, triggers, sequences or Realtime publication changes.
 --
 -- No new pg_cron schedules are created and no cron.schedule statement appears
 -- in this file (Phase 8 job scheduling lives in later plans).
@@ -420,3 +430,29 @@ $$;
 
 revoke all on function public.wallet_topup(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.wallet_topup(uuid, jsonb) to service_role;
+
+-- ----------------------------------------------------------------------------
+-- Step 4: restrict wallet_entries ledger reads to admin/manager/viewer roles
+-- (HI-01, SEC-01/SEC-02). Agents use wallet_summary only; the aggregate
+-- v_wallet balance view stays readable by every active role through an
+-- is_active_user() gate so no ledger detail (reference, note, call, GST)
+-- leaks. No authenticated write privilege is created or widened.
+-- ----------------------------------------------------------------------------
+drop policy if exists wallet_entries_select_active on public.wallet_entries;
+drop policy if exists wallet_entries_select_ledger_roles on public.wallet_entries;
+create policy wallet_entries_select_ledger_roles on public.wallet_entries
+  for select to authenticated
+  using (
+    public.is_active_user()
+    and public.current_profile_role() in ('admin', 'manager', 'viewer')
+  );
+
+create or replace view public.v_wallet
+  with (security_invoker = false)
+  as
+  select coalesce(sum(w.amount), 0) as balance
+  from public.wallet_entries w
+  where public.is_active_user();
+
+revoke all on table public.v_wallet from public, anon, authenticated;
+grant select on table public.v_wallet to authenticated;

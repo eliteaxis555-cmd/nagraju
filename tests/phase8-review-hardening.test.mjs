@@ -70,6 +70,48 @@ test('CR-01: no PL/pgSQL function declares the same local variable twice (017-02
   );
 });
 
+test('HI-01: 017 restricts wallet_entries ledger reads to admin/manager/viewer and verifies RLS', () => {
+  const m017 = stripSqlComments(read('supabase/migrations/017_phase8_wallet_billing.sql'));
+  const verification = read('supabase/tests/phase8_wallet_verification.sql');
+
+  assert.match(
+    m017,
+    /drop policy if exists wallet_entries_select_active on public\.wallet_entries;/i,
+    'old all-active policy is dropped',
+  );
+  assert.match(
+    m017,
+    /create policy wallet_entries_select_ledger_roles on public\.wallet_entries[\s\S]{0,220}public\.is_active_user\(\)[\s\S]{0,120}public\.current_profile_role\(\) in \('admin', 'manager', 'viewer'\)/i,
+    'new policy allows active admin/manager/viewer only',
+  );
+  const policyBlock = m017.slice(
+    m017.indexOf('create policy wallet_entries_select_ledger_roles'),
+    m017.indexOf('create or replace view public.v_wallet'),
+  );
+  assert.ok(!policyBlock.includes("'agent'"), 'agent role is excluded from the ledger policy');
+  assert.match(
+    m017,
+    /create or replace view public\.v_wallet\s+with \(security_invoker = false\)\s+as\s+select coalesce\(sum\(w\.amount\), 0\) as balance\s+from public\.wallet_entries w\s+where public\.is_active_user\(\);/i,
+    'aggregate balance view remains readable by active roles via is_active_user()',
+  );
+  assert.ok(!/create\s+policy[^;]*wallet_entries[^;]*for\s+(insert|update|delete|all)/i.test(m017));
+
+  for (const marker of [
+    'wallet_entries_select_ledger_roles',
+    'wallet_entries_select_active',
+    "p.cmd in ('a', 'w', 'd')",
+    'security_invoker',
+    'agent ledger denied',
+    'is_active_user()',
+  ]) {
+    assert.ok(verification.includes(marker), `verification SQL must prove HI-01 marker ${marker}`);
+  }
+  assert.ok(
+    verification.includes("v_policy not ilike '%agent%'"),
+    'verification asserts agent is excluded from the ledger policy',
+  );
+});
+
 test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functions/v1 suffix', () => {
   const runbook = read('docs/runbook-phase8.md');
   const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');

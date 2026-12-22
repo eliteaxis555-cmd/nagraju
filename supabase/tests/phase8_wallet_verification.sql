@@ -49,6 +49,7 @@ declare
   v_sig text;
   v_count int;
   v_idx_def text;
+  v_policy text;
 begin
   foreach v_sig in array array[
     'public.wallet_summary(timestamp with time zone)',
@@ -133,6 +134,57 @@ begin
     raise notice 'PASS: no provider cost or margin columns exist in wallet_entries or rates';
   else
     raise exception 'FAIL: provider cost or margin columns exist (%)', v_count;
+  end if;
+
+  select coalesce(string_agg(p.qual, ' '), '') into v_policy
+    from pg_policy p
+    join pg_class c on c.oid = p.polrelid
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public'
+     and c.relname = 'wallet_entries'
+     and p.polname = 'wallet_entries_select_ledger_roles';
+  select count(*)::int into v_count
+    from pg_policy p
+    join pg_class c on c.oid = p.polrelid
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public'
+     and c.relname = 'wallet_entries'
+     and p.polname = 'wallet_entries_select_active';
+  if v_policy ilike '%is_active_user%'
+     and v_policy ilike '%admin%'
+     and v_policy ilike '%manager%'
+     and v_policy ilike '%viewer%'
+     and v_policy not ilike '%agent%'
+     and v_count = 0 then
+    raise notice 'PASS: wallet_entries SELECT policy allows only active admin/manager/viewer roles (agent ledger denied)';
+  else
+    raise exception 'FAIL: wallet_entries ledger policy wrong (policy %, old_count %)', v_policy, v_count;
+  end if;
+
+  select coalesce(string_agg(option_value, ','), '') into v_policy
+    from pg_options_to_table(
+      (select c.reloptions from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname = 'v_wallet')
+    )
+   where option_name = 'security_invoker';
+  if v_policy = '' or v_policy = 'false' then
+    raise notice 'PASS: v_wallet aggregate balance view is gated by is_active_user() rather than the restricted ledger policy';
+  else
+    raise exception 'FAIL: v_wallet still security_invoker over restricted ledger (%)', v_policy;
+  end if;
+
+  if exists (
+    select 1
+      from pg_policy p
+      join pg_class c on c.oid = p.polrelid
+      join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public'
+       and c.relname = 'wallet_entries'
+       and p.cmd in ('a', 'w', 'd')
+  ) then
+    raise exception 'FAIL: wallet_entries gained an authenticated write policy';
+  else
+    raise notice 'PASS: wallet_entries has no authenticated insert/update/delete policy';
   end if;
 
   if to_regclass('cron.job') is null then

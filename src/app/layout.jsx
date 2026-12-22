@@ -445,6 +445,30 @@ function Shell({ children }) {
   }, [client, status, profile?.role, onLoginRoute]);
 
   useEffect(() => {
+    if (onLoginRoute || status !== 'active' || !client) return undefined;
+    const refreshWallet = async () => {
+      try {
+        const role = profile?.role || 'viewer';
+        if (role === 'viewer') {
+          setWallet(null);
+          return;
+        }
+        const walletRes = await client.from('v_wallet').select('balance').maybeSingle();
+        const rawBalance = walletRes?.data?.balance;
+        setWallet(
+          rawBalance !== null && rawBalance !== undefined && Number.isFinite(Number(rawBalance))
+            ? Number(rawBalance)
+            : null,
+        );
+      } catch {
+        // Keep the last known balance if a background refresh fails.
+      }
+    };
+    window.addEventListener('dashboard-wallet-updated', refreshWallet);
+    return () => window.removeEventListener('dashboard-wallet-updated', refreshWallet);
+  }, [client, status, profile?.role, onLoginRoute]);
+
+  useEffect(() => {
     if (!searchOpen || status !== 'active' || !client) return undefined;
     const trimmed = searchQuery.trim();
     if (trimmed.length < 2) {

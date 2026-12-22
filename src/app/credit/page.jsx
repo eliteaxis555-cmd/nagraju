@@ -698,6 +698,9 @@ export default function CreditPage() {
           toastTimerRef.current = null;
           if (mountedRef.current) setToast('');
         }, TOAST_MS);
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          window.dispatchEvent(new Event('dashboard-wallet-updated'));
+        }
       } else {
         const code =
           result && result.data && typeof result.data.error === 'string'

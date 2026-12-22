@@ -1938,6 +1938,60 @@ test('summariseJobHealth applies the stricter daily-digest staleness rule after 
   assert.equal(over26h.rows.find((row) => row.job === 'daily-digest').status, 'Stale');
 });
 
+test('summariseJobHealth marks a not_configured daily digest as Not configured, never OK', () => {
+  const settings = deepFreeze({
+    digest_enabled: true,
+    digest_time: '08:00',
+    alert_email: 'ops@example.com',
+  });
+  const now = new Date('2026-12-21T12:00:00.000Z');
+  const result = summariseJobHealth({
+    jobRunsByJob: deepFreeze({
+      'daily-digest': [
+        healthRow('daily-digest', '2026-12-21T04:30:00.000Z', true, {
+          delivery_status: 'not_configured',
+          sent: false,
+        }),
+      ],
+    }),
+    settings,
+    now,
+  });
+  const digest = result.rows.find((row) => row.job === 'daily-digest');
+  assert.equal(digest.status, 'Not configured');
+  assert.notEqual(digest.status, 'OK');
+  assert.equal(digest.notConfigured, true);
+  assert.ok(digest.detail.includes('Email delivery not configured; no email was sent.'));
+  assert.equal(result.allAlwaysOnOk, false);
+  assert.ok(
+    result.notices.some((notice) =>
+      notice.text.includes('Some scheduled jobs are not configured'),
+    ),
+  );
+  assert.equal(
+    result.notices.some((notice) => notice.text.includes('Provider configuration is incomplete')),
+    false,
+  );
+
+  const accepted = summariseJobHealth({
+    jobRunsByJob: deepFreeze({
+      'daily-digest': [
+        healthRow('daily-digest', '2026-12-21T04:30:00.000Z', true, {
+          delivery_status: 'provider_accepted',
+          sent: true,
+        }),
+      ],
+    }),
+    settings,
+    now,
+  });
+  const acceptedDigest = accepted.rows.find((row) => row.job === 'daily-digest');
+  assert.equal(acceptedDigest.status, 'OK');
+  assert.ok(
+    acceptedDigest.detail.includes('Email accepted by provider (inbox delivery is not confirmed).'),
+  );
+});
+
 test('safeJobDetailSummary reads only allowlisted keys with type and enum bounds', () => {
   assert.equal(
     safeJobDetailSummary('keep-warm', null),
@@ -2049,6 +2103,22 @@ test('safeJobDetailSummary reads only allowlisted keys with type and enum bounds
     'Callers, calls (without transcripts), requests, callbacks and credit.',
   );
   assert.ok(safeJobDetailSummary('daily-digest', {}).includes('client\'s chosen time'));
+  assert.ok(
+    safeJobDetailSummary('daily-digest', { delivery_status: 'not_configured', sent: false }).includes(
+      'Email delivery not configured; no email was sent.',
+    ),
+  );
+  assert.ok(
+    safeJobDetailSummary('daily-digest', { delivery_status: 'failed', sent: false }).includes(
+      'Email delivery failed.',
+    ),
+  );
+  assert.equal(
+    safeJobDetailSummary('daily-digest', { delivery_status: 'ok', sent: 'yes' }).includes(
+      'Email delivery',
+    ),
+    false,
+  );
   assert.ok(safeJobDetailSummary('heartbeat', {}).includes('external uptime monitor'));
   assert.ok(safeJobDetailSummary('ticket-sla', null).includes('Near/past-due alerts'));
 });

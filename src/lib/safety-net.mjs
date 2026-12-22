@@ -10,6 +10,7 @@ const VALID_ROLES = ['admin', 'manager', 'agent', 'viewer'];
 const AUDIO_MODES = ['on_demand', 'flagged_only', 'all'];
 const STORAGE_COPY_VALUES = ['created', 'failed'];
 const EMAIL_COPY_VALUES = ['accepted', 'not_configured', 'failed'];
+const DELIVERY_STATUS_VALUES = ['provider_accepted', 'not_configured', 'failed'];
 const TRIGGER_VALUES = ['weekly', 'manual'];
 
 const PROVIDER_NOTE = 'Provider configuration is incomplete; no calls were checked.';
@@ -114,7 +115,7 @@ export const JOB_DEFINITIONS = Object.freeze([
     gate: 'digest',
     gateLabel: '',
     stalenessMinutes: 26 * 60,
-    detailKeys: Object.freeze([]),
+    detailKeys: Object.freeze(['delivery_status', 'sent']),
     detailStatic:
       "Sends yesterday's calls, requests, hot-interest callers and planned visits by email only when enabled at the client's chosen time; WhatsApp is not available yet.",
   }),
@@ -548,6 +549,19 @@ export function safeJobDetailSummary(job, detail) {
           `${copies !== null ? String(copies) : 'not reported'} of 4 copies kept; storage copy ${storageCopy !== null ? storageCopy : 'not reported'}; email copy ${emailCopy !== null ? emailCopy : 'not reported'}.`,
         );
       }
+    } else if (def.id === 'daily-digest') {
+      const deliveryStatus = safeEnum(d, 'delivery_status', DELIVERY_STATUS_VALUES);
+      const sent = safeBoolean(d, 'sent');
+      if (deliveryStatus === 'not_configured') {
+        parts.push('Email delivery not configured; no email was sent.');
+      } else if (deliveryStatus === 'provider_accepted') {
+        parts.push('Email accepted by provider (inbox delivery is not confirmed).');
+      } else if (deliveryStatus === 'failed') {
+        parts.push('Email delivery failed.');
+      }
+      if (sent === false && deliveryStatus === null) {
+        parts.push('No email was sent.');
+      }
     }
   }
 
@@ -751,6 +765,14 @@ export function summariseJobHealth(input) {
         status = 'Not configured';
         statusTone = 'warning';
         notConfigured = true;
+      } else if (
+        def.id === 'daily-digest' &&
+        safeEnum(latest.row.detail, 'delivery_status', DELIVERY_STATUS_VALUES) ===
+          'not_configured'
+      ) {
+        status = 'Not configured';
+        statusTone = 'warning';
+        notConfigured = true;
       } else if (def.id === 'daily-digest') {
         if (digestStaleMs(effectiveNow, latest.startedMs, gate.digestTime)) {
           status = 'Stale';
@@ -839,9 +861,14 @@ export function summariseJobHealth(input) {
     });
   }
   if (alwaysOnNotConfigured) {
+    const providerOnly = alwaysOnNotConfiguredLabels.every(
+      (label) => label === 'Call sync' || label === 'Missed-call check',
+    );
     notices.push({
       tone: 'warning',
-      text: PROVIDER_NOTE,
+      text: providerOnly
+        ? PROVIDER_NOTE
+        : 'Some scheduled jobs are not configured; no email or provider call was sent. Check their detail and settings.',
     });
   }
   if (notices.length === 0 && allAlwaysOnOk) {

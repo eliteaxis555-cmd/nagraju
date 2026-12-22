@@ -215,6 +215,23 @@ test('MD-01/LW-01: lost-call ingest skips blocked contacts and matches inbound c
   }
 });
 
+test('MD-03: digest not_configured is surfaced from safe detail and never shown OK', () => {
+  const m018 = stripSqlComments(read('supabase/migrations/018_phase8_jobs_alerts.sql'));
+  const detail = m018.slice(
+    m018.indexOf('create or replace function public.phase8_safe_job_detail('),
+    m018.indexOf('revoke all on function public.phase8_safe_job_detail('),
+  );
+  assert.ok(detail.includes("p_body ? 'delivery_status'"));
+  assert.ok(detail.includes("in (\n       'provider_accepted', 'not_configured', 'failed'\n     )") || detail.includes("'provider_accepted', 'not_configured', 'failed'"));
+  assert.ok(detail.includes("p_body ? 'sent'"));
+  assert.ok(detail.includes("'sent', (p_body ->> 'sent')::boolean"));
+  const safety = read('src/lib/safety-net.mjs');
+  assert.ok(safety.includes("delivery_status ===\n          'not_configured'") || safety.includes("delivery_status") && safety.includes("'not_configured'"));
+  assert.ok(safety.includes("status = 'Not configured'"));
+  assert.ok(safety.includes('Email delivery not configured; no email was sent.'));
+  assert.ok(safety.includes("detailKeys: Object.freeze(['delivery_status', 'sent'])"));
+});
+
 test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functions/v1 suffix', () => {
   const runbook = read('docs/runbook-phase8.md');
   const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');

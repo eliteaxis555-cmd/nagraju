@@ -357,7 +357,7 @@ test('4. phase8_job_guard SQL covers exact job conditions and safe detail allowl
     'db_percent', 'storage_percent', 'transcript_trimmed',
     'transcript_retention_days', 'archived_count', 'archive_bytes',
     'cap_mb', 'evicted_count', 'pending_count', 'copies_kept',
-    'storage_copy', 'email_copy', 'trigger', 'provider_configured',
+    'storage_copy', 'email_copy', 'delivery_status', 'sent', 'trigger', 'provider_configured',
   ]) {
     assert.ok(detail.includes(`'${key}'`), `safe detail allowlists ${key}`);
   }
@@ -365,6 +365,9 @@ test('4. phase8_job_guard SQL covers exact job conditions and safe detail allowl
   assert.ok(detail.includes("jsonb_build_object('retried', v_num)"));
   assert.ok(detail.includes("in ('created', 'failed')"));
   assert.ok(detail.includes("in ('accepted', 'not_configured', 'failed')"));
+  assert.ok(detail.includes("in ('provider_accepted', 'not_configured', 'failed')") || detail.includes("'provider_accepted', 'not_configured', 'failed'"));
+  assert.ok(detail.includes("p_body ? 'sent'"));
+  assert.ok(detail.includes("'sent', (p_body ->> 'sent')::boolean"));
   assert.ok(detail.includes("in ('weekly', 'manual')"));
   assert.ok(detail.includes("jsonb_typeof(p_body -> 'provider_configured') = 'boolean'"));
   assert.ok(!detail.includes('phone'));

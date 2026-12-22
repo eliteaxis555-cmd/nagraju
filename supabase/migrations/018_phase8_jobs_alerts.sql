@@ -30,8 +30,9 @@
 --          digest_enabled/digest_time (dynamic phase8-daily-digest only when
 --          enabled with a time; unschedules when off or time null)
 --        phase8_safe_job_detail(p_body) - strict detail allowlist with type and
---          enum bounds; maps retry-events `processed` to `retried`; ignores
---          unknown/PII-shaped keys
+--          enum bounds; maps retry-events `processed` to `retried`; keeps
+--          digest delivery_status (provider_accepted/not_configured/failed)
+--          and sent boolean; ignores unknown/PII-shaped keys
 --        phase8_cron_secret() - reads newest vault.decrypted_secrets row named
 --          phase8_cron_secret; returns null when Vault/secret is absent
 --        phase8_dispatch_job(p_job, p_path, p_timeout_ms) - validates job/path,
@@ -390,6 +391,23 @@ begin
      and jsonb_typeof(p_body -> 'email_copy') = 'string'
      and (p_body ->> 'email_copy') in ('accepted', 'not_configured', 'failed') then
     v_out := v_out || jsonb_build_object('email_copy', p_body ->> 'email_copy');
+  end if;
+
+  if p_body ? 'delivery_status'
+     and jsonb_typeof(p_body -> 'delivery_status') = 'string'
+     and (p_body ->> 'delivery_status') in (
+       'provider_accepted', 'not_configured', 'failed'
+     ) then
+    v_out := v_out || jsonb_build_object(
+      'delivery_status', p_body ->> 'delivery_status'
+    );
+  end if;
+
+  if p_body ? 'sent'
+     and jsonb_typeof(p_body -> 'sent') = 'boolean' then
+    v_out := v_out || jsonb_build_object(
+      'sent', (p_body ->> 'sent')::boolean
+    );
   end if;
 
   if p_body ? 'trigger'

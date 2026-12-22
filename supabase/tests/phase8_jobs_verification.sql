@@ -597,6 +597,7 @@ begin
     'transcript_retention_days', 30, 'archived_count', 2, 'archive_bytes', 1024,
     'cap_mb', 600, 'evicted_count', 1, 'pending_count', 0, 'copies_kept', 4,
     'storage_copy', 'created', 'email_copy', 'accepted', 'trigger', 'manual',
+    'delivery_status', 'not_configured', 'sent', false,
     'provider_configured', false,
     'phone_e164', '+919000000081', 'transcript', 'synthetic transcript',
     'name', 'Synthetic Caller', 'error', 'raw error marker', 'secret', 'synthetic-marker'
@@ -606,15 +607,15 @@ begin
 
   v_expected := array[
     'archive_bytes', 'archived_count', 'backfilled', 'cap_mb', 'copies_kept',
-    'db_percent', 'deliveries_retried', 'email_copy', 'evicted_count',
-    'exhausted', 'job_logs_purged', 'missed_created', 'pending_count',
-    'provider_configured', 'raw_payloads_purged', 'retried', 'storage_copy',
-    'storage_percent', 'transcript_retention_days', 'transcript_trimmed',
-    'trigger'
+    'db_percent', 'deliveries_retried', 'delivery_status', 'email_copy',
+    'evicted_count', 'exhausted', 'job_logs_purged', 'missed_created',
+    'pending_count', 'provider_configured', 'raw_payloads_purged', 'retried',
+    'sent', 'storage_copy', 'storage_percent', 'transcript_retention_days',
+    'transcript_trimmed', 'trigger'
   ];
   select array_agg(k order by k) into v_keys from jsonb_object_keys(v_out) as k;
   if v_keys = v_expected then
-    raise notice 'PASS: phase8_safe_job_detail keeps exactly the 21 allowlisted keys';
+    raise notice 'PASS: phase8_safe_job_detail keeps exactly the 23 allowlisted keys';
   else
     raise exception 'FAIL: phase8_safe_job_detail key allowlist wrong (%)', v_keys;
   end if;
@@ -624,6 +625,8 @@ begin
      and (v_out ->> 'trigger') = 'manual'
      and (v_out ->> 'storage_copy') = 'created'
      and (v_out ->> 'email_copy') = 'accepted'
+     and (v_out ->> 'delivery_status') = 'not_configured'
+     and (v_out ->> 'sent')::boolean is false
      and (v_out ->> 'retried')::numeric = 2 then
     raise notice 'PASS: phase8_safe_job_detail retains boolean provider_configured and valid enums/numbers';
   else
@@ -644,7 +647,8 @@ begin
 
   v_out := public.phase8_safe_job_detail(jsonb_build_object(
     'retried', -1, 'exhausted', '3', 'db_percent', 1000000000000000000,
-    'storage_copy', 'ok', 'email_copy', 'delivered', 'trigger', 'auto',
+    'storage_copy', 'ok', 'email_copy', 'delivered', 'delivery_status', 'sent',
+    'sent', 'yes', 'trigger', 'auto',
     'provider_configured', 'true', 'processed', '7',
     'phone_e164', '+919000000081'
   ));

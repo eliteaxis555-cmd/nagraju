@@ -5,41 +5,41 @@
 :root {
   color-scheme: light;
 
-  /* Color tokens (PDF section 6) */
-  --p8-canvas: #F7F6F3;
+  /* Quiet Intelligence 2.0 tokens (aligned with globals.css shell) */
+  --p8-canvas: #F6F7F9;
   --p8-surface: #FFFFFF;
-  --p8-border: #E3E1DC;
-  --p8-input-border: #7D858F;
-  --p8-text: #1D2530;
-  --p8-text-secondary: #4A5562;
-  --p8-text-muted: #5F6B78;
-  --p8-primary: #0F5F73;
-  --p8-primary-hover: #0B4C5C;
-  --p8-sidebar: #14303A;
-  --p8-sidebar-text: #E8EDF1;
-  --p8-sidebar-muted: #A9BAC3;
-  --p8-accent: #F5B301;
-  --p8-focus-ring: #1A5FD0;
-  --p8-success: #17663F;
-  --p8-success-bg: #E4F4EA;
-  --p8-warning: #7A4A00;
-  --p8-warning-bg: #FFF2D6;
-  --p8-danger: #A12318;
-  --p8-danger-bg: #FDE8E6;
-  --p8-info: #1B568F;
-  --p8-info-bg: #E3EEF9;
-  --p8-danger-solid: #B42318;
-  --p8-interest-hot-ink: #1D2530;
-  --p8-interest-hot-bg: #F9D56E;
-  --p8-interest-warm-ink: #5C3D00;
-  --p8-interest-warm-bg: #FCEBC2;
-  --p8-interest-cold-ink: #2F4A5A;
-  --p8-interest-cold-bg: #DCE7EE;
-  --p8-interest-closed-ink: #4A5562;
-  --p8-interest-closed-bg: #E7E8EA;
-  --p8-chart-1: #0F5F73;
-  --p8-chart-2: #B77900;
-  --p8-chart-3: #6B7785;
+  --p8-border: #E6E7EB;
+  --p8-input-border: #C9CCD6;
+  --p8-text: #18181B;
+  --p8-text-secondary: #52525B;
+  --p8-text-muted: #71717A;
+  --p8-primary: #4F46E5;
+  --p8-primary-hover: #4338CA;
+  --p8-sidebar: #FFFFFF;
+  --p8-sidebar-text: #18181B;
+  --p8-sidebar-muted: #71717A;
+  --p8-accent: #4F46E5;
+  --p8-focus-ring: #4F46E5;
+  --p8-success: #15803D;
+  --p8-success-bg: #F0FDF4;
+  --p8-warning: #A16207;
+  --p8-warning-bg: #FEFCE8;
+  --p8-danger: #B91C1C;
+  --p8-danger-bg: #FEF2F2;
+  --p8-info: #4338CA;
+  --p8-info-bg: #EEF2FF;
+  --p8-danger-solid: #B91C1C;
+  --p8-interest-hot-ink: #18181B;
+  --p8-interest-hot-bg: #FDE68A;
+  --p8-interest-warm-ink: #92580A;
+  --p8-interest-warm-bg: #FEF3C7;
+  --p8-interest-cold-ink: #334155;
+  --p8-interest-cold-bg: #E2E8F0;
+  --p8-interest-closed-ink: #52525B;
+  --p8-interest-closed-bg: #F4F4F5;
+  --p8-chart-1: #4F46E5;
+  --p8-chart-2: #A1A1AA;
+  --p8-chart-3: #71717A;
 
   /* Spacing scale (4, 8, 12, 16, 24, 32, 48) */
   --p8-space-1: 4px;
@@ -51,9 +51,9 @@
   --p8-space-7: 48px;
 
   /* Shape, layout, targets, focus and motion */
-  --p8-radius-control: 6px;
-  --p8-radius-card: 8px;
-  --p8-page-max: 1280px;
+  --p8-radius-control: 9px;
+  --p8-radius-card: 14px;
+  --p8-page-max: 1680px;
   --p8-sidebar-width: 240px;
   --p8-sidebar-collapsed: 72px;
   --p8-target-phone: 44px;
@@ -85,22 +85,23 @@
   --p8-fs-big: 30px;
   --p8-lh-big: 36px;
 
-  --p8-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
-  --p8-font-telugu: "Noto Sans Telugu", "Gautami", "Nirmala UI", sans-serif;
-  --p8-shadow-overlay: 0 8px 28px rgb(20 48 58 / 22%);
-  --p8-backdrop: rgb(20 48 58 / 60%);
+  --p8-font-sans: "Geist", "Noto Sans Telugu", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
+  --p8-font-telugu: "Noto Sans Telugu", "Geist", "Nirmala UI", sans-serif;
+  --p8-shadow-overlay: 0 12px 32px rgba(24, 24, 27, 0.12);
+  --p8-backdrop: rgba(24, 24, 27, 0.45);
 }
 
 /* Shared page shell for Phase 8 screens */
 .p8-page {
+  width: 100%;
   max-width: var(--p8-page-max);
   margin: 0 auto;
-  padding: var(--p8-space-4);
-  background: var(--p8-canvas);
+  padding: 28px var(--page-padding, 24px) 36px;
+  background: transparent;
   color: var(--p8-text);
   font-family: var(--p8-font-sans);
-  font-size: var(--p8-fs-body);
-  line-height: var(--p8-lh-body);
+  font-size: 14px;
+  line-height: 22px;
   overflow-wrap: anywhere;
   word-break: break-word;
   scroll-padding-top: var(--p8-space-7);
@@ -1056,7 +1057,7 @@
 
 @media (min-width: 1024px) {
   .p8-page {
-    padding: var(--p8-space-5);
+    padding: 28px var(--page-padding, 24px) 36px;
   }
 
   .p8-dl {
@@ -1067,7 +1068,9 @@
 /* Phone (360 px and up): single column, 16 px padding, tables become cards */
 @media (max-width: 640px) {
   .p8-page {
-    padding: var(--p8-space-4);
+    padding: 16px var(--page-padding, 16px) 28px;
+    font-size: 15px;
+    line-height: 24px;
   }
 
   .p8-dialog {

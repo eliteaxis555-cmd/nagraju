@@ -203,40 +203,40 @@ test('phase8.css declares exact PDF section 6 tokens and consumes them without r
   assert.ok(css.startsWith('/*'), 'stylesheet header comment expected');
 
   const exactTokens = [
-    ['--p8-canvas', '#F7F6F3'],
+    ['--p8-canvas', '#F6F7F9'],
     ['--p8-surface', '#FFFFFF'],
-    ['--p8-border', '#E3E1DC'],
-    ['--p8-input-border', '#7D858F'],
-    ['--p8-text', '#1D2530'],
-    ['--p8-text-secondary', '#4A5562'],
-    ['--p8-text-muted', '#5F6B78'],
-    ['--p8-primary', '#0F5F73'],
-    ['--p8-primary-hover', '#0B4C5C'],
-    ['--p8-sidebar', '#14303A'],
-    ['--p8-sidebar-text', '#E8EDF1'],
-    ['--p8-sidebar-muted', '#A9BAC3'],
-    ['--p8-accent', '#F5B301'],
-    ['--p8-focus-ring', '#1A5FD0'],
-    ['--p8-success', '#17663F'],
-    ['--p8-success-bg', '#E4F4EA'],
-    ['--p8-warning', '#7A4A00'],
-    ['--p8-warning-bg', '#FFF2D6'],
-    ['--p8-danger', '#A12318'],
-    ['--p8-danger-bg', '#FDE8E6'],
-    ['--p8-info', '#1B568F'],
-    ['--p8-info-bg', '#E3EEF9'],
-    ['--p8-danger-solid', '#B42318'],
-    ['--p8-interest-hot-ink', '#1D2530'],
-    ['--p8-interest-hot-bg', '#F9D56E'],
-    ['--p8-interest-warm-ink', '#5C3D00'],
-    ['--p8-interest-warm-bg', '#FCEBC2'],
-    ['--p8-interest-cold-ink', '#2F4A5A'],
-    ['--p8-interest-cold-bg', '#DCE7EE'],
-    ['--p8-interest-closed-ink', '#4A5562'],
-    ['--p8-interest-closed-bg', '#E7E8EA'],
-    ['--p8-chart-1', '#0F5F73'],
-    ['--p8-chart-2', '#B77900'],
-    ['--p8-chart-3', '#6B7785'],
+    ['--p8-border', '#E6E7EB'],
+    ['--p8-input-border', '#C9CCD6'],
+    ['--p8-text', '#18181B'],
+    ['--p8-text-secondary', '#52525B'],
+    ['--p8-text-muted', '#71717A'],
+    ['--p8-primary', '#4F46E5'],
+    ['--p8-primary-hover', '#4338CA'],
+    ['--p8-sidebar', '#FFFFFF'],
+    ['--p8-sidebar-text', '#18181B'],
+    ['--p8-sidebar-muted', '#71717A'],
+    ['--p8-accent', '#4F46E5'],
+    ['--p8-focus-ring', '#4F46E5'],
+    ['--p8-success', '#15803D'],
+    ['--p8-success-bg', '#F0FDF4'],
+    ['--p8-warning', '#A16207'],
+    ['--p8-warning-bg', '#FEFCE8'],
+    ['--p8-danger', '#B91C1C'],
+    ['--p8-danger-bg', '#FEF2F2'],
+    ['--p8-info', '#4338CA'],
+    ['--p8-info-bg', '#EEF2FF'],
+    ['--p8-danger-solid', '#B91C1C'],
+    ['--p8-interest-hot-ink', '#18181B'],
+    ['--p8-interest-hot-bg', '#FDE68A'],
+    ['--p8-interest-warm-ink', '#92580A'],
+    ['--p8-interest-warm-bg', '#FEF3C7'],
+    ['--p8-interest-cold-ink', '#334155'],
+    ['--p8-interest-cold-bg', '#E2E8F0'],
+    ['--p8-interest-closed-ink', '#52525B'],
+    ['--p8-interest-closed-bg', '#F4F4F5'],
+    ['--p8-chart-1', '#4F46E5'],
+    ['--p8-chart-2', '#A1A1AA'],
+    ['--p8-chart-3', '#71717A'],
   ];
   for (const [token, value] of exactTokens) {
     assert.ok(css.includes(`${token}: ${value};`), `${token} must equal ${value}`);
@@ -247,8 +247,8 @@ test('phase8.css declares exact PDF section 6 tokens and consumes them without r
     assert.ok(css.includes(`--p8-space-`), 'spacing tokens present');
     assert.ok(new RegExp(`--p8-space-\\d: ${spacing};`).test(css), `spacing ${spacing}`);
   }
-  assert.ok(css.includes('--p8-radius-control: 6px;'));
-  assert.ok(css.includes('--p8-radius-card: 8px;'));
+  assert.ok(css.includes('--p8-radius-control: 9px;'));
+  assert.ok(css.includes('--p8-radius-card: 14px;'));
   assert.ok(css.includes('--p8-target-phone: 44px;'));
   assert.ok(css.includes('--p8-target-desktop: 36px;'));
   assert.ok(css.includes('--p8-target-min: 24px;'));
@@ -381,7 +381,7 @@ test('phase8.css declares exact PDF section 6 tokens and consumes them without r
   assert.ok(css.includes('@media (max-width: 640px)'));
   assert.ok(css.includes('@media (min-width: 641px)'));
   assert.ok(css.includes('max-width: var(--p8-page-max);'));
-  assert.ok(css.includes('--p8-page-max: 1280px;'));
+  assert.ok(css.includes('--p8-page-max: 1680px;'));
   assert.ok(css.includes('overflow-wrap: anywhere;'));
   assert.ok(css.includes('.p8-table thead th'));
   assert.ok(css.includes('position: sticky;'));

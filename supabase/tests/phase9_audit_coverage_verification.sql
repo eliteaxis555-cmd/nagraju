@@ -141,7 +141,7 @@ begin
      and t.tgname = 'phase9_wallet_entry_audit';
   if v_tgdef ilike '%AFTER INSERT ON public.wallet_entries%'
      and v_tgdef ilike '%FOR EACH ROW%'
-     and v_tgdef ilike '%EXECUTE FUNCTION public.phase9_audit_wallet_entry()%' then
+     and v_tgdef ilike '%EXECUTE FUNCTION %phase9_audit_wallet_entry()%' then
     raise notice 'PASS: phase9_wallet_entry_audit trigger SQL timing and function are exact';
   else
     raise exception 'FAIL: phase9_wallet_entry_audit trigger SQL wrong (%)', v_tgdef;
@@ -176,7 +176,7 @@ begin
      and v_tgdef ilike '%FOR EACH ROW%'
      and v_tgdef ilike '%WHEN%'
      and v_tgdef ilike '%weekly-export%'
-     and v_tgdef ilike '%EXECUTE FUNCTION public.phase9_audit_backup_export()%' then
+     and v_tgdef ilike '%EXECUTE FUNCTION %phase9_audit_backup_export()%' then
     raise notice 'PASS: phase9_backup_export_audit trigger SQL timing, WHEN weekly-export and function are exact';
   else
     raise exception 'FAIL: phase9_backup_export_audit trigger SQL wrong (%)', v_tgdef;

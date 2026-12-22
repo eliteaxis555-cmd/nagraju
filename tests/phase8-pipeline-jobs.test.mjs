@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { mapReconcileInteraction } from '../supabase/functions/_shared/reconcile-rules.ts';
+import { normaliseInboundPayload } from '../supabase/functions/_shared/inbound-payload.ts';
 import { createSarvamReconcilePort } from '../supabase/functions/_shared/reconcile-sarvam.ts';
 import { createSupabaseReconcileStore } from '../supabase/functions/_shared/reconcile-store-supabase.ts';
 import { createReconcileHandler } from '../supabase/functions/_shared/reconcile-handler.ts';
@@ -496,10 +497,56 @@ test('4. reconcile-rules maps allowlisted analytics fields, skips non-inbound an
     duration: 60,
     interaction_transcript: [{ role: 'user', en_text: 'synthetic transcript' }],
     output_agent_variables: { call_intent: 'branch_info', call_outcome: 'info_given' },
+    language: null,
+    metadata: {},
   });
   assert.ok(!('forwarded_calls' in mapped.payload));
   assert.ok(!('cost' in mapped.payload));
   assert.ok(!('user_contact' in mapped.payload));
+
+  // Reconcile must preserve provider ended_by/language context so transfer
+  // outcomes and wrong-language flags match the webhook path.
+  const transferredRaw = {
+    ...raw,
+    ended_by: 'CALL_TRANSFER',
+    language: 'te-IN',
+  };
+  const transferredMapped = mapReconcileInteraction(transferredRaw, {
+    appId: 'app-synthetic-1',
+    businessNumber: BUSINESS,
+  });
+  assert.equal(transferredMapped.ok, true);
+  assert.equal(transferredMapped.payload.metadata.end_reason, 'CALL_TRANSFER');
+  assert.equal(transferredMapped.payload.language, 'te-IN');
+  assert.deepEqual(
+    normaliseInboundPayload(transferredMapped.payload, {
+      maskPii: true,
+      languages: ['en-IN'],
+    }).transferred,
+    true,
+  );
+  const normalisedTransferred = normaliseInboundPayload(transferredMapped.payload, {
+    maskPii: true,
+    languages: ['en-IN'],
+  });
+  assert.equal(normalisedTransferred.transferred, true);
+  assert.equal(normalisedTransferred.language, 'te-IN');
+  assert.equal(normalisedTransferred.end_reason, 'CALL_TRANSFER');
+  assert.ok(normalisedTransferred.review_flags.includes('wrong_language'));
+
+  // Language may also arrive in allowlisted metadata.
+  const metaMapped = mapReconcileInteraction(
+    {
+      interaction_id: INT_3,
+      channel_direction: 'inbound',
+      metadata: { language_name: 'Telugu', end_reason: 'CALL_TRANSFER', phone: PHONE },
+    },
+    { appId: 'app-ctx', businessNumber: '' },
+  );
+  assert.equal(metaMapped.ok, true);
+  assert.equal(metaMapped.payload.language, 'Telugu');
+  assert.equal(metaMapped.payload.metadata.end_reason, 'CALL_TRANSFER');
+  assert.ok(!JSON.stringify(metaMapped).includes(PHONE));
 
   const fallback = mapReconcileInteraction(
     {
@@ -619,6 +666,9 @@ test('5. reconcile-sarvam port uses shared transport paths, bounds retries and m
         duration_seconds: 61,
         transcript: [{ role: 'user', en_text: 'synthetic transcript' }],
         agent_variables: { call_intent: 'branch_info' },
+        ended_by: 'CALL_TRANSFER',
+        language: 'te-IN',
+        metadata: { language_name: 'Telugu', phone: PHONE, extra: 'drop' },
         forwarded_calls: [{ status: 'connected' }],
         cost: 123,
         extra: 'drop',
@@ -649,12 +699,17 @@ test('5. reconcile-sarvam port uses shared transport paths, bounds retries and m
     'duration',
     'duration_seconds',
     'ended_at',
+    'ended_by',
     'id',
     'interaction_id',
+    'language',
+    'metadata',
     'started_at',
     'transcript',
     'user_contact',
   ]);
+  assert.deepEqual(listed.interactions[0].metadata, { language_name: 'Telugu' });
+  assert.ok(!('phone' in listed.interactions[0].metadata));
   assert.ok(!('forwarded_calls' in listed.interactions[0]));
   assert.ok(!('cost' in listed.interactions[0]));
   assert.equal(calls.length, 1);

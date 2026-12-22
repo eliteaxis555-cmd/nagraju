@@ -57,6 +57,17 @@ const ALLOWED_INTERACTION_KEYS: string[] = [
   'duration_seconds',
   'transcript',
   'agent_variables',
+  'ended_by',
+  'language',
+  'language_name',
+  'metadata',
+];
+
+const ALLOWED_METADATA_KEYS = [
+  'language',
+  'language_name',
+  'end_reason',
+  'ended_by',
 ];
 
 export type ReconcileProviderErrorCode =
@@ -160,9 +171,22 @@ function pickAllowlistedInteraction(item: unknown): Record<string, unknown> | nu
   if (!isPlainObject(item)) return null;
   const out: Record<string, unknown> = {};
   for (const key of ALLOWED_INTERACTION_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(item, key)) {
-      out[key] = item[key];
+    if (!Object.prototype.hasOwnProperty.call(item, key)) continue;
+    if (key === 'metadata') {
+      if (!isPlainObject(item.metadata)) continue;
+      const meta: Record<string, unknown> = {};
+      for (const metaKey of ALLOWED_METADATA_KEYS) {
+        if (
+          Object.prototype.hasOwnProperty.call(item.metadata, metaKey) &&
+          typeof item.metadata[metaKey] === 'string'
+        ) {
+          meta[metaKey] = item.metadata[metaKey];
+        }
+      }
+      if (Object.keys(meta).length > 0) out.metadata = meta;
+      continue;
     }
+    out[key] = item[key];
   }
   return out;
 }

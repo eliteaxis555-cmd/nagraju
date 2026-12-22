@@ -16,8 +16,9 @@
  *     `start_datetime`, `ended_at` -> `end_datetime`, `duration`/
  *     `duration_seconds` -> `duration`, `transcript` ->
  *     `interaction_transcript`, `agent_variables` ->
- *     `output_agent_variables`, plus `agent_phone_number` from the caller's
- *     configured business number;
+ *     `output_agent_variables`, `ended_by` -> `metadata.end_reason`, and
+ *     `language`/metadata language -> `language`, plus `agent_phone_number`
+ *     from the caller's configured business number;
  *   - drops every other provider field, returns missing values as null/empty
  *     so the normaliser marks extraction missing instead of inventing data,
  *     and never places phone numbers, transcripts or `user_contact` in error
@@ -41,6 +42,8 @@ export interface ReconcileMappedPayload {
   duration: unknown;
   interaction_transcript: unknown;
   output_agent_variables: unknown;
+  language: string | null;
+  metadata: Record<string, unknown>;
 }
 
 export type ReconcileMapResult =
@@ -137,6 +140,20 @@ export function mapReconcileInteraction(
   const agentVariables = isPlainObject(raw.agent_variables)
     ? raw.agent_variables
     : null;
+  const rawMetadata = isPlainObject(raw.metadata) ? raw.metadata : {};
+  const endedBy = firstNonBlankString([
+    raw.ended_by,
+    rawMetadata.end_reason,
+    rawMetadata.ended_by,
+  ]);
+  const language =
+    firstNonBlankString([
+      raw.language,
+      raw.language_name,
+      rawMetadata.language,
+      rawMetadata.language_name,
+    ])?.slice(0, 40) ?? null;
+  const metadata = endedBy !== null ? { end_reason: endedBy } : {};
 
   return {
     ok: true,
@@ -152,6 +169,8 @@ export function mapReconcileInteraction(
       duration,
       interaction_transcript: transcript,
       output_agent_variables: agentVariables,
+      language,
+      metadata,
     },
   };
 }

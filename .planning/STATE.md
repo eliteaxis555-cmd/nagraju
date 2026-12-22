@@ -7,7 +7,7 @@ stopped_at: "Phase 8 code review fixes + hosted setup complete 2026-12-22: all 2
 last_updated: "2026-12-22T03:30:00.000Z"
 last_activity: 2026-12-22
 last_activity_desc: Phase 8 review fixes + hosted Supabase setup + Reports/Credit restyle + Phase 9 local plans/runbook complete; manual Vobiz/Sarvam-console/browser acceptance pending
-state_head: "c02a4f5"
+state_head: "8c26e49"
 progress:
   total_phases: 9
   completed_phases: 6

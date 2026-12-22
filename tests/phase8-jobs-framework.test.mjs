@@ -554,6 +554,9 @@ test('6. Vault helper, dispatch clamp/order, sync mapping, triggers, claims and 
   assert.ok(claim.includes('v_now > v_baseline + v_threshold'));
   assert.ok(claim.includes('v_deadline > v_digest_baseline and v_now >= v_deadline'));
   assert.ok(claim.includes('v_now > v_digest_baseline + interval \'26 hours\''));
+  assert.ok(claim.includes('pg_catalog.make_time('));
+  assert.ok(claim.includes('extract(minute from v_digest_time)::int,'));
+  assert.ok(verification.includes('digest_time 08:00:30 normalized to 08:00'));
   assert.ok(cleaned.includes('phase8_jobs_baseline_at timestamptz'));
   assert.ok(cleaned.includes('phase8_digest_baseline_at timestamptz'));
   assert.ok(fnBlock('phase8_sync_digest_schedule').includes('set phase8_digest_baseline_at = pg_catalog.now()'));

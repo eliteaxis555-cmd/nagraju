@@ -1333,6 +1333,38 @@ end
 $$;
 
 -- ----------------------------------------------------------------------------
+-- 9b. Digest time seconds normalization: digest_time '08:00:30' schedules at
+--     08:00 IST and a run at 08:00:00 IST is not reported missed after deadline.
+-- ----------------------------------------------------------------------------
+do $$
+declare
+  v_claim jsonb;
+begin
+  execute $q$update public.settings
+    set digest_enabled = true,
+        digest_time = '08:00:30',
+        phase8_digest_baseline_at = '2026-12-20T00:00:00Z'::timestamptz
+    where id = 1$q$;
+  execute $q$insert into public.job_runs (job, started_at, ok, detail)
+    values ('daily-digest', '2026-12-21T02:30:00Z'::timestamptz, true, '{}'::jsonb)$q$;
+
+  v_claim := public.phase8_claim_job_alerts('2026-12-21T06:35:00Z'::timestamptz);
+  if not exists (
+    select 1 from public.notifications n
+     where n.kind = 'job_missed'
+       and n.ref_id = 'daily-digest'
+       and n.dedupe_key = 'job_missed:daily-digest:2026122112'
+  ) then
+    raise notice 'PASS: digest_time 08:00:30 normalized to 08:00 so a 08:00 run is not missed';
+  else
+    raise exception 'FAIL: digest_time seconds produced false missed alert (%)', v_claim;
+  end if;
+
+  execute $q$update public.settings set digest_enabled = false, digest_time = null where id = 1$q$;
+end
+$$;
+
+-- ----------------------------------------------------------------------------
 -- 10. phase8_claim_notifications / phase8_finish_notification transitions.
 -- ----------------------------------------------------------------------------
 do $$

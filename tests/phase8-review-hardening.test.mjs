@@ -248,6 +248,8 @@ test('MD-05: fresh heartbeat baseline avoids false missed alerts and digest time
   assert.ok(claim.includes('v_baseline := least(coalesce(v_baseline, v_now), v_now)'));
   assert.ok(claim.includes('v_now > v_baseline + v_threshold'));
   assert.ok(claim.includes('v_deadline > v_digest_baseline and v_now >= v_deadline'));
+  assert.ok(claim.includes('pg_catalog.make_time('));
+  assert.ok(verification.includes('digest_time 08:00:30 normalized to 08:00'));
   assert.ok(verification.includes('fresh heartbeat baseline emits zero false job_missed alerts before threshold'));
 });
 

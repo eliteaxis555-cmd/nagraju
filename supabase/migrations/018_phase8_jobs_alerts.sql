@@ -1170,6 +1170,15 @@ begin
    where s.id = 1;
 
   if v_digest_enabled is true and v_digest_time is not null then
+    -- Normalize configured digest_time to minute precision so HH:MM:SS values
+    -- (accepted by update_settings) match the minute-level cron schedule and
+    -- never look missed when the job runs at HH:MM:00.
+    v_digest_time := pg_catalog.make_time(
+      extract(hour from v_digest_time)::int,
+      extract(minute from v_digest_time)::int,
+      0
+    );
+
     select max(r.started_at)
       into v_latest
       from public.job_runs r

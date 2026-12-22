@@ -465,9 +465,7 @@ function AgentCard({ agentSettings, balance, setupMode = false }) {
         <span>Available balance</span>
         <strong className="numeric">{hasBalance ? formatCurrency(balance) : '—'}</strong>
       </div>
-      <Link className="agent-card__manage" href="/agent">
-        Manage agent <Icon name="arrow-right" size={14} />
-      </Link>
+      <div className="agent-card__manage">Connected to dashboard</div>
     </section>
   );
 }

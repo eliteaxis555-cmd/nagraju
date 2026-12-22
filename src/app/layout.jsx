@@ -567,6 +567,7 @@ function Shell({ children }) {
   const sidebarGroups = NAV_GROUPS.map((group) => ({
     label: group.label,
     items: group.hrefs
+      .filter((href) => href !== '/agent' && href !== '/publish')
       .map((href) => allNavItems.find((item) => item.href === href))
       .filter(Boolean),
   }));

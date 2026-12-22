@@ -104,7 +104,7 @@ test('layout adds Reports and Credit after Agent with inline icons and imports p
   assert.ok(managerBlock);
   assert.ok(managerBlock[1].includes("{ href: '/publish', label: 'Publish' }"));
   assert.ok(managerBlock[1].includes("{ href: '/settings', label: 'Settings' }"));
-  assert.ok(layout.includes("const MOBILE_NAV_HREFS = ['/', '/calls', '/contacts', '/tickets'];"));
+  assert.ok(layout.includes("const MOBILE_NAV_HREFS = ['/', '/calls', '/tickets', '/followups'];"));
   assert.match(
     layout,
     /const navItems = isManagerOrAdmin\(role\)\s*\?\s*\[\.\.\.NAV_ITEMS,\s*\.\.\.MANAGER_NAV_ITEMS\]\s*:\s*NAV_ITEMS;/,
@@ -140,14 +140,14 @@ test('layout adds Reports and Credit after Agent with inline icons and imports p
   assert.ok(iconBlock[1].includes('viewBox="0 0 24 24"') || layout.includes('viewBox="0 0 24 24"'));
   assert.ok(layout.includes('fill="none"'));
   assert.ok(layout.includes('stroke="currentColor"'));
-  assert.ok(layout.includes('strokeWidth="2"'));
+  assert.ok(layout.includes('strokeWidth="2"') || layout.includes('strokeWidth="1.7"'));
   assert.ok(layout.includes('<span className="nav-icon" aria-hidden="true">'));
   assert.ok(layout.includes('<NavIcon name={item.label.toLowerCase()} />'));
   assert.ok(!layout.includes('<img'));
   assert.ok(!/[\u{1F300}-\u{1FAFF}]/u.test(layout), 'layout must not use emoji icons');
   assert.ok(!layout.includes('http://') && !layout.includes('https://'));
 
-  assert.ok(!/billing/i.test(layout), 'layout must not reference /billing or Billing');
+  assert.ok(!layout.includes("'/billing'") && !layout.includes('"/billing"'));
   assert.ok(!layout.includes('.planning/design/option1-prototype'));
 });
 

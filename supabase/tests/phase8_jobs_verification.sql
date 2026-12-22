@@ -112,9 +112,8 @@ begin
     raise exception 'FAIL: notifications_dedupe_key_unique index wrong (%)', v_idx_def;
   end if;
 
-  foreach v_col in array array[
-    'alerted_at'
-  ] loop
+  foreach v_col in array array['alerted_at']
+  loop
     select count(*)::int into v_count
       from information_schema.columns
      where table_schema = 'public'
@@ -125,6 +124,21 @@ begin
       raise notice 'PASS: job_runs.% timestamptz column exists', v_col;
     else
       raise exception 'FAIL: job_runs.% missing', v_col;
+    end if;
+  end loop;
+
+  foreach v_col in array array['phase8_jobs_baseline_at', 'phase8_digest_baseline_at']
+  loop
+    select count(*)::int into v_count
+      from information_schema.columns
+     where table_schema = 'public'
+       and table_name = 'settings'
+       and column_name = v_col
+       and data_type = 'timestamp with time zone';
+    if v_count = 1 then
+      raise notice 'PASS: settings.% timestamptz baseline column exists', v_col;
+    else
+      raise exception 'FAIL: settings.% baseline column missing', v_col;
     end if;
   end loop;
 
@@ -206,7 +220,7 @@ begin
   if to_regclass('public.phase8_runtime_config') is null then
     raise exception 'FAIL: phase8_runtime_config table missing';
   end if;
-  select array_agg(a.attname::text order by a.attnum)
+  select string_agg(a.attname::text, ',' order by a.attnum)
     into v_col
     from pg_catalog.pg_attribute a
    where a.attrelid = 'public.phase8_runtime_config'::regclass

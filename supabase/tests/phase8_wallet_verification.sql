@@ -136,7 +136,7 @@ begin
     raise exception 'FAIL: provider cost or margin columns exist (%)', v_count;
   end if;
 
-  select coalesce(string_agg(p.qual, ' '), '') into v_policy
+  select coalesce(string_agg(p.qual::text, ' '), '') into v_policy
     from pg_policy p
     join pg_class c on c.oid = p.polrelid
     join pg_namespace n on n.oid = c.relnamespace

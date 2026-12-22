@@ -376,8 +376,8 @@ test('CR-02: runbook base URL uses runtime config origin-only and dispatch norma
 
   assert.match(
     runbook,
-    /values \('phase8_functions_base_url', 'https:\/\/<test-project-ref>\.supabase\.co'\)/,
-    'runbook sets phase8_functions_base_url runtime config to the project origin only',
+    /values \('phase8_functions_base_url', 'https:\/\/wbuqyyyucicobxygadfq\.supabase\.co'\)/,
+    'runbook sets phase8_functions_base_url runtime config to the test project origin only',
   );
   assert.doesNotMatch(
     runbook,

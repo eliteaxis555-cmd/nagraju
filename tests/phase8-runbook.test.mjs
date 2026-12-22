@@ -396,7 +396,7 @@ test('2. runbook Steps 0-2 cover prerequisites, 017-023 paste order, seven verif
   assert.match(runbook, /existing `keep-warm`, `dispatch-due` and `retry-events` Edge entries remain \*\*unchanged\*\*/i, 'existing three entries unchanged rule');
   assert.match(runbook, /deploy log|Deploy all 21 new functions with Supabase JWT verification disabled/i, '21 deploy count rule');
   assert.match(runbook, /insert into public\.phase8_runtime_config \(key, value\)/i, 'non-secret runtime config table write rule');
-  assert.match(runbook, /values \('phase8_functions_base_url', 'https:\/\/<test-project-ref>\.supabase\.co'\)/i, 'runtime config base URL origin row rule');
+  assert.match(runbook, /values \('phase8_functions_base_url', 'https:\/\/wbuqyyyucicobxygadfq\.supabase\.co'\)/i, 'runtime config base URL origin row rule');
   assert.match(runbook, /values \('vobiz_cdr_enabled', 'off'\)/i, 'vobiz runtime config placeholder row rule');
   assert.doesNotMatch(runbook, /^\s*alter database postgres set app\./im, 'runbook must not instruct ALTER DATABASE app.* on hosted Supabase');
   assert.match(runbook, /permission denied 42501/i, 'runbook documents hosted ALTER DATABASE permission failure');

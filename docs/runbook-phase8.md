@@ -112,7 +112,7 @@ Or deploy from the Supabase Dashboard and turn **Verify JWT** off for all 21 fun
 
 ```sql
 insert into public.phase8_runtime_config (key, value)
-values ('phase8_functions_base_url', 'https://<test-project-ref>.supabase.co')
+values ('phase8_functions_base_url', 'https://wbuqyyyucicobxygadfq.supabase.co')
 on conflict (key) do update set value = excluded.value;
 -- only when Vobiz CDR credentials/access are verified:
 insert into public.phase8_runtime_config (key, value)
@@ -120,7 +120,7 @@ values ('vobiz_cdr_enabled', 'off')
 on conflict (key) do update set value = excluded.value;
 ```
 
-`phase8_functions_base_url` must be the test project **origin** only (`https://<test-project-ref>.supabase.co`) - the dispatcher appends the validated `/functions/v1/<job>` path; a mistakenly appended `/functions/v1` is normalized off so URLs never double-prefix. `vobiz_cdr_enabled` stays `off`/unset until Vobiz CDR credentials and access exist, then update that row to `on`. The dispatcher **no-ops** (returns null, zero HTTP) when the Vault secret or `phase8_functions_base_url` is blank; `lost-call-check` guard stays false unless `vobiz_cdr_enabled` is on/true/1. The legacy session GUCs `app.phase8_functions_base_url` and `app.vobiz_cdr_enabled` are read only as fallback.
+`phase8_functions_base_url` must be the test project **origin** only (`https://wbuqyyyucicobxygadfq.supabase.co` on the test project; replace with the production project origin later when re-running there) - never append `/functions/v1`; the dispatcher appends the validated `/functions/v1/<job>` path; a mistakenly appended `/functions/v1` is normalized off so URLs never double-prefix. `vobiz_cdr_enabled` stays `off`/unset until Vobiz CDR credentials and access exist, then update that row to `on`. The dispatcher **no-ops** (returns null, zero HTTP) when the Vault secret or `phase8_functions_base_url` is blank; `lost-call-check` guard stays false unless `vobiz_cdr_enabled` is on/true/1. The legacy session GUCs `app.phase8_functions_base_url` and `app.vobiz_cdr_enabled` are read only as fallback.
 
 Function URL pattern (base origin + `/functions/v1/<function-name>`; replace `<project-ref>` with `wbuqyyyucicobxygadfq`): `https://<project-ref>.supabase.co/functions/v1/<function-name>`, for example `https://<project-ref>.supabase.co/functions/v1/health`.
 

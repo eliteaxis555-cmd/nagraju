@@ -6,11 +6,7 @@ import { useDashboardSession } from '../../lib/session-context.jsx';
 import { canManage } from '../../lib/admin-capabilities.mjs';
 import { invokeDashboardFunction } from '../../lib/edge-client.mjs';
 import { formatIst } from '../../lib/ist.mjs';
-import {
-  branchHoursText,
-  outOfDateBanner,
-  validateBranchForm,
-} from '../../lib/editors.mjs';
+import { branchHoursText, validateBranchForm } from '../../lib/editors.mjs';
 
 function BranchGlyph({ branch }) {
   const name = String(branch.name || '').toLowerCase();
@@ -479,7 +475,6 @@ export default function BranchesPage() {
   const requestSeqRef = useRef(0);
   const loadedRef = useRef(false);
   const canEdit = canManage(profile?.role, 'manageBranches');
-  const canPublish = canManage(profile?.role, 'publishKnowledge');
 
   const load = useCallback(async () => {
     if (!client || status !== 'active') return;
@@ -545,11 +540,6 @@ export default function BranchesPage() {
     );
   }
 
-  const banner = outOfDateBanner(
-    settings?.catalog_version,
-    settings?.published_catalog_version,
-  );
-
   return (
     <main className="page">
       <header className="page-head">
@@ -577,28 +567,6 @@ export default function BranchesPage() {
         <p className="notice notice-info">
           Read-only access — branches can be edited by admin or manager accounts.
         </p>
-      ) : null}
-
-      {!loading && !error && banner.outOfDate ? (
-        <section
-          className="notice notice-warn stack"
-          aria-label="Agent knowledge out of date"
-        >
-          <div>
-            <span className="notice-title">{banner.message}</span>
-            <span className="notice-copy">
-              Catalog version {settings?.catalog_version ?? '—'} · Published
-              version {settings?.published_catalog_version ?? 'not published'}.
-            </span>
-          </div>
-          {canPublish ? (
-            <div>
-              <span className="muted small">
-                Ask your service provider to update the AI receptionist.
-              </span>
-            </div>
-          ) : null}
-        </section>
       ) : null}
 
       {notice ? (

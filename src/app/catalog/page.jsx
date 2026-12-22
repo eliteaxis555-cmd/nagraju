@@ -7,7 +7,6 @@ import { canManage } from '../../lib/admin-capabilities.mjs';
 import {
   CATALOG_CATEGORIES,
   catalogChangeFields,
-  outOfDateBanner,
   parseCatalogCsv,
   validateCatalogForm,
 } from '../../lib/editors.mjs';
@@ -293,22 +292,12 @@ export default function CatalogPage() {
   }
 
   const canEditCatalog = canManage(profile?.role, 'manageCatalog');
-  const banner = outOfDateBanner(
-    settings ? settings.catalog_version : null,
-    settings ? settings.published_catalog_version : null,
-  );
   const confirmedCatalogCount = catalogItems.filter(
     (item) => item.needs_confirmation === false && item.active !== false,
   ).length;
   const unconfirmedCatalogCount = catalogItems.filter(
     (item) => item.needs_confirmation !== false,
   ).length;
-  const draftCatalogChanges = banner.outOfDate
-    ? Math.max(
-        0,
-        Number(settings?.catalog_version || 0) - Number(settings?.published_catalog_version || 0),
-      )
-    : 0;
   const profileNameMap = {};
   for (const profileRow of profiles) {
     if (profileRow && typeof profileRow.id === 'string') {
@@ -467,28 +456,8 @@ export default function CatalogPage() {
             ) : null}
           </div>
         </div>
-        <p className="muted small">
-          Times shown in IST. Catalog version {versionLabel(settings ? settings.catalog_version : null)} ·
-          Published catalog version {versionLabel(settings ? settings.published_catalog_version : null)}
-        </p>
+        <p className="muted small">Times shown in IST.</p>
       </header>
-
-      {!loading && !error && banner.outOfDate ? (
-        <section className="notice notice-warn stack" aria-label="Agent knowledge status">
-          <p className="notice-title">{banner.message || 'Agent knowledge is out of date'}</p>
-          <p className="notice-copy">
-            Current catalog version: {versionLabel(settings ? settings.catalog_version : null)} · Published catalog
-            version: {versionLabel(settings ? settings.published_catalog_version : null)}
-          </p>
-          {canEditCatalog ? (
-            <div className="row">
-              <span className="muted small">
-                Ask your service provider to update the AI receptionist.
-              </span>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
 
       {notice ? (
         <p className="notice notice-ok" role="status">
@@ -526,10 +495,6 @@ export default function CatalogPage() {
             <div className="summary-cell">
               <div className="summary-cell__label">Need confirmation</div>
               <div className="summary-cell__value">{unconfirmedCatalogCount}</div>
-            </div>
-            <div className="summary-cell">
-              <div className="summary-cell__label">Draft changes</div>
-              <div className="summary-cell__value">{draftCatalogChanges}</div>
             </div>
           </div>
 

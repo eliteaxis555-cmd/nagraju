@@ -321,7 +321,6 @@ test('Branches page is a static client route reading allowlisted branches and se
     'formatIst',
     'validateBranchForm',
     'branchHoursText',
-    'outOfDateBanner',
     "from('branches')",
     "from('settings')",
     "select('catalog_version, published_catalog_version')",
@@ -341,16 +340,10 @@ test('Branches page is a static client route reading allowlisted branches and se
   assert.ok(source.includes('const seq = requestSeqRef.current + 1'));
 });
 
-test('Branches page renders out-of-date banner, confirmation/active badges, branch details and IST timestamps', () => {
+test('Branches page renders confirmation/active badges, branch details and IST timestamps without agent warnings', () => {
   const source = read('src/app/branches/page.jsx');
   const text = flat(source);
   for (const needle of [
-    'outOfDateBanner(',
-    'banner.outOfDate',
-    'banner.message',
-    'notice notice-warn',
-    'Ask your service provider to update the AI receptionist.',
-    "canManage(profile?.role, 'publishKnowledge')",
     'Head office',
     'Active',
     'Inactive',
@@ -379,11 +372,8 @@ test('Branches page renders out-of-date banner, confirmation/active badges, bran
   ]) {
     assert.ok(text.includes(needle), `Branches page should include ${needle}`);
   }
-  assert.ok(
-    text.includes(
-      'Catalog version {settings?.catalog_version ?? \'—\'} · Published version {settings?.published_catalog_version ?? \'not published\'}.',
-    ),
-  );
+  assert.ok(!source.includes('Agent knowledge is out of date'));
+  assert.ok(!source.includes('outOfDateBanner('));
   assert.ok(text.includes("canEdit && !editing ?"));
   assert.ok(text.includes("canEdit && editing ?"));
 });

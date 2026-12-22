@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useDashboardSession } from '../../lib/session-context.jsx';
 import { can } from '../../lib/session.mjs';
 import { invokeDashboardFunction } from '../../lib/edge-client.mjs';

@@ -435,21 +435,13 @@ test('Catalog page reads catalog_items, settings and manager-only catalog_change
   assert.ok(!source.includes('searchParams'));
 });
 
-test('Catalog page renders out-of-date banner, rows, badges, IST timestamps and loading/error/empty states', () => {
+test('Catalog page renders rows, badges, IST timestamps and loading/error/empty states without agent warnings', () => {
   const source = read('src/app/catalog/page.jsx');
-  assert.ok(source.includes('outOfDateBanner('));
-  assert.ok(source.includes('settings ? settings.catalog_version : null'));
-  assert.ok(source.includes('settings ? settings.published_catalog_version : null'));
-  assert.ok(source.includes('notice-warn'));
-  assert.ok(source.includes('banner.outOfDate'));
-  assert.ok(source.includes('banner.message'));
-  assert.ok(source.includes('Agent knowledge is out of date'));
-  assert.ok(source.includes('Ask your service provider to update the AI receptionist.'));
+  assert.ok(!source.includes('outOfDateBanner('));
+  assert.ok(!source.includes('banner.outOfDate'));
+  assert.ok(!source.includes('Agent knowledge is out of date'));
+  assert.ok(!source.includes('Ask your service provider to update the AI receptionist.'));
   assert.ok(!source.includes('href="/publish"'));
-  assert.match(
-    source,
-    /canEditCatalog \? \(\s*<div className="row">\s*<span className="muted small">\s*Ask your service provider to update the AI receptionist\./,
-  );
 
   assert.match(
     source,
@@ -459,7 +451,7 @@ test('Catalog page renders out-of-date banner, rows, badges, IST timestamps and 
   assert.ok(source.includes('formatCurrencyINR(row.price)'));
   assert.match(
     source,
-    /import\s*\{[\s\S]*?CATALOG_CATEGORIES[\s\S]*?catalogChangeFields[\s\S]*?outOfDateBanner[\s\S]*?parseCatalogCsv[\s\S]*?validateCatalogForm[\s\S]*?\}\s*from\s*['"]\.\.\/\.\.\/lib\/editors\.mjs['"]/,
+    /import\s*\{[\s\S]*?CATALOG_CATEGORIES[\s\S]*?catalogChangeFields[\s\S]*?parseCatalogCsv[\s\S]*?validateCatalogForm[\s\S]*?\}\s*from\s*['"]\.\.\/\.\.\/lib\/editors\.mjs['"]/,
   );
   assert.ok(source.includes("from '../../lib/ist.mjs'"));
   assert.ok(source.includes('formatIst(item.updated_at)'));
@@ -672,7 +664,6 @@ test('Catalog page key links, direct-write ban, static-export hygiene and zero n
     'validateCatalogForm',
     'parseCatalogCsv',
     'catalogChangeFields',
-    'outOfDateBanner',
     'catalog-update',
     'catalog-import',
     'catalog_changes',

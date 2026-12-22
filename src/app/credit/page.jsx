@@ -615,11 +615,22 @@ export default function CreditPage() {
 
   const handleFieldChange = (field) => (event) => {
     const value = event.target.value;
-    setForm((current) => ({ ...current, [field]: value }));
+    setForm((current) => {
+      if (field === 'amount') {
+        const numeric = Number(value);
+        const gst =
+          value.trim() !== '' && Number.isFinite(numeric) && numeric > 0
+            ? (Math.round(numeric * 0.18 * 100) / 100).toFixed(2)
+            : '';
+        return { ...current, amount: value, gst_amount: gst };
+      }
+      return { ...current, [field]: value };
+    });
     setFieldErrors((current) => {
-      if (!current[field]) return current;
+      if (!current[field] && !(field === 'amount' && current.gst_amount)) return current;
       const next = { ...current };
       delete next[field];
+      if (field === 'amount') delete next.gst_amount;
       return next;
     });
   };
@@ -627,7 +638,8 @@ export default function CreditPage() {
   const handleFormSubmit = (event) => {
     event.preventDefault();
     if (savingRef.current) return;
-    const validated = validateTopupForm(form);
+    const fallbackReference = form.reference.trim() ? form.reference : 'UPI top-up';
+    const validated = validateTopupForm({ ...form, reference: fallbackReference });
     if (!validated.ok || !validated.value) {
       setFieldErrors(validated.errors || {});
       setFormSummaryError(
@@ -958,19 +970,58 @@ export default function CreditPage() {
 
             {summaryView.rate_in_force ? (
               <p className="p8-rate">
-                Client rate: {formatRupees(summaryView.rate_in_force.client_rate_per_min)} per
-                minute (increment {summaryView.rate_in_force.increment_sec} s, effective from{' '}
-                {summaryView.rate_in_force.effective_from}).
+                Call rate: {formatRupees(summaryView.rate_in_force.client_rate_per_min)} per
+                minute (effective from {summaryView.rate_in_force.effective_from}).
               </p>
             ) : (
               <p className="p8-rate">
-                No client rate is set, so call charges cannot be calculated yet.
+                Call cost tracking is not set up yet. Add your per-minute rate to show call
+                charges.
               </p>
             )}
+            <details className="p8-disclosure p8-disclosure--inline">
+              <summary className="p8-disclosure__summary">How call charges work</summary>
+              <p className="p8-muted">
+                Past calls keep their stored charge; a rate change applies from its effective date.
+              </p>
+              <p className="p8-note">{HONESTY_RATE_ONLY}</p>
+            </details>
+          </section>
+        ) : null}
+
+        {balanceValue !== null && balanceValue <= 0 ? (
+          <p className="p8-banner p8-banner-warning" role="status">
+            Credit balance is {formatRupees(balanceValue)}. The AI phone line still answers calls;
+            add a top-up to keep credit ready.
+          </p>
+        ) : null}
+
+        {canTopup ? (
+          <section className="p8-card p8-topup-card" aria-labelledby="credit-topup-heading">
+            <div className="p8-card-head">
+              <div>
+                <h2 className="p8-section-title" id="credit-topup-heading">
+                  Add a top-up
+                </h2>
+                <p className="p8-muted">
+                  Enter any amount. GST is calculated automatically at 18%.
+                </p>
+              </div>
+              <span className="p8-chip p8-chip-info">Admin</span>
+            </div>
             <p className="p8-muted">
-              Past calls keep their stored charge; a rate change applies from its effective date.
+              Adds a top-up entry to the credit ledger. Entries cannot be edited or deleted.
             </p>
-            <p className="p8-note">{HONESTY_RATE_ONLY}</p>
+            <button
+              type="button"
+              ref={openerRef}
+              className="p8-btn p8-btn-primary"
+              onClick={openDialog}
+              disabled={saving || !online}
+            >
+              Record a top-up
+            </button>
+            {!online ? <p className="p8-muted">Changes are turned off while offline.</p> : null}
           </section>
         ) : null}
 
@@ -991,37 +1042,18 @@ export default function CreditPage() {
           </div>
         ) : null}
 
-        <section className="p8-note" aria-labelledby="credit-honesty-heading">
-          <h2 className="p8-section-title" id="credit-honesty-heading">
-            How credit alerts work
-          </h2>
+        <details className="p8-card p8-disclosure">
+          <summary className="p8-disclosure__summary">
+            <span className="p8-section-title" id="credit-honesty-heading">
+              How credit alerts work
+            </span>
+          </summary>
           <p>{HONESTY_CREDIT_NEVER_STOPS}</p>
-        </section>
+        </details>
 
         {mode === 'agent' ? <p className="p8-note">{AGENT_NOTE}</p> : null}
         {mode === 'manager' ? <p className="p8-note">{MANAGER_NOTE}</p> : null}
         {mode === 'viewer' ? <p className="p8-note">{VIEWER_NOTE}</p> : null}
-
-        {canTopup ? (
-          <section className="p8-card" aria-labelledby="credit-topup-heading">
-            <h2 className="p8-section-title" id="credit-topup-heading">
-              Record a top-up
-            </h2>
-            <p className="p8-muted">
-              Adds a top-up entry to the credit ledger. Entries cannot be edited or deleted.
-            </p>
-            <button
-              type="button"
-              ref={openerRef}
-              className="p8-btn p8-btn-primary"
-              onClick={openDialog}
-              disabled={saving || !online}
-            >
-              Record a top-up
-            </button>
-            {!online ? <p className="p8-muted">Changes are turned off while offline.</p> : null}
-          </section>
-        ) : null}
 
         {canLedger ? (
           <>
@@ -1487,7 +1519,8 @@ export default function CreditPage() {
                       onChange={handleFieldChange('amount')}
                     />
                     <p className="p8-field-hint" id="credit-topup-amount-hint">
-                      Credit added to the balance. Up to 2 decimal places, maximum 9,999,999.
+                      Enter any amount greater than 0, up to 9,999,999. This amount is added to the
+                      credit balance.
                     </p>
                     {fieldErrors.amount ? (
                       <p className="p8-field-error" id="credit-topup-amount-error">
@@ -1506,7 +1539,7 @@ export default function CreditPage() {
                       type="number"
                       min="0"
                       step="0.01"
-                      required
+                      readOnly
                       value={form.gst_amount}
                       disabled={saving}
                       aria-invalid={fieldErrors.gst_amount ? 'true' : 'false'}
@@ -1516,7 +1549,7 @@ export default function CreditPage() {
                       onChange={handleFieldChange('gst_amount')}
                     />
                     <p className="p8-field-hint" id="credit-topup-gst-hint">
-                      {HONESTY_GST} Must not exceed the amount.
+                      18% GST is calculated automatically from the amount. {HONESTY_GST}
                     </p>
                     {fieldErrors.gst_amount ? (
                       <p className="p8-field-error" id="credit-topup-gst-error">
@@ -1534,7 +1567,6 @@ export default function CreditPage() {
                       className="p8-input"
                       type="text"
                       maxLength={120}
-                      required
                       value={form.reference}
                       disabled={saving}
                       aria-invalid={fieldErrors.reference ? 'true' : 'false'}
@@ -1544,7 +1576,8 @@ export default function CreditPage() {
                       onChange={handleFieldChange('reference')}
                     />
                     <p className="p8-field-hint" id="credit-topup-reference-hint">
-                      Receipt number, UTR or invoice reference. Do not enter caller personal data.
+                      Optional — receipt number, UTR or invoice reference. Leave blank and we will
+                      use “UPI top-up”.
                     </p>
                     {fieldErrors.reference ? (
                       <p className="p8-field-error" id="credit-topup-reference-error">

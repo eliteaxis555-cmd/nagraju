@@ -19,7 +19,9 @@
  *     { ok:false, error:'provider_not_configured' } with zero provider/
  *     storage/evict calls;
  *   - with no pending calls returns zeros honestly;
- *   - processes at most 10 pending candidates per run in listed order: rows
+ *   - processes at most 3 pending candidates per run in listed order (bounded
+ *     under the 60s dispatch timeout: 3 x 15s recording timeout = 45s worst
+ *     case); rows
  *     with a blank app_id stay pending with zero fetch/evict/upload;
  *     too_large recording bytes leave that call pending and continue;
  *     provider errors return HTTP 502 { ok:false, error:'provider_error' }

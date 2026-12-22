@@ -386,7 +386,7 @@ test('5. all 12 static cron.schedule upserts plus dynamic digest trigger are exa
     ['phase8-keep-warm', '*/5 * * * *', 'keep-warm', '/functions/v1/keep-warm', 5000],
     ['phase8-dispatch-due', '* * * * *', 'dispatch-due', '/functions/v1/dispatch-due', 10000],
     ['phase8-retry-events', '*/5 * * * *', 'retry-events', '/functions/v1/retry-events', 10000],
-    ['phase8-reconcile', '*/15 * * * *', 'reconcile', '/functions/v1/reconcile', 60000],
+    ['phase8-reconcile', '*/15 * * * *', 'reconcile', '/functions/v1/reconcile', 90000],
     ['phase8-lost-call-check', '0 * * * *', 'lost-call-check', '/functions/v1/lost-call-check', 30000],
     ['phase8-ticket-sla', '*/5 * * * *', 'ticket-sla', '/functions/v1/ticket-sla', 5000],
     ['phase8-wallet-guard', '*/5 * * * *', 'wallet-guard', '/functions/v1/wallet-guard', 5000],

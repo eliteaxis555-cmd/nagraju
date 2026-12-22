@@ -215,6 +215,27 @@ test('MD-01/LW-01: lost-call ingest skips blocked contacts and matches inbound c
   }
 });
 
+test('MD-04: cron timeouts, batch bounds and overlap guard match handler worst cases', () => {
+  const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');
+  const rules = read('supabase/functions/_shared/audio-archive-rules.ts');
+  const archiveHandler = read('supabase/functions/_shared/audio-archive-handler.ts');
+  const reconcileHandler = read('supabase/functions/_shared/reconcile-handler.ts');
+  const runbook = read('docs/runbook-phase8.md');
+
+  assert.ok(rules.includes('MAX_PENDING_PER_RUN = 3'));
+  assert.ok(rules.includes('3 recordings x 15s provider timeout = 45s worst case'));
+  assert.ok(archiveHandler.includes('processes at most 3 pending candidates per run'));
+  assert.ok(reconcileHandler.includes('MAX_APPLY_PER_RUN = 100'));
+  assert.ok(reconcileHandler.includes('applyAttempts >= MAX_APPLY_PER_RUN'));
+  assert.ok(m018.includes("'/functions/v1/audio-archive', 60000"));
+  assert.ok(m018.includes("'/functions/v1/reconcile', 90000"));
+  assert.ok(m018.includes("'/functions/v1/weekly-export', 90000"));
+  assert.ok(m018.includes("'/functions/v1/daily-maintenance', 90000"));
+  assert.ok(m018.includes('least(greatest(coalesce(p_timeout_ms, 5000), 1000), 120000)'));
+  assert.ok(m018.includes('d.synced_at is null'));
+  assert.ok(runbook.includes('base origin + `/functions/v1/<function-name>`'));
+});
+
 test('MD-03: digest not_configured is surfaced from safe detail and never shown OK', () => {
   const m018 = stripSqlComments(read('supabase/migrations/018_phase8_jobs_alerts.sql'));
   const detail = m018.slice(

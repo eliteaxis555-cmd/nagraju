@@ -755,7 +755,7 @@ select cron.schedule(
 select cron.schedule(
   'phase8-reconcile',
   '*/15 * * * *',
-  $$select public.phase8_dispatch_job('reconcile', '/functions/v1/reconcile', 60000)$$
+  $$select public.phase8_dispatch_job('reconcile', '/functions/v1/reconcile', 90000)$$
 );
 
 select cron.schedule(

@@ -1580,6 +1580,35 @@ test('11. reconcile handler per-interaction apply failures do not abort remainin
   assertNoLeak(text, [INT_1, INT_2, INT_3]);
 });
 
+test('11b. reconcile handler bounds per-run apply work to 100 missing interactions', async () => {
+  const batch = Array.from({ length: 150 }, (_, i) => ({
+    interaction_id: `20261221/synthetic-batch-${String(i).padStart(3, '0')}`,
+    channel_direction: 'inbound',
+    user_contact: PHONE,
+  }));
+  const { handler, storeCalls } = makeReconcileHandler({
+    analyticsOverrides: {
+      interactions: { ok: true, interactions: batch },
+      deliveries: { ok: true, attemptIds: [] },
+    },
+  });
+  const res = await handler(makeRequest({ headers: cronHeaders() }));
+  const { text, body } = await readJson(res);
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, {
+    ok: true,
+    backfilled: 100,
+    deliveries_retried: 0,
+    provider_configured: true,
+  });
+  assert.equal(storeCalls.filter((c) => c.method === 'applyReconciledResult').length, 100);
+  assert.equal(
+    storeCalls.filter((c) => c.method === 'listExistingInteractionIds')[0].args[0].length,
+    150,
+  );
+  assertNoLeak(text, ['20261221/synthetic-batch-']);
+});
+
 test('12. reconcile handler provider and store failures map to fixed safe 502/500 with no leaks', async () => {
   const providerCases = [
     { analyticsOverrides: { listThrows: true } },

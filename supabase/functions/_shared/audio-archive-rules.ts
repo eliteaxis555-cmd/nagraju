@@ -11,7 +11,9 @@
 
 export const MAX_RECORDING_BYTES = 25 * 1024 * 1024;
 export const AUDIO_ARCHIVE_BUCKET = 'phase8-call-audio';
-export const MAX_PENDING_PER_RUN = 10;
+// Bounded batch: 3 recordings x 15s provider timeout = 45s worst case, safely
+// under the 60s audio-archive dispatch timeout (and 150s Edge wall clock).
+export const MAX_PENDING_PER_RUN = 3;
 export const PENDING_FETCH_LIMIT = 50;
 
 export const AUDIO_MODES = ['on_demand', 'flagged_only', 'all'];

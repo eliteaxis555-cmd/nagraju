@@ -27,6 +27,9 @@
  *      interaction ids already present in calls, map each inbound interaction
  *      through reconcile-rules and normaliseInboundPayload, and apply it via
  *      store.applyReconciledResult counting only ok processed responses;
+ *      at most MAX_APPLY_PER_RUN (100) missing interactions are applied per
+ *      run so the run stays under the 90s dispatch timeout (later runs skip
+ *      existing ids and continue);
  *   8. list failed webhook deliveries for the last 24 hours, retry at most
  *      200 attempt ids, counting deliveries_retried only when accepted;
  *   9. return {ok:true, backfilled, deliveries_retried,
@@ -56,6 +59,9 @@ export interface ReconcileHandlerDeps {
 const MAX_DELIVERY_RETRY_ATTEMPTS = 200;
 const DEFAULT_BACKFILL_LIMIT = 100;
 const DEFAULT_BACKFILL_DAYS = 30;
+// Bound per-run interaction apply work under the 90s dispatch timeout; later
+// runs skip already-backfilled ids and continue with the remaining interactions.
+const MAX_APPLY_PER_RUN = 100;
 const DAY_MS = 86400000;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -327,11 +333,14 @@ export function createReconcileHandler(
         }
       }
 
-      // 4. Normalise and apply only missing interactions. Per-interaction
-      // failures are skipped without aborting the rest of the batch.
+      // 4. Normalise and apply only missing interactions, bounded per run.
+      // Per-interaction failures are skipped without aborting the rest.
       let backfilled = 0;
+      let applyAttempts = 0;
       for (const entry of mapped) {
         if (existingIds.has(entry.id)) continue;
+        if (applyAttempts >= MAX_APPLY_PER_RUN) break;
+        applyAttempts += 1;
 
         try {
           if (typeof store.getContactByPhone === 'function') {

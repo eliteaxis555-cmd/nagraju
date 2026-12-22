@@ -1426,9 +1426,9 @@ test('15. too_large recording stays pending and processing continues; at most 10
   const batchBody = (await readJson(batchResponse)).body;
   assert.equal(batchResponse.status, 200);
   assert.equal(batch.portCalls.length, MAX_PENDING_PER_RUN);
-  assert.equal(batch.store.calls.filter((c) => c.method === 'markArchived').length, 10);
-  assert.equal(batchBody.archived_count, 10);
-  assert.equal(batchBody.pending_count, 2);
+  assert.equal(batch.store.calls.filter((c) => c.method === 'markArchived').length, 3);
+  assert.equal(batchBody.archived_count, 3);
+  assert.equal(batchBody.pending_count, 9);
 });
 
 // ---------------------------------------------------------------------------
@@ -1790,7 +1790,7 @@ test('20. recording port enforces the hard 25 MiB cap and aborts/cancels the str
 test('21. audio archive rules validate shapes and build exact allowlisted responses', () => {
   assert.deepEqual([...AUDIO_MODES].sort(), ['all', 'flagged_only', 'on_demand']);
   assert.equal(AUDIO_ARCHIVE_BUCKET, 'phase8-call-audio');
-  assert.equal(MAX_PENDING_PER_RUN, 10);
+  assert.equal(MAX_PENDING_PER_RUN, 3);
   assert.equal(PENDING_FETCH_LIMIT, 50);
   assert.equal(archiveObjectPath(' 123 '), 'calls/123.wav');
   assert.equal(archiveObjectPath(''), 'calls/.wav');

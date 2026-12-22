@@ -482,9 +482,9 @@ export default function CatalogPage() {
           </p>
           {canEditCatalog ? (
             <div className="row">
-              <Link className="btn btn-primary btn-sm" href="/publish">
-                Publish to agent
-              </Link>
+              <span className="muted small">
+                Ask your service provider to update the AI receptionist.
+              </span>
             </div>
           ) : null}
         </section>

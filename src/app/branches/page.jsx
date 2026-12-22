@@ -593,9 +593,9 @@ export default function BranchesPage() {
           </div>
           {canPublish ? (
             <div>
-              <Link className="btn btn-secondary btn-sm" href="/publish">
-                Publish to agent
-              </Link>
+              <span className="muted small">
+                Ask your service provider to update the AI receptionist.
+              </span>
             </div>
           ) : null}
         </section>

@@ -25,6 +25,8 @@ Marked down **2026-12-22** from the Phase 8/9 handover state. These are the only
 
 **Current live state after re-check:** hosted settings point to deployment `nagraju-4175b3dc-7e79` / status `active` / version `5`; test Supabase is clean of synthetic calls, tickets and contacts (0 calls, 0 tickets, 0 contacts, 0 webhook_events, 0 tool_requests, 0 notifications) so the next real call starts the dashboard fresh. Branches and business hours now match the agent prompt: Head office `+919246410011` (One Town, Samarangam Chowk, Main Road), Lighting `+919032510011` (opposite head office), Sanitary/plumbing/fans/appliances store `+919030510011` (opposite head office), Jaguar `+919492810011` (after ten shops, beside HDFC Bank); open 09:30-20:30 Mon-Sat, closed Sunday.
 
+**Recording fix (2026-12-22):** the first real call created ticket `T-0182` and was saved with `calls.agent_id = null` because `public.agents` had no row for the MCP-configured app. Recording playback therefore returned "No recording is available". Added the `agents` row for `AI-Inbound--c6b96606-9b6e` (AI Inbound Staging, version 5) and backfilled the existing call's `agent_id`. Verified `recording-stream` now returns `200 audio/wav` for the real call. Future calls will link automatically via `apply_inbound_result`.
+
 ## 1. Vobiz connection and number
 
 - [ ] Complete Vobiz **KYC** for the client entity.

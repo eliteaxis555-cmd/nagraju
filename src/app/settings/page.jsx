@@ -1577,14 +1577,11 @@ export default function SettingsPage() {
               </div>
             </div>
             <div className="notice notice-warn">
-              Pausing the phone line is performed in the AI agent screen. Erasing a contact and
-              their personal data is performed from the Contacts profile with an explicit DPDP
-              confirmation. Deactivating a staff account is performed in Users &amp; roles above.
+              Erasing a contact and their personal data is performed from the Contacts profile
+              with an explicit DPDP confirmation. Deactivating a staff account is performed in
+              Users &amp; roles above.
             </div>
             <div className="row wrap">
-              <a className="btn btn-secondary btn-sm" href="/agent">
-                Open AI agent controls
-              </a>
               <a className="btn btn-secondary btn-sm" href="/contacts">
                 Open Contacts
               </a>

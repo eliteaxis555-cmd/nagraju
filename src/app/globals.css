@@ -13696,3 +13696,415 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   Calls / Call details / Tickets clarity pass
+   ========================================================================== */
+
+.call-row.is-clickable,
+.ticket-row.is-clickable {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.call-row.is-clickable:hover,
+.ticket-row.is-clickable:hover {
+  background: var(--surface-hover);
+}
+
+.call-row.is-clickable:focus-visible,
+.ticket-row.is-clickable:focus-visible,
+.ticket-card-shell:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.row-tight {
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.row-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.m-card--call:active {
+  background: var(--primary-soft);
+}
+
+.m-card__open {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+/* Call detail */
+
+.call-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.call-nav__crumb {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.call-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px 28px;
+  flex-wrap: wrap;
+  padding: 20px 22px;
+  margin-bottom: 16px;
+}
+
+.call-hero__copy {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.call-hero__top {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.call-hero__summary {
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-body);
+}
+
+.call-hero__chips {
+  margin-top: 12px;
+  gap: 8px;
+}
+
+.call-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--text-body);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.call-chip b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.call-chip--warn {
+  background: var(--warning-soft);
+  border-color: transparent;
+  color: var(--warning);
+}
+
+.call-hero__stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(92px, auto));
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.call-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.call-stat span {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.call-stat strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.call-stat small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.call-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.call-primary,
+.call-rail {
+  min-width: 0;
+}
+
+.call-rail .side-card {
+  padding: 16px 18px;
+}
+
+.audio-card {
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.audio-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.audio-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.transcript-card .card__head {
+  padding: 15px 18px;
+}
+
+.transcript-tools {
+  padding: 10px 18px;
+}
+
+.transcript--chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 18px;
+  max-height: min(48vh, 480px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.transcript--chat .tr-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 0;
+  border: 0;
+}
+
+.transcript--chat .tr-turn--agent {
+  align-items: flex-end;
+}
+
+.transcript--chat .tr-speaker {
+  margin: 0 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.tr-bubble {
+  max-width: min(86%, 720px);
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.tr-turn--agent .tr-bubble {
+  background: var(--primary-soft);
+  border-color: transparent;
+}
+
+.tr-bubble .tr-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.tr-bubble .tr-text--en {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.call-disclosure {
+  padding: 0;
+  overflow: hidden;
+}
+
+.call-disclosure__summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 18px;
+  user-select: none;
+}
+
+.call-disclosure__summary::-webkit-details-marker {
+  display: none;
+}
+
+.call-disclosure__summary:hover {
+  background: var(--surface-hover);
+}
+
+.call-disclosure[open] > .call-disclosure__summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.call-disclosure__body {
+  padding: 14px 18px 16px;
+}
+
+.call-answer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.call-answer-grid .label {
+  margin-bottom: 2px;
+}
+
+#call-actions-title {
+  margin: 0;
+}
+
+/* Tickets */
+
+.ticket-card-shell {
+  cursor: pointer;
+  touch-action: manipulation;
+  margin-bottom: 11px;
+}
+
+.ticket-card-shell > article.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 0;
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--duration-fast) var(--ease-default),
+    transform var(--duration-fast) var(--ease-default);
+}
+
+.ticket-card-shell:hover > article.card {
+  border-color: var(--primary-soft);
+  transform: translateY(-2px);
+}
+
+.ticket-card-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ticket-card-main > :first-child {
+  min-width: 0;
+}
+
+.ticket-open-btn {
+  flex: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ticket-actions__help {
+  margin: 0;
+}
+
+.drawer .ticket-actions .field {
+  margin-top: 4px;
+}
+
+@media (max-width: 1024px) {
+  .call-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .call-rail {
+    order: 2;
+  }
+}
+
+@media (max-width: 720px) {
+  .call-hero {
+    padding: 16px;
+  }
+
+  .call-hero__stats {
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .call-stat {
+    padding: 9px 10px;
+  }
+
+  .call-stat strong {
+    font-size: 13px;
+  }
+
+  .transcript--chat {
+    max-height: 46vh;
+    padding: 12px 14px 14px;
+  }
+
+  .tr-bubble {
+    max-width: 94%;
+  }
+
+  .call-answer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ticket-card-main {
+    align-items: flex-start;
+  }
+}
+
+.ticket-card-shell .row-actions {
+  margin-top: 8px;
+}

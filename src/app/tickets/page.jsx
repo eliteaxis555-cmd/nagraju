@@ -47,6 +47,13 @@ const TICKET_UPDATE_ERRORS = Object.freeze({
   invalid_payload: 'Check the form and try again.',
 });
 
+function isTicketControlTarget(target) {
+  if (!target || typeof target.closest !== 'function') return false;
+  return Boolean(
+    target.closest('a, button, details, summary, input, select, textarea, label, form'),
+  );
+}
+
 function ticketUpdateErrorMessage(code) {
   if (
     typeof code === 'string' &&
@@ -134,6 +141,9 @@ function TicketActions({ client, profile, ticket, onChanged, onNotice, onError }
 
   return (
     <form className="ticket-actions stack" onSubmit={handleSubmit}>
+      <p className="muted small ticket-actions__help">
+        Choose the next step, add an optional note, then press Update ticket.
+      </p>
       <div className="field">
         <label className="label" htmlFor={`status-${ticket.id}`}>
           Next status
@@ -382,6 +392,19 @@ export default function TicketsPage() {
     setSelectedId(id);
   };
 
+  const handleTicketClick = (event, id) => {
+    if (isTicketControlTarget(event.target)) return;
+    openTicket(id, event);
+  };
+
+  const handleTicketKeyDown = (event, id) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openTicket(id, event);
+    }
+  };
+
   const closeTicket = () => {
     setSelectedId('');
     const opener = ticketOpenerRef.current;
@@ -545,8 +568,8 @@ export default function TicketsPage() {
         </div>
       </div>
       <p className="muted small">
-        Unassigned tickets wait here; tickets assigned to a deactivated user return
-        automatically.
+        Tap any ticket to open it and update its status. Unassigned tickets stay in the shared
+        queue; tickets assigned to a deactivated user return automatically.
       </p>
 
       {can(profile?.role, 'readManagerAlerts') && alerts.length > 0 ? (
@@ -615,33 +638,46 @@ export default function TicketsPage() {
                     <p className="muted small">No tickets.</p>
                   ) : (
                     column.tickets.map((ticket) => (
-                      <article key={ticket.id} className="card">
-                        <div className="row row--between">
-                          <TicketMeta ticket={ticket} profileMap={profileMap} />
-                          <button
-                            type="button"
-                            className="btn btn--link btn--sm"
-                            onClick={(event) => openTicket(ticket.id, event)}
-                          >
-                            Open
-                          </button>
-                        </div>
-                        <details className="row-actions">
-                          <summary className="row-actions__summary">
-                            Actions <Icon name="chevron-down" size={13} />
-                          </summary>
-                          <div className="row-actions__panel">
-                            <TicketActions
-                              client={client}
-                              profile={profile}
-                              ticket={ticket}
-                              onChanged={load}
-                              onNotice={setNotice}
-                              onError={setActionError}
-                            />
+                      <div
+                        key={`card-${ticket.id}`}
+                        className="ticket-card-shell"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Open ticket ${ticketNumberLabel(ticket.number)}`}
+                        onClick={(event) => handleTicketClick(event, ticket.id)}
+                        onKeyDown={(event) => handleTicketKeyDown(event, ticket.id)}
+                      >
+                        <article key={ticket.id} className="card">
+                          <div className="ticket-card-main">
+                            <TicketMeta ticket={ticket} profileMap={profileMap} />
+                            <button
+                              type="button"
+                              className="btn btn--sm ticket-open-btn"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openTicket(ticket.id, event);
+                              }}
+                            >
+                              Open <Icon name="chevron-right" size={13} />
+                            </button>
                           </div>
-                        </details>
-                      </article>
+                          <details className="row-actions" onClick={(event) => event.stopPropagation()}>
+                            <summary className="row-actions__summary">
+                              Change status <Icon name="chevron-down" size={13} />
+                            </summary>
+                            <div className="row-actions__panel">
+                              <TicketActions
+                                client={client}
+                                profile={profile}
+                                ticket={ticket}
+                                onChanged={load}
+                                onNotice={setNotice}
+                                onError={setActionError}
+                              />
+                            </div>
+                          </details>
+                        </article>
+                      </div>
                     ))
                   )}
                 </section>
@@ -661,17 +697,27 @@ export default function TicketsPage() {
                       <th scope="col">Assignee</th>
                       <th scope="col">Due</th>
                       <th scope="col">Outcome</th>
-                      <th scope="col">Actions</th>
+                      <th scope="col">Open</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filtered.map((ticket) => (
-                      <tr key={ticket.id}>
+                      <tr
+                        key={ticket.id}
+                        className="ticket-row is-clickable"
+                        tabIndex={0}
+                        aria-label={`Open ticket ${ticketNumberLabel(ticket.number)}`}
+                        onClick={(event) => handleTicketClick(event, ticket.id)}
+                        onKeyDown={(event) => handleTicketKeyDown(event, ticket.id)}
+                      >
                         <td className="mono">
                           <button
                             type="button"
                             className="btn btn--link mono"
-                            onClick={(event) => openTicket(ticket.id, event)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openTicket(ticket.id, event);
+                            }}
                           >
                             {ticketNumberLabel(ticket.number)}
                           </button>
@@ -717,21 +763,16 @@ export default function TicketsPage() {
                           )}
                         </td>
                         <td className="ticket-actions-cell">
-                          <details className="row-actions">
-                            <summary className="btn btn--sm btn--ghost">
-                              Actions <Icon name="chevron-down" size={13} />
-                            </summary>
-                            <div className="row-actions__panel">
-                              <TicketActions
-                                client={client}
-                                profile={profile}
-                                ticket={ticket}
-                                onChanged={load}
-                                onNotice={setNotice}
-                                onError={setActionError}
-                              />
-                            </div>
-                          </details>
+                          <button
+                            type="button"
+                            className="btn btn--sm ticket-open-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openTicket(ticket.id, event);
+                            }}
+                          >
+                            Open <Icon name="chevron-right" size={13} />
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -820,7 +861,7 @@ export default function TicketsPage() {
                 </div>
               ) : null}
               <div className="drawer-section">
-                <div className="drawer-label">Ticket actions</div>
+                <div className="drawer-label">Update status</div>
                 <TicketActions
                   client={client}
                   profile={profile}

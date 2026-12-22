@@ -416,9 +416,6 @@ function AgentCard({ agentSettings, balance, setupMode = false }) {
         <h2 id="agent-card-title" className="agent-card__title">
           <Icon name="audio-lines" size={16} /> AI receptionist
         </h2>
-        <Link className="agent-card__open" href="/agent" aria-label="Open AI agent">
-          <Icon name="arrow-up-right" size={15} />
-        </Link>
       </div>
       {statusVerified ? (
         <>
@@ -453,10 +450,8 @@ function AgentCard({ agentSettings, balance, setupMode = false }) {
           </div>
           <Waveform />
           <div className="agent-card__meta">
-            <b>Unable to verify deployment</b>
-            <Link className="agent-card__check" href="/agent">
-              Check connection
-            </Link>
+            <b>Unable to verify connection</b>
+            <span>Connected and managed through your service provider.</span>
           </div>
         </>
       )}
@@ -1553,9 +1548,6 @@ export default function TodayPage() {
             <p className="empty-state__text">
               Completed calls will appear here once your AI receptionist starts receiving calls.
             </p>
-            <Link className="btn btn--sm btn--secondary mt-2" href="/agent">
-              Check agent setup <Icon name="arrow-right" size={13} />
-            </Link>
           </div>
         ) : (
           <div className="table-wrap">

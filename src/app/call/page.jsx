@@ -429,14 +429,23 @@ function CallView() {
 
   return (
     <main className="page call-page">
-      <div className="breadcrumb">
-        <Link href="/calls">Back to calls</Link>
-        <Icon name="chevron-right" size={12} />
-        <span>Call details</span>
+      <div className="call-nav">
+        <Link className="btn btn--ghost btn--sm" href="/calls">
+          <Icon name="arrow-left" size={14} /> Back to calls
+        </Link>
+        <span className="call-nav__crumb">Call details</span>
       </div>
-      <header className="call-head">
-        <div>
-          <h1 className="call-title">Call — {formatIst(call.started_at)}</h1>
+
+      <header className="call-hero card card--pad">
+        <div className="call-hero__copy">
+          <div className="call-hero__top">
+            <h1 className="call-title">Call — {formatIst(call.started_at)}</h1>
+            <div className="row wrap">
+              {call.intent ? <span className="pill pill-open">{call.intent}</span> : null}
+              {call.outcome ? <span className="pill">{call.outcome}</span> : null}
+              {call.sentiment ? <span className="pill pill-cold">{call.sentiment}</span> : null}
+            </div>
+          </div>
           <div className="call-meta">
             <span className="mono">{call.phone_e164 || '—'}</span>
             <span>·</span>
@@ -457,74 +466,78 @@ function CallView() {
               </>
             ) : null}
           </div>
+          <p className="call-hero__summary">
+            {call.summary || 'No summary recorded for this call.'}
+          </p>
+          <div className="row wrap call-hero__chips">
+            {[call.product_category, call.brand, call.series, call.quantity_text].filter(Boolean)
+              .length > 0 ? (
+              <span className="call-chip">
+                <b>Requirements</b>{' '}
+                {[call.product_category, call.brand, call.series, call.quantity_text]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            ) : null}
+            {call.unanswered_question ? (
+              <span className="call-chip call-chip--warn">
+                <b>Unanswered</b> {call.unanswered_question}
+              </span>
+            ) : null}
+            {call.review_state === 'flagged' ? (
+              <span className="call-chip call-chip--warn">
+                <Icon name="alert-triangle" size={12} /> Flagged for review
+              </span>
+            ) : null}
+            {call.starred_for_archive ? (
+              <span className="call-chip">
+                <Icon name="star" size={12} /> Starred for archive
+              </span>
+            ) : null}
+          </div>
           <p className="muted small mt-1">Times shown in IST.</p>
         </div>
-        <div className="page-actions">
-          {call.intent ? <span className="pill pill-open">{call.intent}</span> : null}
-          {call.outcome ? <span className="pill">{call.outcome}</span> : null}
-          {call.sentiment ? <span className="pill pill-cold">{call.sentiment}</span> : null}
+        <div className="call-hero__stats">
+          <div className="call-stat">
+            <span>Duration</span>
+            <strong className="numeric">
+              {call.duration_sec !== null && call.duration_sec !== undefined
+                ? `${call.duration_sec} s`
+                : '—'}
+            </strong>
+          </div>
+          <div className="call-stat">
+            <span>Cost</span>
+            <strong className="numeric">{formatCurrencyINR(call.charge)}</strong>
+            {call.billed_minutes !== null && call.billed_minutes !== undefined ? (
+              <small>{call.billed_minutes} billed min</small>
+            ) : null}
+          </div>
+          <div className="call-stat">
+            <span>Ticket</span>
+            {ticket ? (
+              <strong>T-{String(ticket.number).padStart(4, '0')}</strong>
+            ) : (
+              <strong className="muted">—</strong>
+            )}
+          </div>
         </div>
       </header>
 
-      <div className="call-layout">
-        <div className="call-main stack-gap">
-          <section className="card card--pad call-summary-card" aria-labelledby="call-summary-title">
-            <div className="card__head" style={{ padding: 0, marginBottom: 10 }}>
-              <div>
-                <h2 className="card__title" id="call-summary-title">
-                  AI summary
-                </h2>
-                <p className="card__sub">
-                  {call.review_state === 'flagged'
-                    ? 'Flagged for staff review'
-                    : 'Generated from the recorded conversation'}
-                </p>
-              </div>
-              {call.review_state === 'flagged' ? (
-                <span className="badge badge--amber">
-                  <Icon name="alert-triangle" size={12} /> Review
-                </span>
-              ) : null}
-            </div>
-            <p style={{ fontSize: 14, lineHeight: '22px', color: 'var(--text-body)' }}>
-              {call.summary || 'No summary recorded for this call.'}
-            </p>
-            <div className="kv mt-3">
-              <div className="kv__row">
-                <span className="kv__key">Intent</span>
-                <span className="kv__val">{call.intent || '—'}</span>
-              </div>
-              <div className="kv__row">
-                <span className="kv__key">Outcome</span>
-                <span className="kv__val">{call.outcome || '—'}</span>
-              </div>
-              <div className="kv__row">
-                <span className="kv__key">Requirements</span>
-                <span className="kv__val">
-                  {[call.product_category, call.brand, call.series, call.quantity_text]
-                    .filter(Boolean)
-                    .join(' · ') || '—'}
-                </span>
-              </div>
-              <div className="kv__row">
-                <span className="kv__key">Unanswered</span>
-                <span className="kv__val">{call.unanswered_question || '—'}</span>
-              </div>
-            </div>
-          </section>
-
+      <div className="call-workspace">
+        <div className="call-primary stack-gap">
           <section
-            className="card card--pad audio-card"
+            className="card audio-card"
             id="call-recording"
             aria-labelledby="call-recording-title"
           >
-            <div className="row row--between" style={{ marginBottom: 12 }}>
+            <div className="audio-card__head">
               <div>
                 <h2 className="card__title" id="call-recording-title">
                   Recording
                 </h2>
                 <p className="card__sub">
-                  Loads on demand; nothing is stored in the browser.
+                  Plays only when you press play. Nothing is stored in the browser.
                 </p>
               </div>
               {call.starred_for_archive ? (
@@ -547,7 +560,7 @@ function CallView() {
                       onClick={playAudio}
                       disabled={audioStatus === 'loading'}
                     >
-                      Play recording
+                      <Icon name="play" size={14} /> Play recording
                     </button>
                   )}
                   {audioStatus === 'loading' ? (
@@ -567,9 +580,15 @@ function CallView() {
                   </div>
                 ) : null}
                 {audioError ? (
-                  <p className="notice notice-error" role="alert">
-                    {audioError}
-                  </p>
+                  <div className="notice notice-error audio-error" role="alert">
+                    <span>{audioError}</span>
+                    {audioError !== 'No recording is available for this call.' &&
+                    audioError !== 'You do not have access to call audio.' ? (
+                      <button type="button" className="btn btn--sm" onClick={playAudio}>
+                        Try again
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
                 <p className="audio-note">
                   Recordings load on demand from the recording store. Transcript is saved
@@ -588,13 +607,20 @@ function CallView() {
             )}
           </section>
 
-          <section className="card card--flush" aria-labelledby="call-transcript-title">
+          <section
+            className="card card--flush transcript-card"
+            aria-labelledby="call-transcript-title"
+          >
             <div className="card__head card__head--border">
               <div>
                 <h2 className="card__title" id="call-transcript-title">
                   Transcript
                 </h2>
-                <p className="card__sub">Conversation turns · sensitive data masked</p>
+                <p className="card__sub">
+                  {turns.length > 0
+                    ? `${turns.length} turns · customer and AI receptionist`
+                    : 'Conversation turns · sensitive data masked'}
+                </p>
               </div>
               <span className="pill pill-cold">Call record</span>
             </div>
@@ -633,50 +659,98 @@ function CallView() {
                 <p className="muted">No transcript turns match this search.</p>
               </div>
             ) : (
-              <div className="transcript" tabIndex={0} aria-label="Call transcript">
-                {visibleTurns.map((turn, index) => (
-                  <div className="tr-turn" key={`${turn.role}-${index}`}>
-                    <div className="tr-speaker">
-                      {turn.role === 'agent'
-                        ? 'AI assistant'
-                        : turn.role === 'caller'
-                          ? 'Customer'
-                          : turn.role}
+              <div
+                className="transcript transcript--chat"
+                tabIndex={0}
+                aria-label="Call transcript"
+              >
+                {visibleTurns.map((turn, index) => {
+                  const speakerClass =
+                    turn.role === 'agent'
+                      ? 'agent'
+                      : turn.role === 'caller'
+                        ? 'caller'
+                        : 'other';
+                  return (
+                    <div
+                      className={`tr-turn tr-turn--${speakerClass}`}
+                      key={`${turn.role}-${index}`}
+                    >
+                      <div className="tr-speaker">
+                        {turn.role === 'agent'
+                          ? 'AI receptionist'
+                          : turn.role === 'caller'
+                            ? 'Customer'
+                            : turn.role}
+                      </div>
+                      <div className="tr-bubble">
+                        <p className="tr-text">{turn.displayText}</p>
+                        {turn.secondaryText ? (
+                          <p className="tr-text tr-text--en">{turn.secondaryText}</p>
+                        ) : null}
+                      </div>
                     </div>
-                    <div>
-                      <p className="tr-text">{turn.displayText}</p>
-                      {turn.secondaryText ? (
-                        <p className="tr-text tr-text--en">{turn.secondaryText}</p>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
+        </div>
 
-          <section className="card card--pad" aria-labelledby="call-extracted-title">
-            <div className="card__head" style={{ padding: 0, marginBottom: 12 }}>
-              <div>
-                <h2 className="card__title" id="call-extracted-title">
-                  Extracted answers
-                </h2>
-                <p className="card__sub">Structured information captured during the call</p>
-              </div>
+        <aside className="call-rail stack-gap">
+          <details className="card side-card call-disclosure">
+            <summary className="call-disclosure__summary">
+              <span className="side-card__title">Extracted answers</span>
               <span className="pill pill-cold">Recorded</span>
-            </div>
-            <dl className="grid-2">
+            </summary>
+            <dl className="call-disclosure__body call-answer-grid">
               {answers.map((answer) => (
                 <div key={answer.key} className="field">
                   <dt className="label">{answer.label}</dt>
-                  <dd style={{ margin: 0 }}>{answer.value}</dd>
+                  <dd>{answer.value}</dd>
                 </div>
               ))}
             </dl>
-          </section>
-        </div>
+          </details>
 
-        <aside className="call-side stack-gap">
+          <section className="card side-card" aria-labelledby="call-ticket-title">
+            <div className="side-card__head">
+              <h2 className="side-card__title" id="call-ticket-title">
+                Linked ticket
+              </h2>
+              {ticket && ticket.status ? (
+                <span className={`pill pill-${ticket.status}`}>{ticket.status}</span>
+              ) : null}
+            </div>
+            {ticket ? (
+              <div className="stack">
+                <div className="row row--between">
+                  <strong>T-{String(ticket.number).padStart(4, '0')}</strong>
+                  <div className="row">
+                    {ticket.type ? <span className="pill">{ticket.type}</span> : null}
+                    {ticket.priority ? (
+                      <span className={`pill pill-${ticket.priority}`}>{ticket.priority}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <p className="small">{ticket.summary || '—'}</p>
+                {ticket.outcome ? (
+                  <p className="muted small">Outcome: {ticket.outcome}</p>
+                ) : null}
+                {ticket.resolution_note ? (
+                  <p className="muted small">Resolution note: {ticket.resolution_note}</p>
+                ) : null}
+                <p>
+                  <Link className="card__link" href="/tickets">
+                    View tickets <Icon name="arrow-right" size={13} />
+                  </Link>
+                </p>
+              </div>
+            ) : (
+              <p className="muted small">No linked ticket.</p>
+            )}
+          </section>
+
           <section className="card side-card" aria-labelledby="call-info-title">
             <div className="side-card__head">
               <h2 className="side-card__title" id="call-info-title">
@@ -755,14 +829,11 @@ function CallView() {
             </div>
           </section>
 
-          <section className="card side-card" aria-labelledby="call-price-title">
-            <div className="side-card__head">
-              <div>
-                <h2 className="side-card__title" id="call-price-title">
-                  Quoted vs published list
-                </h2>
-                <p className="card__sub">Price check for this call</p>
-              </div>
+          <details className="card side-card call-disclosure">
+            <summary className="call-disclosure__summary">
+              <span className="side-card__title" id="call-price-title">
+                Quoted vs published list
+              </span>
               <span
                 className={`pill ${
                   summary.status === 'match'
@@ -778,8 +849,9 @@ function CallView() {
                     ? 'Mismatch'
                     : 'No quote'}
               </span>
-            </div>
-            <div className="stack">
+            </summary>
+            <div className="call-disclosure__body stack">
+              <p className="card__sub">Price check for this call</p>
               <div>
                 <h3 className="side-card__title">Quoted by agent</h3>
                 <p className="mt-1">
@@ -860,55 +932,16 @@ function CallView() {
                 </p>
               </div>
             </div>
-          </section>
+          </details>
 
-          <section className="card side-card" aria-labelledby="call-ticket-title">
-            <div className="side-card__head">
-              <h2 className="side-card__title" id="call-ticket-title">
-                Linked ticket
-              </h2>
-            </div>
-            {ticket ? (
-              <div className="stack">
-                <div className="row row--between">
-                  <strong>T-{String(ticket.number).padStart(4, '0')}</strong>
-                  <div className="row">
-                    {ticket.type ? <span className="pill">{ticket.type}</span> : null}
-                    {ticket.priority ? (
-                      <span className={`pill pill-${ticket.priority}`}>{ticket.priority}</span>
-                    ) : null}
-                    {ticket.status ? (
-                      <span className={`pill pill-${ticket.status}`}>
-                        {ticket.status}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <p className="small">{ticket.summary || '—'}</p>
-                {ticket.outcome ? (
-                  <p className="muted small">Outcome: {ticket.outcome}</p>
-                ) : null}
-                {ticket.resolution_note ? (
-                  <p className="muted small">Resolution note: {ticket.resolution_note}</p>
-                ) : null}
-                <p>
-                  <Link className="card__link" href="/tickets">
-                    View tickets <Icon name="arrow-right" size={13} />
-                  </Link>
-                </p>
-              </div>
-            ) : (
-              <p className="muted small">No linked ticket.</p>
-            )}
-          </section>
-
-          <section className="card side-card" aria-labelledby="call-actions-title">
-            <div className="side-card__head">
-              <h2 className="side-card__title" id="call-actions-title">
+          <details className="card side-card call-disclosure">
+            <summary className="call-disclosure__summary">
+              <span className="side-card__title" id="call-actions-title">
                 Staff actions
-              </h2>
+              </span>
               <span className="role-badge">{profile?.role || 'Staff'}</span>
-            </div>
+            </summary>
+            <div className="call-disclosure__body">
             {!canReview ? (
               <p className="muted small">Viewer accounts are read-only.</p>
             ) : (
@@ -1075,7 +1108,8 @@ function CallView() {
                 ) : null}
               </div>
             )}
-          </section>
+            </div>
+          </details>
         </aside>
       </div>
     </main>

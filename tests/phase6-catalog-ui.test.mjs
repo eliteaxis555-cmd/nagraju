@@ -444,11 +444,11 @@ test('Catalog page renders out-of-date banner, rows, badges, IST timestamps and 
   assert.ok(source.includes('banner.outOfDate'));
   assert.ok(source.includes('banner.message'));
   assert.ok(source.includes('Agent knowledge is out of date'));
-  assert.ok(source.includes('href="/publish"'));
-  assert.ok(source.includes('Publish to agent'));
+  assert.ok(source.includes('Ask your service provider to update the AI receptionist.'));
+  assert.ok(!source.includes('href="/publish"'));
   assert.match(
     source,
-    /canEditCatalog \? \(\s*<div className="row">\s*<Link className="btn btn-primary btn-sm" href="\/publish">\s*Publish to agent/,
+    /canEditCatalog \? \(\s*<div className="row">\s*<span className="muted small">\s*Ask your service provider to update the AI receptionist\./,
   );
 
   assert.match(

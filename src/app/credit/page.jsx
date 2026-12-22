@@ -996,11 +996,6 @@ export default function CreditPage() {
             How credit alerts work
           </h2>
           <p>{HONESTY_CREDIT_NEVER_STOPS}</p>
-          {canAlerts ? (
-            <p>
-              <Link href="/agent">Phone line controls</Link>
-            </p>
-          ) : null}
         </section>
 
         {mode === 'agent' ? <p className="p8-note">{AGENT_NOTE}</p> : null}

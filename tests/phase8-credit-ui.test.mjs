@@ -642,7 +642,6 @@ test('credit page implements role-specific views and required honesty copy', () 
     'Past calls keep their stored charge; a rate change applies from its effective date.',
     'Only the client rate is stored. Provider cost and margin are not stored in the database and are never shown here.',
     'Calls are never stopped automatically when credit runs out. Alerts repeat below the low-credit level, at about one day of credit left, at zero and within the negative grace limit. Only an admin can pause the phone line.',
-    'Phone line controls',
     'Only admins can record a top-up.',
     'Viewer accounts are read-only.',
     'Credit is topped up by an admin. Charges, top-ups and alert settings are available to the owner or manager.',
@@ -688,7 +687,7 @@ test('credit page implements role-specific views and required honesty copy', () 
   }
 
   assert.ok(page.includes('/settings#settings-notifications'));
-  assert.ok(page.includes('href="/agent"'));
+  assert.ok(!page.includes('href="/agent"'));
   assert.ok(page.includes("mode === 'admin'"));
   assert.ok(page.includes("mode === 'manager'"));
   assert.ok(page.includes("mode === 'viewer'"));

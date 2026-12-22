@@ -733,10 +733,10 @@ function Shell({ children }) {
         </nav>
         <div className="sidebar__bottom">
           {agentInfo.available && agentInfo.status === 'paused' ? (
-            <Link className="sidebar__alert" href="/agent">
+            <div className="sidebar__alert">
               <span className="status-dot status-dot--warning" aria-hidden="true" />
-              <span>AI agent paused</span>
-            </Link>
+              <span>Phone line paused</span>
+            </div>
           ) : null}
           <button
             type="button"

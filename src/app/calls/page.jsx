@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useDashboardSession } from '../../lib/session-context.jsx';
 import { formatIst } from '../../lib/ist.mjs';
 import {
@@ -62,6 +62,7 @@ function csvCell(value) {
 
 function CallsView() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const { client, profile, status } = useDashboardSession();
 
   const initialFilters = useMemo(() => {
@@ -243,6 +244,22 @@ function CallsView() {
   const handleTab = (nextTab) => {
     setTab(nextTab);
     setPage(0);
+  };
+
+  const handleRowClick = (event, callId) => {
+    const target = event?.target;
+    if (target && typeof target.closest === 'function') {
+      if (target.closest('a, button, input, select, textarea, summary, details')) return;
+    }
+    router.push(`/call?id=${callId}`);
+  };
+
+  const handleRowKeyDown = (event, callId) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      router.push(`/call?id=${callId}`);
+    }
   };
 
   const activeFilterKeys = Object.keys(FILTER_LABELS).filter((key) => {
@@ -700,7 +717,7 @@ function CallsView() {
           <div className="card__head card__head--border">
             <div>
               <h2 className="card__title">Call log</h2>
-              <p className="card__sub">50 calls per page · newest first</p>
+              <p className="card__sub">Tap any call to open it · 50 calls per page · newest first</p>
             </div>
             <span className="badge badge--green">Live updates on</span>
           </div>
@@ -725,9 +742,13 @@ function CallsView() {
                 {visibleRows.map((row) => (
                   <tr
                     key={row.id}
-                    className={
+                    className={`${
                       row.review_state === 'flagged' ? 'call-row call-row-flagged' : 'call-row'
-                    }
+                    } is-clickable`}
+                    tabIndex={0}
+                    aria-label={`Open call from ${row.phone_e164 || 'caller'}`}
+                    onClick={(event) => handleRowClick(event, row.id)}
+                    onKeyDown={(event) => handleRowKeyDown(event, row.id)}
                   >
                     <td className="mono">{formatIst(row.started_at)}</td>
                     <td className="mono">{row.phone_e164 || '—'}</td>
@@ -773,10 +794,17 @@ function CallsView() {
                       ) : null}
                     </td>
                     <td>
-                      <div className="row">
-                        <Link href={`/call?id=${row.id}`}>Open call</Link>
+                      <div className="row row-tight">
+                        <Link className="row-open-link" href={`/call?id=${row.id}`}>
+                          Open call <Icon name="chevron-right" size={12} />
+                        </Link>
                         {row.contact_id ? (
-                          <Link href={`/contacts?id=${row.contact_id}`}>Contact</Link>
+                          <Link
+                            href={`/contacts?id=${row.contact_id}`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            Contact
+                          </Link>
                         ) : null}
                       </div>
                     </td>
@@ -787,7 +815,12 @@ function CallsView() {
           </div>
           <div className="mobile-cards">
             {visibleRows.map((row) => (
-              <Link key={row.id} className="m-card" href={`/call?id=${row.id}`}>
+              <Link
+                key={row.id}
+                className="m-card m-card--call"
+                href={`/call?id=${row.id}`}
+                aria-label={`Open call from ${row.phone_e164 || 'caller'}`}
+              >
                 <div className="m-card__top">
                   <span className="m-card__title">{row.phone_e164 || '—'}</span>
                   <span className="m-card__time">{formatIst(row.started_at)}</span>
@@ -803,6 +836,9 @@ function CallsView() {
                   {row.charge !== null && row.charge !== undefined ? (
                     <span className="muted small">{formatCurrencyINR(row.charge)}</span>
                   ) : null}
+                  <span className="m-card__open">
+                    Open <Icon name="chevron-right" size={13} />
+                  </span>
                 </div>
               </Link>
             ))}

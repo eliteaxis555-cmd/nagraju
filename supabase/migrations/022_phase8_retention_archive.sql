@@ -12,6 +12,7 @@
 --        settings.transcript_retention_days int null
 --        calls.audio_archived_bytes bigint null
 --        calls.audio_archived_at timestamptz null
+--        calls.audio_evicted_at timestamptz null
 --        calls_audio_archive_idx on public.calls (audio_state,
 --          starred_for_archive, started_at)
 --      Idempotent private Storage buckets (only when storage.buckets exists,
@@ -76,7 +77,7 @@
 --          limit clamped 1..50; ordered started_at asc then id; only calls
 --          with non-null interaction_id, non-null ended_at, joined
 --          agents.sarvam_app_id non-blank via calls.agent_id, audio_state in
---          remote/archive_pending (never archived/archiving) and mode
+--          remote/archive_pending (never archived/archiving/evicted) and mode
 --          criteria: on_demand never, flagged_only archive_pending or
 --          starred_for_archive, all remote/archive_pending. app_id is the
 --          trimmed agents.sarvam_app_id.
@@ -89,8 +90,10 @@
 --          accumulating bytes until >= p_need_bytes or rows end; empty when
 --          p_need_bytes <= 0.
 --        phase8_audio_archive_clear(p_call_id uuid) -> jsonb
---          { ok, changed }; archived call becomes audio_state remote with
---          audio_path/audio_archived_bytes/audio_archived_at null.
+--          { ok, changed }; archived call becomes audio_state evicted with
+--          audio_path/audio_archived_bytes/audio_archived_at null and
+--          audio_evicted_at now(), so evicted calls are never re-selected by
+--          pending in all mode and cannot loop archive -> evict -> archive.
 --        phase8_audio_archive_mark(p_call_id uuid, p_path text,
 --          p_bytes bigint) -> jsonb
 --          { ok, changed }; rejects blank path, non-positive bytes or null
@@ -128,6 +131,9 @@ alter table public.calls
 
 alter table public.calls
   add column if not exists audio_archived_at timestamptz;
+
+alter table public.calls
+  add column if not exists audio_evicted_at timestamptz;
 
 create index if not exists calls_audio_archive_idx
   on public.calls (audio_state, starred_for_archive, started_at);
@@ -606,10 +612,11 @@ begin
   end if;
 
   update public.calls c
-     set audio_state = 'remote',
+     set audio_state = 'evicted',
          audio_path = null,
          audio_archived_bytes = null,
-         audio_archived_at = null
+         audio_archived_at = null,
+         audio_evicted_at = pg_catalog.now()
    where c.id = p_call_id
      and c.audio_state = 'archived';
   get diagnostics v_changed = row_count;

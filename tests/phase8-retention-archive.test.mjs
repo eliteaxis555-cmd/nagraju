@@ -259,6 +259,10 @@ test('2. migration 022 adds columns/index/private buckets and pinned SECURITY DE
   );
   assert.match(
     cleanedMigration,
+    /alter table public\.calls\s+add column if not exists audio_evicted_at timestamptz;/i,
+  );
+  assert.match(
+    cleanedMigration,
     /create index if not exists calls_audio_archive_idx\s+on public\.calls \(audio_state, starred_for_archive, started_at\);/i,
   );
 
@@ -465,13 +469,16 @@ test('4. audio archive RPCs implement mode criteria, agent join, oldest eviction
   assert.ok(evictBlock.includes("'total_bytes', v_total"));
 
   const clearBlock = fnBlock(cleanedMigration, 'phase8_audio_archive_clear');
-  assert.ok(clearBlock.includes("audio_state = 'remote'"));
+  assert.ok(clearBlock.includes("audio_state = 'evicted'"));
   assert.ok(clearBlock.includes('audio_path = null'));
   assert.ok(clearBlock.includes('audio_archived_bytes = null'));
   assert.ok(clearBlock.includes('audio_archived_at = null'));
+  assert.ok(clearBlock.includes('audio_evicted_at = pg_catalog.now()'));
   assert.ok(clearBlock.includes("c.audio_state = 'archived'"));
   assert.ok(clearBlock.includes('v_changed > 0'));
   assert.ok(clearBlock.includes("'changed'"));
+  assert.ok(!clearBlock.includes("audio_state = 'remote'"), 'evicted call must not become remote pending again');
+  assert.ok(!pendingBlock.includes("'evicted'"), 'pending selection never selects evicted state');
 
   const markBlock = fnBlock(cleanedMigration, 'phase8_audio_archive_mark');
   assert.ok(markBlock.includes("btrim(p_path) = ''"));
@@ -526,6 +533,10 @@ test('5. phase8_retention_verification.sql is rollback-only, synthetic and cover
     'transcript_retention_days',
     'audio_archived_bytes',
     'audio_archived_at',
+    'audio_evicted_at',
+    "v_state = 'evicted'",
+    'v_evicted_at is not null',
+    'evicted call is excluded from pending selection',
     'calls_audio_archive_idx',
     'phase8-call-audio',
     'phase8-weekly-backups',

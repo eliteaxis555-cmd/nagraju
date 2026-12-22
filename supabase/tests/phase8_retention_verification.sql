@@ -87,6 +87,19 @@ begin
   end if;
 
   select count(*)::int into v_count
+    from information_schema.columns
+   where table_schema = 'public'
+     and table_name = 'calls'
+     and column_name = 'audio_evicted_at'
+     and data_type = 'timestamp with time zone'
+     and is_nullable = 'YES';
+  if v_count = 1 then
+    raise notice 'PASS: calls.audio_evicted_at timestamptz nullable column exists';
+  else
+    raise exception 'FAIL: calls.audio_evicted_at column missing or wrong (%)', v_count;
+  end if;
+
+  select count(*)::int into v_count
     from pg_catalog.pg_indexes i
    where i.schemaname = 'public'
      and i.tablename = 'calls'
@@ -997,6 +1010,8 @@ declare
   v_path text;
   v_bytes bigint;
   v_archived_at timestamptz;
+  v_evicted_at timestamptz;
+  v_pending jsonb;
   v_transcript jsonb;
   v_starred boolean;
   v_settings_before text;
@@ -1044,20 +1059,32 @@ begin
     raise exception 'FAIL: clear archived result wrong (%)', v_res;
   end if;
   execute $q$select audio_state, audio_path, audio_archived_bytes, audio_archived_at,
-      transcript, starred_for_archive
+      audio_evicted_at, transcript, starred_for_archive
     from public.calls
     where id = '00000000-0000-4000-8000-0000000086f1'$q$
-    into v_state, v_path, v_bytes, v_archived_at, v_transcript, v_starred;
-  if v_state = 'remote'
+    into v_state, v_path, v_bytes, v_archived_at, v_evicted_at, v_transcript, v_starred;
+  if v_state = 'evicted'
      and v_path is null
      and v_bytes is null
      and v_archived_at is null
+     and v_evicted_at is not null
      and v_transcript is not null
      and v_starred is true then
-    raise notice 'PASS: clear sets remote and nulls archive fields, keeping transcript/star';
+    raise notice 'PASS: clear sets evicted and nulls archive fields, setting audio_evicted_at and keeping transcript/star';
   else
     raise exception 'FAIL: clear call fields wrong (%)',
-      v_state, v_path, v_bytes, v_archived_at, v_transcript, v_starred;
+      v_state, v_path, v_bytes, v_archived_at, v_evicted_at, v_transcript, v_starred;
+  end if;
+
+  v_pending := public.phase8_audio_archive_pending(50);
+  if not exists (
+    select 1
+      from jsonb_array_elements(v_pending -> 'pending') as e(row)
+     where e.row ->> 'call_id' = '00000000-0000-4000-8000-0000000086f1'
+  ) then
+    raise notice 'PASS: evicted call is excluded from pending selection in all mode';
+  else
+    raise exception 'FAIL: evicted call re-selected as pending (%)', v_pending;
   end if;
 
   v_res := public.phase8_audio_archive_clear('00000000-0000-4000-8000-0000000086f1'::uuid);

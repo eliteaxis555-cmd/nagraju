@@ -3704,7 +3704,7 @@ export default function ReportsPage() {
                 </p>
               ) : null}
               <p className="p8-muted">
-                {`Archive stays under the cap (${audioCapMb} MB); the oldest unstarred archived audio is evicted first.`}
+                {`Archive stays under the cap (${audioCapMb} MB); the oldest unstarred archived audio is evicted first. Evicted calls are marked evicted and are not re-archived or re-selected as pending.`}
               </p>
               {audioMode === 'on_demand' ? (
                 <p className="p8-muted">Audio archive job is idle in on-demand mode.</p>

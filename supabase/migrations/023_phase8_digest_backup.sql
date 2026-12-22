@@ -292,7 +292,8 @@ begin
         c.transfer_source,
         c.transfer_status,
         c.audio_archived_bytes,
-        c.audio_archived_at
+        c.audio_archived_at,
+        c.audio_evicted_at
       from public.calls c
     ) x
   );

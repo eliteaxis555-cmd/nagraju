@@ -367,6 +367,7 @@ test('4. phase8_build_backup_export uses explicit columns and omits transcripts 
   assert.ok(block.includes('c.score_history'));
   assert.ok(block.includes('c.audio_archived_at'));
   assert.ok(block.includes('c.audio_archived_bytes'));
+  assert.ok(block.includes('c.audio_evicted_at'));
   assert.ok(block.includes('c.review_flags'));
   assert.ok(block.includes('c.transfer_source'));
   assert.ok(block.includes('c.transfer_status'));

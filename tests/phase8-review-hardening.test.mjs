@@ -157,6 +157,45 @@ test('HI-02: capacity peak counts null-ended ongoing calls through the window en
   assert.ok(runbook.includes('genuinely in-progress live calls are not present'));
 });
 
+test('HI-03: audio eviction uses an explicit evicted state that is never re-selected', () => {
+  const m022 = stripSqlComments(
+    read('supabase/migrations/022_phase8_retention_archive.sql'),
+  );
+  const m023 = read('supabase/migrations/023_phase8_digest_backup.sql');
+  const verification = read('supabase/tests/phase8_retention_verification.sql');
+  const page = read('src/app/reports/page.jsx');
+
+  assert.ok(m022.includes('add column if not exists audio_evicted_at timestamptz'));
+  const clear = m022.slice(
+    m022.indexOf('create or replace function public.phase8_audio_archive_clear('),
+    m022.indexOf('revoke all on function public.phase8_audio_archive_clear('),
+  );
+  assert.ok(clear.includes("audio_state = 'evicted'"));
+  assert.ok(clear.includes('audio_evicted_at = pg_catalog.now()'));
+  assert.ok(!clear.includes("audio_state = 'remote'"));
+  assert.ok(clear.includes("c.audio_state = 'archived'"));
+  const pending = m022.slice(
+    m022.indexOf('create or replace function public.phase8_audio_archive_pending('),
+    m022.indexOf('revoke all on function public.phase8_audio_archive_pending('),
+  );
+  assert.ok(pending.includes("c.audio_state in ('remote', 'archive_pending')"));
+  assert.ok(!pending.includes("'evicted'"));
+  const mark = m022.slice(
+    m022.indexOf('create or replace function public.phase8_audio_archive_mark('),
+    m022.indexOf('revoke all on function public.phase8_audio_archive_mark('),
+  );
+  assert.ok(mark.includes("c.audio_state in ('remote', 'archive_pending')"));
+  assert.ok(m023.includes('c.audio_evicted_at'));
+  for (const marker of [
+    "v_state = 'evicted'",
+    'v_evicted_at is not null',
+    'evicted call is excluded from pending selection',
+  ]) {
+    assert.ok(verification.includes(marker), `verification must cover ${marker}`);
+  }
+  assert.ok(page.includes('Evicted calls are marked evicted and are not re-archived'));
+});
+
 test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functions/v1 suffix', () => {
   const runbook = read('docs/runbook-phase8.md');
   const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');

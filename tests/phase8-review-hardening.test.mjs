@@ -102,8 +102,216 @@ test('CR-02: runbook base URL is origin-only and dispatch normalizes the /functi
   assert.ok(dispatch.includes('pg_catalog.rtrim(v_base, \'/\')'));
   assert.ok(dispatch.includes('v_url := v_base || v_path;'));
   assert.ok(!dispatch.includes("rtrim(v_base, '/') || v_path"));
-  assert.ok(
+      assert.ok(
     dispatch.includes("v_base !~* '^https?://'"),
     'dispatch rejects a non-http base URL instead of posting a bad URL',
   );
 });
+
+function makeCleanupClient({
+  callRows = [],
+  callsError = null,
+  backupRows = [],
+  listError = null,
+  removeError = null,
+} = {}) {
+  const calls = { queries: [], lists: [], removes: [] };
+  const audioBucket = {
+    async remove(names) {
+      calls.removes.push({ bucket: 'phase8-call-audio', names });
+      return { data: names, error: removeError };
+    },
+  };
+  const backupBucket = {
+    async list(prefix, options) {
+      calls.lists.push({ bucket: 'phase8-weekly-backups', prefix, options });
+      return { data: backupRows, error: listError };
+    },
+    async remove(names) {
+      calls.removes.push({ bucket: 'phase8-weekly-backups', names });
+      return { data: names, error: removeError };
+    },
+  };
+  const client = {
+    from(table) {
+      calls.queries.push(table);
+      if (table !== 'calls') throw new Error('unexpected table');
+      return {
+        select(columns) {
+          calls.queries.push(columns);
+          return {
+            async eq(column, value) {
+              calls.queries.push([column, value]);
+              return { data: callRows, error: callsError };
+            },
+          };
+        },
+      };
+    },
+    storage: {
+      from(bucketName) {
+        if (bucketName === 'phase8-call-audio') return audioBucket;
+        if (bucketName === 'phase8-weekly-backups') return backupBucket;
+        throw new Error('unexpected bucket');
+      },
+    },
+  };
+  return { client, calls };
+}
+
+function makeCleanupBase(overrides = {}) {
+  const calls = [];
+  const store = {
+    async updateContact() {
+      throw new Error('not used');
+    },
+    async eraseContact(actor, contactId, reason) {
+      calls.push({ actor, contactId, reason });
+      if (overrides.error) return { ok: false, error: overrides.error };
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          erased: true,
+          counts: { contact_deleted: 1, calls_deleted: 2 },
+          audio: 'remote_not_stored',
+        },
+      };
+    },
+  };
+  return { store, calls };
+}
+
+const CONTACT_ERASE_ID = '00000000-0000-4000-8000-000000000510';
+const ARCHIVED_CALL_ID = '00000000-0000-4000-8000-000000000821';
+
+test('CR-03: contact erasure deletes archived WAVs and stored backup copies and reports honest audio status', async () => {
+  const { createContactEraseCleanupStore } = await import(
+    '../supabase/functions/_shared/contact-erase-cleanup.ts'
+  );
+  const { client, calls } = makeCleanupClient({
+    callRows: [
+      {
+        id: ARCHIVED_CALL_ID,
+        audio_path: `calls/${ARCHIVED_CALL_ID}.wav`,
+        audio_state: 'archived',
+        phone_e164: '+919000000081',
+      },
+      { id: '00000000-0000-4000-8000-000000000822', audio_path: null, audio_state: 'remote' },
+    ],
+    backupRows: [
+      { name: '2026-12-21T04-10-00-000Z.json', created_at: '2026-12-21T04:10:00.000Z' },
+      { name: 'folder/' },
+    ],
+  });
+  const { store, calls: baseCalls } = makeCleanupBase();
+  const wrapped = createContactEraseCleanupStore(client, store);
+  const result = await wrapped.eraseContact('actor-1', CONTACT_ERASE_ID, 'Synthetic erase');
+  assert.equal(result.ok, true);
+  assert.equal(result.data.audio, 'archived_deleted');
+  assert.equal(result.data.audio_archive_objects_deleted, 1);
+  assert.equal(result.data.backups, 'deleted');
+  assert.equal(result.data.backup_copies_deleted, 1);
+  assert.equal(result.data.emailed_backups, 'not_retractable');
+  assert.deepEqual(result.data.counts, { contact_deleted: 1, calls_deleted: 2 });
+  assert.equal(baseCalls.length, 1);
+  assert.deepEqual(calls.queries, [
+    'calls',
+    'id, audio_path, audio_state',
+    ['contact_id', CONTACT_ERASE_ID],
+  ]);
+  assert.equal(calls.lists.length, 1);
+  assert.equal(calls.lists[0].bucket, 'phase8-weekly-backups');
+  assert.equal(calls.lists[0].prefix, 'backups');
+  assert.deepEqual(calls.removes, [
+    { bucket: 'phase8-call-audio', names: [`calls/${ARCHIVED_CALL_ID}.wav`] },
+    {
+      bucket: 'phase8-weekly-backups',
+      names: ['backups/2026-12-21T04-10-00-000Z.json'],
+    },
+  ]);
+  const serialised = JSON.stringify(result);
+  assert.ok(!serialised.includes('calls/'));
+  assert.ok(!serialised.includes('+919000000081'));
+  assert.ok(!serialised.includes('backups/'));
+});
+
+test('CR-03: erasure stays pass-through on RPC failure and reports cleanup failures honestly', async () => {
+  const { createContactEraseCleanupStore } = await import(
+    '../supabase/functions/_shared/contact-erase-cleanup.ts'
+  );
+
+  // RPC failure: no storage mutation.
+  {
+    const { client, calls } = makeCleanupClient({
+      callRows: [{ id: ARCHIVED_CALL_ID, audio_path: 'calls/a.wav', audio_state: 'archived' }],
+      backupRows: [{ name: 'backup.json' }],
+    });
+    const { store } = makeCleanupBase({ error: 'contact_not_found' });
+    const wrapped = createContactEraseCleanupStore(client, store);
+    const result = await wrapped.eraseContact('actor-1', CONTACT_ERASE_ID, 'Synthetic erase');
+    assert.deepEqual(result, { ok: false, error: 'contact_not_found' });
+    assert.equal(calls.removes.length, 0);
+  }
+
+  // No archived audio and no backups: remote_not_stored / none.
+  {
+    const { client, calls } = makeCleanupClient({
+      callRows: [{ id: 'call-1', audio_path: null, audio_state: 'remote' }],
+      backupRows: [],
+    });
+    const { store } = makeCleanupBase();
+    const wrapped = createContactEraseCleanupStore(client, store);
+    const result = await wrapped.eraseContact('actor-1', CONTACT_ERASE_ID, 'Synthetic erase');
+    assert.equal(result.data.audio, 'remote_not_stored');
+    assert.equal(result.data.audio_archive_objects_deleted, 0);
+    assert.equal(result.data.backups, 'none');
+    assert.equal(result.data.backup_copies_deleted, 0);
+    assert.equal(calls.removes.length, 0);
+  }
+
+  // Storage removal failure is reported, not thrown, and DB erase still succeeds.
+  {
+    const { client } = makeCleanupClient({
+      callRows: [{ id: ARCHIVED_CALL_ID, audio_path: 'calls/a.wav', audio_state: 'archived' }],
+      backupRows: [{ name: 'backup.json' }],
+      removeError: { message: 'raw storage detail' },
+    });
+    const { store } = makeCleanupBase();
+    const wrapped = createContactEraseCleanupStore(client, store);
+    const result = await wrapped.eraseContact('actor-1', CONTACT_ERASE_ID, 'Synthetic erase');
+    assert.equal(result.ok, true);
+    assert.equal(result.data.audio, 'archive_delete_failed');
+    assert.equal(result.data.backups, 'delete_failed');
+    assert.equal(result.data.audio_archive_objects_deleted, 0);
+    assert.equal(result.data.backup_copies_deleted, 0);
+    assert.ok(!JSON.stringify(result).includes('raw storage detail'));
+  }
+
+  // Backup list failure: reported as list_failed, audio still cleans up.
+  {
+    const { client } = makeCleanupClient({
+      callRows: [{ id: ARCHIVED_CALL_ID, audio_path: 'calls/a.wav', audio_state: 'archived' }],
+      listError: { message: 'raw list detail' },
+    });
+    const { store } = makeCleanupBase();
+    const wrapped = createContactEraseCleanupStore(client, store);
+    const result = await wrapped.eraseContact('actor-1', CONTACT_ERASE_ID, 'Synthetic erase');
+    assert.equal(result.data.audio, 'archived_deleted');
+    assert.equal(result.data.backups, 'list_failed');
+    assert.ok(!JSON.stringify(result).includes('raw list detail'));
+  }
+
+  // Calls query failure: audio status is unknown, never remote_not_stored.
+  {
+    const { client } = makeCleanupClient({
+      callsError: { message: 'raw query detail' },
+      backupRows: [],
+    });
+    const { store } = makeCleanupBase();
+    const wrapped = createContactEraseCleanupStore(client, store);
+    const result = await wrapped.eraseContact('actor-1', CONTACT_ERASE_ID, 'Synthetic erase');
+    assert.equal(result.data.audio, 'archive_status_unknown');
+  }
+});
+

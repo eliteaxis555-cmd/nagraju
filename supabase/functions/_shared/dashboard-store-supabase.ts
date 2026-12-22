@@ -101,6 +101,8 @@ async function runRpc(
   }
 }
 
+import { createContactEraseCleanupStore } from './contact-erase-cleanup.ts';
+
 export interface DashboardReviewCallInput {
   action: string;
   outcome?: string | null;
@@ -109,7 +111,7 @@ export interface DashboardReviewCallInput {
 }
 
 export function createSupabaseDashboardStore(client: SupabaseRpcClientLike) {
-  return {
+  return createContactEraseCleanupStore(client, {
     async updateContact(
       actor: string,
       contactId: string,
@@ -200,5 +202,5 @@ export function createSupabaseDashboardStore(client: SupabaseRpcClientLike) {
         p_patch: patch,
       });
     },
-  };
+  });
 }

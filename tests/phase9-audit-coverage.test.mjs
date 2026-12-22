@@ -199,6 +199,34 @@ function assertOrdered(text, needles, label) {
   }
 }
 
+function auditInsertBlocks(sql) {
+  const blocks = [];
+  const marker = 'insert into public.audit_log';
+  let from = 0;
+  for (;;) {
+    const idx = sql.indexOf(marker, from);
+    if (idx === -1) break;
+    const end = sql.indexOf(';', idx);
+    assert.ok(end > idx, 'audit insert statement must terminate with ;');
+    blocks.push(sql.slice(idx, end + 1));
+    from = end + 1;
+  }
+  return blocks;
+}
+
+function listFilesRecursive(relDir, extension) {
+  const out = [];
+  const walk = (rel) => {
+    for (const entry of readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      const child = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) walk(child);
+      else if (entry.name.endsWith(extension)) out.push(child);
+    }
+  };
+  walk(relDir);
+  return out;
+}
+
 test('1. migration 024 is a new re-runnable file after frozen 001-023 and leaves them untouched', () => {
   assert.ok(existsSync(path.join(root, MIGRATION_PATH)), '024 migration must exist');
   assert.ok(migration.length > 0, '024 migration must be non-empty');
@@ -592,5 +620,292 @@ test('5. Phase 9 audit verification SQL has zero bare DDL/DML outside DO blocks 
   assert.ok(
     !/\bTODO\b|\bFIXME\b/i.test(verificationSql),
     'verification SQL must not leave TODO/FIXME placeholders',
+  );
+});
+
+test('6. SEC-04 producer map: score overrides, wallet entries and erasures have concrete audited producers', () => {
+  const m013 = read('supabase/migrations/013_dashboard_operations.sql');
+  const m011 = read('supabase/migrations/011_apply_inbound_result.sql');
+  const m017 = read('supabase/migrations/017_phase8_wallet_billing.sql');
+
+  const overrideBody = fnBlock(m013, 'override_lead_score');
+  assert.ok(overrideBody.includes('insert into public.audit_log'));
+  assert.ok(overrideBody.includes("'score_override'"));
+  assert.ok(overrideBody.includes("'reason', v_reason"));
+  assert.ok(overrideBody.includes("'action', v_action"));
+
+  const leadEntry = read('supabase/functions/lead-score-override/index.ts');
+  assert.ok(leadEntry.includes('createLeadScoreOverrideHandler'));
+  const contactsHandlers = read('supabase/functions/_shared/contacts-handlers.ts');
+  assert.ok(contactsHandlers.includes('createLeadScoreOverrideHandler'));
+  assert.ok(contactsHandlers.includes('overrideLeadScore('));
+  const dashboardStore = read('supabase/functions/_shared/dashboard-store-supabase.ts');
+  assert.ok(dashboardStore.includes("'override_lead_score'"));
+
+  const eraseBody = fnBlock(m013, 'erase_contact');
+  assert.ok(eraseBody.includes('insert into public.audit_log'));
+  assert.ok(eraseBody.includes("'contact_erase'"));
+  assert.ok(eraseBody.includes("'reason', v_reason"));
+  assert.ok(eraseBody.includes("'counts'"));
+  const contactEraseEntry = read('supabase/functions/contact-erase/index.ts');
+  assert.ok(contactEraseEntry.includes('createContactEraseHandler'));
+  assert.ok(contactsHandlers.includes('createContactEraseHandler'));
+  assert.ok(contactsHandlers.includes('eraseContact('));
+  assert.ok(dashboardStore.includes("'erase_contact'"));
+
+  const topupBody = fnBlock(m017, 'wallet_topup');
+  assert.ok(topupBody.includes('insert into public.audit_log'));
+  assert.ok(topupBody.includes("'wallet_topup'"));
+  assert.ok(topupBody.includes("'reference_present'"));
+  assert.ok(topupBody.includes("'has_note'"));
+  assert.ok(topupBody.includes("'idempotency_key_present'"));
+  const walletTopupEntry = read('supabase/functions/wallet-topup/index.ts');
+  assert.ok(walletTopupEntry.includes('createWalletTopupHandler'));
+  const walletStore = read('supabase/functions/_shared/wallet-store-supabase.ts');
+  assert.ok(walletStore.includes("rpc('wallet_topup'"));
+
+  assert.ok(m011.includes('insert into public.wallet_entries'));
+  assert.ok(m011.includes("values ('usage'"));
+  const walletTriggerBody = fnBlock(migration, 'phase9_audit_wallet_entry');
+  assert.ok(walletTriggerBody.includes('insert into public.audit_log'));
+  assert.ok(walletTriggerBody.includes("'wallet_entry'"));
+  assert.ok(!/where\s+new\.kind|if\s+new\.kind/i.test(walletTriggerBody));
+});
+
+test('7. SEC-04 producer map: settings changes and deployment releases have concrete audited producers', () => {
+  const m014 = read('supabase/migrations/014_editors_knowledge_release.sql');
+  const m016 = read('supabase/migrations/016_followups_callbacks_transfers.sql');
+
+  const settingsBody = fnBlock(m014, 'update_settings');
+  assert.ok(settingsBody.includes('insert into public.audit_log'));
+  assert.ok(settingsBody.includes("'settings_update'"));
+  assert.ok(settingsBody.includes("'changed_fields'"));
+
+  const modesBody = fnBlock(m014, 'update_agent_modes');
+  assert.ok(modesBody.includes('insert into public.audit_log'));
+  assert.ok(modesBody.includes("'agent_modes_update'"));
+  assert.ok(modesBody.includes("'start_hook_mode'"));
+  assert.ok(modesBody.includes("'ticket_tool_mode'"));
+
+  const transferBody = fnBlock(m016, 'update_transfer_settings');
+  assert.ok(transferBody.includes('insert into public.audit_log'));
+  assert.ok(transferBody.includes("'transfer_settings_update'"));
+  assert.ok(transferBody.includes("'changed_fields'"));
+
+  const settingsHandlers = read('supabase/functions/_shared/settings-handlers.ts');
+  assert.ok(settingsHandlers.includes('createSettingsUpdateHandler'));
+  assert.ok(settingsHandlers.includes('createAgentModesHandler'));
+  const adminStore = read('supabase/functions/_shared/admin-store-supabase.ts');
+  assert.ok(adminStore.includes("'update_settings'"));
+  assert.ok(adminStore.includes("'update_agent_modes'"));
+  const transferHandlers = read('supabase/functions/_shared/transfer-handlers.ts');
+  assert.ok(transferHandlers.includes('createTransferSettingsUpdateHandler'));
+  const transferStore = read('supabase/functions/_shared/transfer-store-supabase.ts');
+  assert.ok(transferStore.includes("'update_transfer_settings'"));
+
+  const deployBody = fnBlock(m014, 'apply_deployment_step');
+  assert.ok(deployBody.includes('insert into public.audit_log'));
+  assert.ok(deployBody.includes("'deployment_' || v_step_text"));
+  assert.ok(deployBody.includes("'deployment'"));
+  for (const step of [
+    'sync',
+    'pause',
+    'resume',
+    'update_version',
+    'release',
+    'rollback',
+    'active_patch',
+  ]) {
+    assert.ok(deployBody.includes(`'${step}'`), `apply_deployment_step must accept step ${step}`);
+  }
+  assert.ok(adminStore.includes("'apply_deployment_step'"));
+  const deploymentHandlers = read('supabase/functions/_shared/deployment-handlers.ts');
+  assert.ok(deploymentHandlers.includes('applyDeploymentStep'));
+
+  const deploymentEntries = [
+    ['supabase/functions/deployment-release/index.ts', 'createDeploymentReleaseHandler'],
+    ['supabase/functions/deployment-pause/index.ts', 'createDeploymentPauseHandler'],
+    ['supabase/functions/deployment-resume/index.ts', 'createDeploymentResumeHandler'],
+    ['supabase/functions/deployment-sync/index.ts', 'createDeploymentSyncHandler'],
+  ];
+  for (const [rel, handlerName] of deploymentEntries) {
+    const src = read(rel);
+    assert.ok(src.includes('createSupabaseAdminStore'), `${rel} must use the admin store`);
+    assert.ok(src.includes(handlerName), `${rel} must route to ${handlerName}`);
+  }
+});
+
+test('8. SEC-04 producer map: exports and price/branch changes have concrete audited producers', () => {
+  const m023 = read('supabase/migrations/023_phase8_digest_backup.sql');
+  const m018 = read('supabase/migrations/018_phase8_jobs_alerts.sql');
+  const m009 = read('supabase/migrations/009_catalog_audit_triggers.sql');
+  const m014 = read('supabase/migrations/014_editors_knowledge_release.sql');
+
+  const recordBody = fnBlock(m023, 'phase8_record_job_run');
+  assert.ok(recordBody.includes('insert into public.job_runs'));
+  assert.ok(recordBody.includes('phase8_safe_job_detail'));
+  assert.ok(recordBody.includes("'weekly-export'"));
+
+  const syncBody = fnBlock(m018, 'phase8_sync_job_dispatches');
+  assert.ok(syncBody.includes('net._http_response'));
+  assert.ok(syncBody.includes('insert into public.job_runs'));
+  assert.ok(syncBody.includes('phase8_safe_job_detail'));
+
+  const backupHandler = read('supabase/functions/_shared/backup-export-handler.ts');
+  const weeklyStart = backupHandler.indexOf('export function createWeeklyExportHandler');
+  const manualStart = backupHandler.indexOf('export function createManualBackupHandler');
+  assert.ok(weeklyStart >= 0, 'weekly-export handler must exist');
+  assert.ok(manualStart > weeklyStart, 'manual backup-export handler must exist after weekly handler');
+  const weeklySegment = backupHandler.slice(weeklyStart, manualStart);
+  const manualSegment = backupHandler.slice(manualStart);
+  assert.ok(manualSegment.includes("'weekly-export'"));
+  assert.ok(manualSegment.includes("trigger: 'manual'"));
+  assert.ok(manualSegment.includes('recordJobRun'));
+  assert.ok(weeklySegment.includes("trigger: 'weekly'"));
+  assert.ok(weeklySegment.includes('copies_kept'));
+  assert.ok(weeklySegment.includes('storage_copy'));
+  assert.ok(weeklySegment.includes('email_copy'));
+  assert.ok(!weeklySegment.includes('recordJobRun'), 'cron weekly-export must not write job_runs itself');
+
+  const backupStore = read('supabase/functions/_shared/backup-store-supabase.ts');
+  assert.ok(backupStore.includes('recordJobRun'));
+  assert.ok(backupStore.includes('phase8_record_job_run'));
+  const backupEntry = read('supabase/functions/backup-export/index.ts');
+  assert.ok(backupEntry.includes('createManualBackupHandler'));
+  assert.ok(backupEntry.includes('createSupabaseBackupStore'));
+  const weeklyEntry = read('supabase/functions/weekly-export/index.ts');
+  assert.ok(weeklyEntry.includes('createWeeklyExportHandler'));
+  assert.ok(!weeklyEntry.includes('recordJobRun'));
+
+  const exportTrigger = /create trigger phase9_backup_export_audit[\s\S]*?;/i.exec(
+    cleanedMigration,
+  );
+  assert.ok(exportTrigger, 'export audit trigger must exist');
+  assert.match(exportTrigger[0], /when \(new\.job = 'weekly-export'\)/i);
+  const backupBody = fnBlock(migration, 'phase9_audit_backup_export');
+  assert.ok(backupBody.includes("'backup_export'"));
+  assert.ok(backupBody.includes("'job_run'"));
+
+  const cat009 = fnBlock(m009, 'log_catalog_item_change');
+  assert.ok(cat009.includes('insert into public.catalog_changes'));
+  const branch009 = fnBlock(m009, 'log_branch_change');
+  assert.ok(branch009.includes('insert into public.audit_log'));
+  for (const action of ['branch_insert', 'branch_update', 'branch_delete']) {
+    assert.ok(branch009.includes(`'${action}'`));
+  }
+  const cat014 = fnBlock(m014, 'log_catalog_item_change');
+  assert.ok(cat014.includes('insert into public.catalog_changes'));
+  const branch014 = fnBlock(m014, 'log_branch_change');
+  assert.ok(branch014.includes('insert into public.audit_log'));
+  for (const action of ['branch_insert', 'branch_update', 'branch_delete']) {
+    assert.ok(branch014.includes(`'${action}'`));
+  }
+  for (const sql of [m009, m014]) {
+    assert.ok(sql.includes('catalog_items_audit_change'));
+    assert.ok(sql.includes('branches_audit_change'));
+    assert.match(sql, /after insert or update or delete on public\.catalog_items/i);
+    assert.match(sql, /after insert or update or delete on public\.branches/i);
+  }
+});
+
+test('9. audit payloads stay PII-free, audit_log has no update/delete path, plan scope and package pins hold', () => {
+  const m013 = read('supabase/migrations/013_dashboard_operations.sql');
+  const m014 = read('supabase/migrations/014_editors_knowledge_release.sql');
+  const m016 = read('supabase/migrations/016_followups_callbacks_transfers.sql');
+  const m017 = read('supabase/migrations/017_phase8_wallet_billing.sql');
+
+  const auditedFunctions = [
+    ['override_lead_score', fnBlock(m013, 'override_lead_score')],
+    ['erase_contact', fnBlock(m013, 'erase_contact')],
+    ['update_settings', fnBlock(m014, 'update_settings')],
+    ['update_agent_modes', fnBlock(m014, 'update_agent_modes')],
+    ['apply_deployment_step', fnBlock(m014, 'apply_deployment_step')],
+    ['update_transfer_settings', fnBlock(m016, 'update_transfer_settings')],
+    ['wallet_topup', fnBlock(m017, 'wallet_topup')],
+    ['phase9_audit_wallet_entry', fnBlock(migration, 'phase9_audit_wallet_entry')],
+    ['phase9_audit_backup_export', fnBlock(migration, 'phase9_audit_backup_export')],
+  ];
+
+  for (const [label, body] of auditedFunctions) {
+    const blocks = auditInsertBlocks(body);
+    assert.ok(blocks.length >= 1, `${label} must insert public.audit_log rows`);
+    for (const block of blocks) {
+      for (const forbidden of [
+        'phone_e164',
+        'transcript',
+        'user_contact',
+        'contact_phone',
+        'new.email',
+        'raw_payload',
+        'export_payload',
+      ]) {
+        assert.ok(
+          !block.toLowerCase().includes(forbidden.toLowerCase()),
+          `${label} audit insert must not include ${forbidden}`,
+        );
+      }
+    }
+  }
+
+  const topupBlock = auditInsertBlocks(fnBlock(m017, 'wallet_topup'))[0];
+  assert.ok(!topupBlock.includes('v_reference'));
+  assert.ok(!topupBlock.includes('v_idempotency_key'));
+
+  const migrationFiles = readdirSync(path.join(root, 'supabase/migrations')).filter((name) =>
+    name.endsWith('.sql'),
+  );
+  for (const name of migrationFiles) {
+    const sql = stripSqlComments(read(`supabase/migrations/${name}`));
+    assert.ok(
+      !/\b(?:update|delete\s+from)\s+public\.audit_log\b/i.test(sql),
+      `${name} must not update or delete public.audit_log rows`,
+    );
+  }
+
+  const functionFiles = listFilesRecursive('supabase/functions', '.ts');
+  assert.ok(functionFiles.length > 0, 'function sources must exist');
+  for (const rel of functionFiles) {
+    const src = read(rel)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assert.ok(
+      !/\b(?:update|delete\s+from)\s+public\.audit_log\b/i.test(src),
+      `${rel} must not update or delete public.audit_log rows`,
+    );
+  }
+
+  assert.ok(verificationSql.includes('wallet_entry'));
+  assert.ok(verificationSql.includes('backup_export'));
+  assert.ok(verificationSql.includes("raise notice 'PASS:"));
+
+  const plan = read(PLAN_PATH);
+  const listedMatch = plan.match(/files_modified:\s*\n((?:\s*-\s+.*\n)+)/);
+  assert.ok(listedMatch, 'plan must declare files_modified');
+  const listed = listedMatch[1]
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('- '))
+    .map((line) => line.slice(2).trim());
+  assert.deepEqual(listed, [
+    'supabase/migrations/024_phase9_audit_hardening.sql',
+    'supabase/tests/phase9_audit_coverage_verification.sql',
+    'tests/phase9-audit-coverage.test.mjs',
+  ]);
+  assert.match(plan, /No existing migration, source, Phase 8 file or UI is modified/i);
+
+  const pkg = JSON.parse(read('package.json'));
+  const pins = Object.entries(pkg.dependencies).sort(([a], [b]) => a.localeCompare(b));
+  assert.deepEqual(
+    pins,
+    [
+      ['@supabase/supabase-js', '2.120.1'],
+      ['next', '16.5.3'],
+      ['react', '19.3.1'],
+      ['react-dom', '19.3.1'],
+    ].sort(([a], [b]) => a.localeCompare(b)),
+  );
+  assert.ok(
+    !pkg.devDependencies || Object.keys(pkg.devDependencies).length === 0,
+    'package.json must have zero devDependencies',
   );
 });

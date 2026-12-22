@@ -317,6 +317,15 @@ group by kind, delivery_status
 order by kind, delivery_status;
 ```
 
+Runtime config keys (non-secret; confirm base URL origin only and Vobiz flag off/unset unless verified):
+
+```sql
+select key, value
+from public.phase8_runtime_config
+where key in ('phase8_functions_base_url', 'vobiz_cdr_enabled')
+order by key;
+```
+
 Settings gates/limits (booleans/null presence only; never print `alert_email`/`alert_whatsapp` values):
 
 ```sql

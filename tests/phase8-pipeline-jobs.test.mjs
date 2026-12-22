@@ -718,14 +718,14 @@ test('5. reconcile-sarvam port uses shared transport paths, bounds retries and m
   const parsed = new URL(calls[0].url);
   assert.equal(parsed.origin, 'https://apps.sarvam.ai');
   assert.equal(parsed.pathname, '/api/analytics/v1/org%20one/ws%2Ftwo/app%2Fthree/interactions');
-  assert.equal(parsed.searchParams.get('from'), '2026-12-20T04:00:00.000Z');
-  assert.equal(parsed.searchParams.get('to'), NOW_ISO);
+  assert.equal(parsed.searchParams.get('start_datetime'), '2026-12-20T04:00:00.000Z');
+  assert.equal(parsed.searchParams.get('end_datetime'), NOW_ISO);
   assert.equal(parsed.searchParams.get('limit'), '1000');
   assert.equal(parsed.searchParams.get('include_transcript'), 'true');
   assert.equal(parsed.searchParams.get('include_forwarded_calls'), 'true');
   assert.deepEqual(
     [...parsed.searchParams.keys()],
-    ['from', 'to', 'limit', 'include_transcript', 'include_forwarded_calls'],
+    ['start_datetime', 'end_datetime', 'limit', 'include_transcript', 'include_forwarded_calls'],
   );
 
   const invalid = createSarvamReconcilePort({ apiKey: SARVAM_KEY, fetchImpl });

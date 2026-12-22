@@ -199,8 +199,8 @@ function buildAnalyticsPath(
   toIso: string,
 ): string {
   const search = new URLSearchParams();
-  search.set('from', fromIso);
-  search.set('to', toIso);
+  search.set('start_datetime', fromIso);
+  search.set('end_datetime', toIso);
   search.set('limit', String(RECONCILE_INTERACTIONS_LIMIT));
   search.set('include_transcript', 'true');
   search.set('include_forwarded_calls', 'true');

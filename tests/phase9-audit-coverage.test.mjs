@@ -276,9 +276,9 @@ test('1. migration 024 is a new re-runnable file after frozen 001-023 and leaves
     cleanedMigration,
     [
       'create or replace function public.phase9_audit_wallet_entry()',
+      'create or replace function public.phase9_audit_backup_export()',
       'drop trigger if exists phase9_wallet_entry_audit on public.wallet_entries;',
       'create trigger phase9_wallet_entry_audit',
-      'create or replace function public.phase9_audit_backup_export()',
       'drop trigger if exists phase9_backup_export_audit on public.job_runs;',
       'create trigger phase9_backup_export_audit',
     ],

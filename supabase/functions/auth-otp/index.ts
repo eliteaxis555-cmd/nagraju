@@ -3,17 +3,24 @@
  *
  * Route: POST /functions/v1/auth-otp  (deploy with JWT verification disabled)
  *
- * Self-service sign up for the dashboard:
- *   1. { action: 'request', email, password }
- *      - rejects an email that already has an account
- *      - creates a 6-digit code (10 minute expiry, 60 second resend gap)
- *      - stores only a SHA-256 hash in public.signup_email_otps
- *      - emails the code through Gmail SMTP (port 465) using the workspace
- *        Gmail account and Google App Password from Edge secrets
- *   2. { action: 'verify', email, password, code }
- *      - checks expiry, hash and attempt count
- *      - on success creates the Supabase Auth user and an active 'manager'
- *        profile, then the browser signs in with email + password
+ * Self-service authentication flows for the dashboard:
+ *   1. Sign up:
+ *      - { action: 'request', email, password }
+ *        rejects an existing account, creates a 6-digit code (10 minute expiry,
+ *        60 second resend gap), stores only a SHA-256 hash in
+ *        public.signup_email_otps and emails the code through Gmail SMTP
+ *        (port 465) using the workspace Gmail account and Google App Password.
+ *      - { action: 'verify', email, password, code }
+ *        checks expiry, hash and attempt count, then creates the Supabase Auth
+ *        user and an active 'manager' profile. The browser signs in with
+ *        email + password afterwards.
+ *   2. Forgot password:
+ *      - { action: 'request_reset', email }
+ *        if an account exists, sends a 6-digit reset code to that email. The
+ *        response is the same whether or not the account exists.
+ *      - { action: 'verify_reset', email, code, password }
+ *        checks the code, then updates the account password with the Auth
+ *        admin API. The browser returns to sign in with the new password.
  *
  * Secrets used (values are never logged or returned):
  *   - SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (platform-provided)
@@ -94,7 +101,7 @@ async function hashOtp(email: string, code: string): Promise<string> {
     .join('');
 }
 
-function buildOtpEmail(code: string): { subject: string; text: string } {
+function buildSignupEmail(code: string): { subject: string; text: string } {
   return {
     subject: 'Your Nataraj Electricals verification code',
     text: [
@@ -104,6 +111,22 @@ function buildOtpEmail(code: string): { subject: string; text: string } {
       '',
       'This code is valid for 10 minutes. Do not share it with anyone.',
       'If you did not request this code, you can ignore this email.',
+      '',
+      'Nataraj Electricals',
+    ].join('\n'),
+  };
+}
+
+function buildResetEmail(code: string): { subject: string; text: string } {
+  return {
+    subject: 'Reset your Nataraj Electricals password',
+    text: [
+      'Hello,',
+      '',
+      'Your password reset code for Nataraj Electricals is: ' + code,
+      '',
+      'This code is valid for 10 minutes. Do not share it with anyone.',
+      'If you did not request a password reset, you can ignore this email.',
       '',
       'Nataraj Electricals',
     ].join('\n'),
@@ -120,74 +143,72 @@ function errorCode(error: unknown): string {
 }
 
 type AdminClient = ReturnType<typeof createClient>;
+type Mailer = ReturnType<typeof createGmailSmtpSender>;
 
-async function findAuthUserByEmail(
-  client: AdminClient,
-  email: string,
-): Promise<{ found: boolean; failed: boolean }> {
+interface AuthUserLookup {
+  found: boolean;
+  userId: string | null;
+  failed: boolean;
+}
+
+async function findAuthUserByEmail(client: AdminClient, email: string): Promise<AuthUserLookup> {
   const perPage = 1000;
   try {
     for (let page = 1; page <= 20; page += 1) {
       const { data, error } = await client.auth.admin.listUsers({ page, perPage });
-      if (error) return { found: false, failed: true };
+      if (error) return { found: false, userId: null, failed: true };
       const users = data?.users ?? [];
       for (const user of users) {
         if (typeof user.email === 'string' && user.email.toLowerCase() === email) {
-          return { found: true, failed: false };
+          return { found: true, userId: user.id, failed: false };
         }
       }
-      if (users.length < perPage) return { found: false, failed: false };
+      if (users.length < perPage) return { found: false, userId: null, failed: false };
     }
-    return { found: false, failed: true };
+    return { found: false, userId: null, failed: true };
   } catch {
-    return { found: false, failed: true };
+    return { found: false, userId: null, failed: true };
   }
 }
 
-interface HandlerDeps {
-  client: AdminClient;
-  mailer: ReturnType<typeof createGmailSmtpSender>;
-}
-
-async function handleRequest(
-  body: Record<string, unknown>,
-  { client, mailer }: HandlerDeps,
-): Promise<Response> {
-  const email = normaliseEmail(body.email);
-  const password = body.password;
-  if (!isValidEmail(email) || !isValidPassword(password)) {
-    return jsonResponse({ ok: false, error: 'invalid_request' }, 400);
-  }
-  if (!mailer.available) {
-    return jsonResponse({ ok: false, error: 'email_not_configured' }, 500);
-  }
-
-  const existing = await findAuthUserByEmail(client, email);
-  if (existing.failed) {
-    return jsonResponse({ ok: false, error: 'signup_failed' }, 502);
-  }
-  if (existing.found) {
-    return jsonResponse({ ok: false, error: 'email_exists' }, 409);
-  }
-
+async function recentlyIssuedOtp(client: AdminClient, email: string, now: number): Promise<{ limited: boolean; failed: boolean }> {
   try {
-    const now = Date.now();
-    const { data: previous, error: previousError } = await client
+    const { data: previous, error } = await client
       .from('signup_email_otps')
       .select('created_at')
       .eq('email', email)
       .maybeSingle();
-    if (previousError) throw previousError;
-
+    if (error) return { limited: false, failed: true };
     const previousCreatedMs =
       previous && typeof previous.created_at === 'string'
         ? Date.parse(previous.created_at)
         : Number.NaN;
-    if (Number.isFinite(previousCreatedMs) && now - previousCreatedMs < OTP_RESEND_GAP_MS) {
-      return jsonResponse({ ok: false, error: 'rate_limited' }, 429);
-    }
+    return {
+      limited: Number.isFinite(previousCreatedMs) && now - previousCreatedMs < OTP_RESEND_GAP_MS,
+      failed: false,
+    };
+  } catch {
+    return { limited: false, failed: true };
+  }
+}
+
+async function issueOtp(
+  client: AdminClient,
+  mailer: Mailer,
+  email: string,
+  buildEmail: (code: string) => { subject: string; text: string },
+): Promise<Response> {
+  if (!mailer.available) {
+    return jsonResponse({ ok: false, error: 'email_not_configured' }, 500);
+  }
+  try {
+    const now = Date.now();
+    const recent = await recentlyIssuedOtp(client, email, now);
+    if (recent.failed) return jsonResponse({ ok: false, error: 'signup_failed' }, 500);
+    if (recent.limited) return jsonResponse({ ok: false, error: 'rate_limited' }, 429);
 
     const code = generateOtp();
+    const mail = buildEmail(code);
     const codeHash = await hashOtp(email, code);
     const { error: upsertError } = await client.from('signup_email_otps').upsert(
       {
@@ -199,9 +220,8 @@ async function handleRequest(
       },
       { onConflict: 'email' },
     );
-    if (upsertError) throw upsertError;
+    if (upsertError) return jsonResponse({ ok: false, error: 'signup_failed' }, 500);
 
-    const mail = buildOtpEmail(code);
     const sent = await mailer.send({ to: email, subject: mail.subject, text: mail.text });
     if (!sent.ok) {
       try {
@@ -214,16 +234,100 @@ async function handleRequest(
         sent.status === 'not_configured' ? 500 : 502,
       );
     }
-
     return jsonResponse({ ok: true, status: 'otp_sent' }, 200);
   } catch {
     return jsonResponse({ ok: false, error: 'signup_failed' }, 500);
   }
 }
 
-async function handleVerify(
+type OtpConsumeFailure = 'otp_expired' | 'too_many_attempts' | 'invalid_otp' | 'server_error';
+
+async function consumeOtp(
+  client: AdminClient,
+  email: string,
+  code: string,
+): Promise<{ ok: true } | { ok: false; error: OtpConsumeFailure }> {
+  try {
+    const { data: row, error: rowError } = await client
+      .from('signup_email_otps')
+      .select('email, code_hash, attempts, expires_at')
+      .eq('email', email)
+      .maybeSingle();
+    if (rowError) return { ok: false, error: 'server_error' };
+    if (!row) return { ok: false, error: 'otp_expired' };
+
+    const expiresMs = Date.parse(String(row.expires_at ?? ''));
+    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      await client.from('signup_email_otps').delete().eq('email', email);
+      return { ok: false, error: 'otp_expired' };
+    }
+
+    const attempts = Number(row.attempts) || 0;
+    if (attempts >= OTP_MAX_ATTEMPTS) {
+      await client.from('signup_email_otps').delete().eq('email', email);
+      return { ok: false, error: 'too_many_attempts' };
+    }
+
+    const expectedHash = await hashOtp(email, code);
+    if (expectedHash !== row.code_hash) {
+      const nextAttempts = attempts + 1;
+      if (nextAttempts >= OTP_MAX_ATTEMPTS) {
+        await client.from('signup_email_otps').delete().eq('email', email);
+        return { ok: false, error: 'too_many_attempts' };
+      }
+      const { error: attemptError } = await client
+        .from('signup_email_otps')
+        .update({ attempts: nextAttempts })
+        .eq('email', email);
+      if (attemptError) return { ok: false, error: 'server_error' };
+      return { ok: false, error: 'invalid_otp' };
+    }
+
+    const { data: consumed, error: consumeError } = await client
+      .from('signup_email_otps')
+      .delete()
+      .eq('email', email)
+      .eq('code_hash', row.code_hash)
+      .select('email');
+    if (consumeError) return { ok: false, error: 'server_error' };
+    if (!Array.isArray(consumed) || consumed.length === 0) {
+      return { ok: false, error: 'otp_expired' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'server_error' };
+  }
+}
+
+function otpFailureResponse(error: OtpConsumeFailure): Response {
+  if (error === 'server_error') return jsonResponse({ ok: false, error: 'signup_failed' }, 500);
+  if (error === 'too_many_attempts') {
+    return jsonResponse({ ok: false, error: 'too_many_attempts' }, 429);
+  }
+  return jsonResponse({ ok: false, error }, 400);
+}
+
+async function handleSignupRequest(
   body: Record<string, unknown>,
-  { client }: HandlerDeps,
+  client: AdminClient,
+  mailer: Mailer,
+): Promise<Response> {
+  const email = normaliseEmail(body.email);
+  const password = body.password;
+  if (!isValidEmail(email) || !isValidPassword(password)) {
+    return jsonResponse({ ok: false, error: 'invalid_request' }, 400);
+  }
+
+  const existing = await findAuthUserByEmail(client, email);
+  if (existing.failed) return jsonResponse({ ok: false, error: 'signup_failed' }, 502);
+  if (existing.found) return jsonResponse({ ok: false, error: 'email_exists' }, 409);
+
+  return issueOtp(client, mailer, email, buildSignupEmail);
+}
+
+async function handleSignupVerify(
+  body: Record<string, unknown>,
+  client: AdminClient,
 ): Promise<Response> {
   const email = normaliseEmail(body.email);
   const password = body.password;
@@ -233,9 +337,7 @@ async function handleVerify(
   }
 
   const existing = await findAuthUserByEmail(client, email);
-  if (existing.failed) {
-    return jsonResponse({ ok: false, error: 'signup_failed' }, 502);
-  }
+  if (existing.failed) return jsonResponse({ ok: false, error: 'signup_failed' }, 502);
   if (existing.found) {
     try {
       await client.from('signup_email_otps').delete().eq('email', email);
@@ -245,55 +347,10 @@ async function handleVerify(
     return jsonResponse({ ok: false, error: 'email_exists' }, 409);
   }
 
+  const consumed = await consumeOtp(client, email, code);
+  if (!consumed.ok) return otpFailureResponse(consumed.error);
+
   try {
-    const { data: row, error: rowError } = await client
-      .from('signup_email_otps')
-      .select('email, code_hash, attempts, expires_at')
-      .eq('email', email)
-      .maybeSingle();
-    if (rowError) throw rowError;
-    if (!row) {
-      return jsonResponse({ ok: false, error: 'otp_expired' }, 400);
-    }
-
-    const expiresMs = Date.parse(String(row.expires_at ?? ''));
-    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
-      await client.from('signup_email_otps').delete().eq('email', email);
-      return jsonResponse({ ok: false, error: 'otp_expired' }, 400);
-    }
-
-    const attempts = Number(row.attempts) || 0;
-    if (attempts >= OTP_MAX_ATTEMPTS) {
-      await client.from('signup_email_otps').delete().eq('email', email);
-      return jsonResponse({ ok: false, error: 'too_many_attempts' }, 429);
-    }
-
-    const expectedHash = await hashOtp(email, code);
-    if (expectedHash !== row.code_hash) {
-      const nextAttempts = attempts + 1;
-      if (nextAttempts >= OTP_MAX_ATTEMPTS) {
-        await client.from('signup_email_otps').delete().eq('email', email);
-        return jsonResponse({ ok: false, error: 'too_many_attempts' }, 429);
-      }
-      const { error: attemptError } = await client
-        .from('signup_email_otps')
-        .update({ attempts: nextAttempts })
-        .eq('email', email);
-      if (attemptError) throw attemptError;
-      return jsonResponse({ ok: false, error: 'invalid_otp' }, 400);
-    }
-
-    const { data: consumed, error: consumeError } = await client
-      .from('signup_email_otps')
-      .delete()
-      .eq('email', email)
-      .eq('code_hash', row.code_hash)
-      .select('email');
-    if (consumeError) throw consumeError;
-    if (!Array.isArray(consumed) || consumed.length === 0) {
-      return jsonResponse({ ok: false, error: 'otp_expired' }, 400);
-    }
-
     const created = await client.auth.admin.createUser({
       email,
       password,
@@ -329,6 +386,55 @@ async function handleVerify(
     return jsonResponse({ ok: true, status: 'account_created' }, 200);
   } catch {
     return jsonResponse({ ok: false, error: 'signup_failed' }, 500);
+  }
+}
+
+async function handleResetRequest(
+  body: Record<string, unknown>,
+  client: AdminClient,
+  mailer: Mailer,
+): Promise<Response> {
+  const email = normaliseEmail(body.email);
+  if (!isValidEmail(email)) {
+    return jsonResponse({ ok: false, error: 'invalid_request' }, 400);
+  }
+
+  const existing = await findAuthUserByEmail(client, email);
+  if (existing.failed) return jsonResponse({ ok: false, error: 'signup_failed' }, 502);
+  if (!existing.found) {
+    // Do not reveal whether an email has an account.
+    return jsonResponse({ ok: true, status: 'otp_sent' }, 200);
+  }
+
+  return issueOtp(client, mailer, email, buildResetEmail);
+}
+
+async function handleResetVerify(
+  body: Record<string, unknown>,
+  client: AdminClient,
+): Promise<Response> {
+  const email = normaliseEmail(body.email);
+  const password = body.password;
+  const code = typeof body.code === 'string' ? body.code.trim() : '';
+  if (!isValidEmail(email) || !isValidPassword(password) || !CODE_PATTERN.test(code)) {
+    return jsonResponse({ ok: false, error: 'invalid_request' }, 400);
+  }
+
+  const existing = await findAuthUserByEmail(client, email);
+  if (existing.failed) return jsonResponse({ ok: false, error: 'signup_failed' }, 502);
+  if (!existing.found || !existing.userId) {
+    return jsonResponse({ ok: false, error: 'otp_expired' }, 400);
+  }
+
+  const consumed = await consumeOtp(client, email, code);
+  if (!consumed.ok) return otpFailureResponse(consumed.error);
+
+  try {
+    const { error } = await client.auth.admin.updateUserById(existing.userId, { password });
+    if (error) return jsonResponse({ ok: false, error: 'reset_failed' }, 500);
+    return jsonResponse({ ok: true, status: 'password_reset' }, 200);
+  } catch {
+    return jsonResponse({ ok: false, error: 'reset_failed' }, 500);
   }
 }
 
@@ -372,8 +478,10 @@ if (!configured) {
     if (!body) return jsonResponse({ ok: false, error: 'invalid_request' }, 400);
 
     const action = typeof body.action === 'string' ? body.action : '';
-    if (action === 'request') return handleRequest(body, { client, mailer });
-    if (action === 'verify') return handleVerify(body, { client, mailer });
+    if (action === 'request') return handleSignupRequest(body, client, mailer);
+    if (action === 'verify') return handleSignupVerify(body, client);
+    if (action === 'request_reset') return handleResetRequest(body, client, mailer);
+    if (action === 'verify_reset') return handleResetVerify(body, client);
     return jsonResponse({ ok: false, error: 'invalid_request' }, 400);
   });
 }

@@ -1557,3 +1557,65 @@ a.nr-tile:hover {
     border-radius: 24px 24px 0 0;
   }
 }
+
+
+/* ---------- Login / Sign up tabs and email OTP --------------------------- */
+
+.auth-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 24px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #f2f2f6;
+}
+
+.auth-tab {
+  flex: 1 1 0;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-tab.is-active {
+  background: #ffffff;
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(20, 22, 40, 0.12);
+}
+
+.auth-tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.auth-otp-input {
+  text-align: center;
+  font-size: 18px !important;
+  font-weight: 600;
+  letter-spacing: 0.35em;
+}
+
+.auth-back {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #696d7c;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.auth-back:hover {
+  color: var(--accent);
+}
+
+.auth-back:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}

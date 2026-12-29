@@ -86,6 +86,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ? rows[0].phone_e164.trim()
       : '';
     if (!/^\+91[6-9]\d{9}$/.test(phone)) throw new Error('no_phone');
+    // The voice platform speaks the agent's transfer sentence while this tool
+    // call runs in parallel, and the next LLM turn calls call_transfer (which
+    // ends the AI leg immediately). Hold the reply briefly so the caller hears
+    // the complete transfer sentence before call_transfer fires.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
     return json(200, {
       ok: true,
       transfer_number: phone,

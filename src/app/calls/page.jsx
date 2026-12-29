@@ -4,7 +4,14 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useDashboardSession } from '../../lib/session-context.jsx';
-import { formatIst } from '../../lib/ist.mjs';
+import { formatIst, istDayRangeUtc } from '../../lib/ist.mjs';
+import { fetchAllRows } from '../../lib/paging.mjs';
+import {
+  DATE_PRESETS,
+  resolveDateSelection,
+  summariseCalls,
+  formatDateLabel,
+} from '../../lib/insights.mjs';
 import {
   CALL_INTENTS,
   CALL_OUTCOMES,
@@ -84,6 +91,17 @@ function costLabel(value) {
   return Number.isFinite(numeric) ? formatCurrencyINR(numeric) : '—';
 }
 
+function currentPresetDate(preset) {
+  return resolveDateSelection({ preset }).date || '';
+}
+
+function presetForDate(dateValue) {
+  if (!dateValue) return 'All';
+  if (dateValue === currentPresetDate('Today')) return 'Today';
+  if (dateValue === currentPresetDate('Yesterday')) return 'Yesterday';
+  return 'Custom';
+}
+
 function CallsView() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -96,6 +114,11 @@ function CallsView() {
 
   const [draft, setDraft] = useState(() => ({ ...initialFilters }));
   const [applied, setApplied] = useState(() => ({ ...initialFilters }));
+  const [datePreset, setDatePreset] = useState(() => presetForDate(initialFilters.date));
+  const [customDate, setCustomDate] = useState(
+    () => initialFilters.date || currentPresetDate('Today'),
+  );
+  const [periodSummary, setPeriodSummary] = useState(null);
   const [query, setQuery] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [page, setPage] = useState(0);
@@ -160,11 +183,41 @@ function CallsView() {
     [client, status],
   );
 
+  const loadSummary = useCallback(async () => {
+    if (!client || status !== 'active') return;
+    try {
+      const range = applied.date ? istDayRangeUtc(applied.date) : null;
+      const result = await fetchAllRows(() => {
+        let query = client
+          .from('v_calls_masked')
+          .select('started_at, intent, outcome, product_category, transferred, summary')
+          .eq('direction', 'inbound');
+        if (range) {
+          query = query.gte('started_at', range.fromUtc).lt('started_at', range.toUtc);
+        }
+        return query.order('started_at', { ascending: false });
+      });
+      if (result?.error) {
+        setPeriodSummary(null);
+        return;
+      }
+      setPeriodSummary(summariseCalls(Array.isArray(result?.data) ? result.data : []));
+    } catch {
+      setPeriodSummary(null);
+    }
+  }, [client, status, applied.date]);
+
   useEffect(() => {
     if (status === 'active' && client) {
       load(page, applied);
     }
   }, [status, client, page, applied, profile?.id, load]);
+
+  useEffect(() => {
+    if (status === 'active' && client) {
+      loadSummary();
+    }
+  }, [status, client, loadSummary]);
 
   useEffect(() => {
     return () => {
@@ -226,7 +279,10 @@ function CallsView() {
     }
   };
 
-  useLiveRefresh(client, ['calls'], () => load(page, applied, { background: true }));
+  useLiveRefresh(client, ['calls'], () => {
+    load(page, applied, { background: true });
+    loadSummary();
+  });
 
   const handleDraftChange = (event) => {
     const { name, value } = event.target;
@@ -235,7 +291,10 @@ function CallsView() {
 
   const handleApply = (event) => {
     event.preventDefault();
-    setApplied(normaliseCallFilters(draft));
+    const next = normaliseCallFilters(draft);
+    setApplied(next);
+    setDatePreset(presetForDate(next.date));
+    if (next.date) setCustomDate(next.date);
     setPage(0);
     setNotice('Filters applied.');
     setFiltersOpen(false);
@@ -244,6 +303,8 @@ function CallsView() {
   const handleClear = () => {
     setDraft({ ...EMPTY_CALL_FILTERS });
     setApplied({ ...EMPTY_CALL_FILTERS });
+    setDatePreset('All');
+    setCustomDate(currentPresetDate('Today'));
     setPage(0);
     setNotice('Filters cleared.');
   };
@@ -252,8 +313,44 @@ function CallsView() {
     const next = normaliseCallFilters({ ...applied, [key]: EMPTY_CALL_FILTERS[key] });
     setDraft(next);
     setApplied(next);
+    if (key === 'date') setDatePreset('All');
     setPage(0);
     setNotice('Filter removed.');
+  };
+
+  const handleDatePreset = (label) => {
+    if (label === 'Custom') {
+      setDatePreset('Custom');
+      setCustomDate(applied.date || currentPresetDate('Today'));
+      return;
+    }
+    const nextDate =
+      label === 'Today'
+        ? currentPresetDate('Today')
+        : label === 'Yesterday'
+          ? currentPresetDate('Yesterday')
+          : '';
+    const next = normaliseCallFilters({ ...applied, date: nextDate });
+    setDatePreset(label);
+    setDraft(next);
+    setApplied(next);
+    if (nextDate) setCustomDate(nextDate);
+    setPage(0);
+    setNotice(
+      label === 'All' ? 'Showing all dates.' : `Showing ${label.toLowerCase()} calls.`,
+    );
+  };
+
+  const handleCustomDate = (event) => {
+    const value = event.target.value;
+    if (!value) return;
+    setCustomDate(value);
+    setDatePreset('Custom');
+    const next = normaliseCallFilters({ ...applied, date: value });
+    setDraft(next);
+    setApplied(next);
+    setPage(0);
+    setNotice('Showing selected date.');
   };
 
   const handleRowClick = (event, callId) => {
@@ -383,6 +480,66 @@ function CallsView() {
           </button>
         </div>
       ) : null}
+
+      <section className="rp-range calls-range" aria-label="Calls date range">
+        <div className="rp-range__top">
+          <span className="rp-range__title">Date</span>
+          <span className="rp-range__span">
+            {applied.date
+              ? `${datePreset === 'Today' ? 'Today · ' : datePreset === 'Yesterday' ? 'Yesterday · ' : ''}${formatDateLabel(applied.date)} · IST`
+              : 'All calls · IST'}
+          </span>
+        </div>
+        <div className="rp-chips" role="group" aria-label="Date presets">
+          {DATE_PRESETS.map((label) => (
+            <button
+              key={label}
+              type="button"
+              className="rp-chip"
+              aria-pressed={datePreset === label}
+              onClick={() => handleDatePreset(label)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {datePreset === 'Custom' ? (
+          <div className="rp-custom">
+            <div className="field">
+              <label className="label" htmlFor="calls-custom-date">
+                Date (IST)
+              </label>
+              <input
+                id="calls-custom-date"
+                type="date"
+                className="input"
+                value={customDate}
+                max={currentPresetDate('Today')}
+                onChange={handleCustomDate}
+              />
+            </div>
+          </div>
+        ) : null}
+        {periodSummary ? (
+          <div className="nr-mini-stats" aria-label="Selected period summary">
+            <span>
+              <b className="numeric">{periodSummary.total}</b> calls
+            </span>
+            <span>
+              <b className="numeric">{periodSummary.transferred}</b> transfers
+            </span>
+            <span>
+              <b className="numeric">{periodSummary.personal}</b> personal
+            </span>
+            <span>
+              <b className="numeric">{periodSummary.product}</b> product
+            </span>
+            <span>
+              <b className="numeric">{periodSummary.missed}</b> missed
+            </span>
+          </div>
+        ) : null}
+      </section>
 
       <div className="toolbar">
         <div className="search-input">

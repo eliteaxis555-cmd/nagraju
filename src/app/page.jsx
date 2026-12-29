@@ -7,12 +7,45 @@ import { buildTodayViewModel } from '../lib/today.mjs';
 import { formatIstTime, toIstDateString } from '../lib/ist.mjs';
 import { fetchAllRows } from '../lib/paging.mjs';
 import { useLiveRefresh } from '../lib/use-live-refresh.mjs';
+import {
+  DATE_PRESETS,
+  resolveDateSelection,
+  filterInboundCallsForSelection,
+  summariseCalls,
+  buildDailyBreakdown,
+  formatDateLabel,
+  previousDayCount,
+} from '../lib/insights.mjs';
 import Icon from '../components/Icon.jsx';
 
 const rupeeFormatter = new Intl.NumberFormat('en-IN');
 const formatCurrency = (value) => `₹${rupeeFormatter.format(value)}`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const CALL_ANALYTICS_COLUMNS = [
+  'id',
+  'contact_id',
+  'direction',
+  'started_at',
+  'duration_sec',
+  'phone_e164',
+  'charge',
+  'intent',
+  'sentiment',
+  'review_flags',
+  'outcome',
+  'product_category',
+  'brand',
+  'series',
+  'transferred',
+  'transfer_answered',
+  'unanswered_question',
+  'visit_planned',
+  'visit_branch',
+  'visit_time_text',
+  'summary',
+].join(', ');
 
 function formatLongDate(value) {
   try {
@@ -69,34 +102,19 @@ function buildWeekBuckets(rows, nowMs) {
   return buckets;
 }
 
-function countInboundBetween(rows, nowMs, fromOffset, toOffset) {
-  let count = 0;
-  for (const row of rows) {
-    if (!row || row.direction === 'outbound') continue;
-    const key = toIstDateString(row.started_at);
-    let matched = false;
-    for (let offset = fromOffset; offset <= toOffset; offset += 1) {
-      if (key === toIstDateString(nowMs - offset * DAY_MS)) {
-        matched = true;
-        break;
-      }
-    }
-    if (matched) count += 1;
-  }
-  return count;
-}
-
 function OverviewSkeleton() {
   return (
     <div className="nr-skeleton" role="status" aria-live="polite">
+      <span className="skeleton" style={{ width: '100%', height: 54 }} />
       <span className="skeleton" style={{ width: '100%', height: 286 }} />
+      <span className="skeleton" style={{ width: '100%', height: 150 }} />
       <div className="nr-tiles">
-        <span className="skeleton" style={{ height: 136 }} />
-        <span className="skeleton" style={{ height: 136 }} />
-        <span className="skeleton" style={{ height: 136 }} />
-        <span className="skeleton" style={{ height: 136 }} />
+        <span className="skeleton" style={{ height: 120 }} />
+        <span className="skeleton" style={{ height: 120 }} />
+        <span className="skeleton" style={{ height: 120 }} />
+        <span className="skeleton" style={{ height: 120 }} />
       </div>
-      <span className="skeleton" style={{ width: '100%', height: 280 }} />
+      <span className="skeleton" style={{ width: '100%', height: 220 }} />
       <span className="sr-only">Loading overview…</span>
     </div>
   );
@@ -107,6 +125,10 @@ export default function OverviewPage() {
   const [view, setView] = useState(null);
   const [callRows, setCallRows] = useState([]);
   const [agentSettings, setAgentSettings] = useState({});
+  const [datePreset, setDatePreset] = useState('Today');
+  const [customDate, setCustomDate] = useState(
+    () => resolveDateSelection({ preset: 'Today' }).date || '',
+  );
   const [loading, setLoading] = useState(true);
   const [online, setOnline] = useState(true);
   const [error, setError] = useState(null);
@@ -121,8 +143,6 @@ export default function OverviewPage() {
     if (initial) setLoading(true);
     setError(null);
     try {
-      const now = new Date();
-      const cutoffIso = new Date(now.getTime() - 30 * DAY_MS).toISOString();
       const [
         ticketsRes,
         callsRes,
@@ -142,10 +162,7 @@ export default function OverviewPage() {
         fetchAllRows(() =>
           client
             .from('v_calls_masked')
-            .select(
-              'id, contact_id, direction, started_at, duration_sec, intent, sentiment, review_flags, outcome, transferred, transfer_answered, unanswered_question, visit_planned, visit_branch, visit_time_text, summary',
-            )
-            .gte('started_at', cutoffIso)
+            .select(CALL_ANALYTICS_COLUMNS)
             .order('started_at', { ascending: false })
             .order('id', { ascending: true }),
         ),
@@ -235,20 +252,36 @@ export default function OverviewPage() {
   }
 
   const nowMs = view ? new Date(view.now).getTime() : Date.now();
-  const todayKey = toIstDateString(nowMs);
+  const todayKey = toIstDateString(nowMs) || '';
+  const resolvedSelection = resolveDateSelection({
+    preset: datePreset,
+    date: customDate,
+    now: new Date(nowMs),
+  });
+  const selection = resolvedSelection.ok
+    ? resolvedSelection
+    : resolveDateSelection({ preset: 'All', now: new Date(nowMs) });
+  const rangeRows = filterInboundCallsForSelection(callRows, selection);
+  const rangeSummary = summariseCalls(rangeRows);
+  const dailyRows = buildDailyBreakdown(
+    callRows,
+    selection.preset === 'All' ? {} : { date: selection.date, days: 7 },
+  );
   const weekBuckets = buildWeekBuckets(callRows, nowMs);
-  const totalWeek = weekBuckets.reduce((sum, bucket) => sum + bucket.count, 0);
-  const previousWeek = countInboundBetween(callRows, nowMs, 7, 13);
   const maxBar = Math.max(1, ...weekBuckets.map((bucket) => bucket.count));
-  let deltaText = 'First week of calls';
-  if (previousWeek > 0 && totalWeek > 0) {
-    const pct = Math.round(((totalWeek - previousWeek) / previousWeek) * 100);
-    if (pct > 0) deltaText = `↑ ${pct}% vs last week`;
-    else if (pct < 0) deltaText = `↓ ${Math.abs(pct)}% vs last week`;
-    else deltaText = 'Same as last week';
-  } else if (totalWeek > 0 && previousWeek === 0) {
-    deltaText = 'New this week';
-  } else if (totalWeek === 0) {
+
+  let deltaText = '';
+  if (selection.preset === 'All') {
+    deltaText = `${rangeSummary.transfers} transfers · ${rangeSummary.personal} personal`;
+  } else if (selection.date) {
+    const previous = previousDayCount(callRows, selection.date);
+    const diff = rangeSummary.total - previous;
+    if (previous > 0 && diff > 0) deltaText = `↑ ${diff} vs previous day`;
+    else if (previous > 0 && diff < 0) deltaText = `↓ ${Math.abs(diff)} vs previous day`;
+    else if (previous > 0) deltaText = 'Same as previous day';
+    else if (rangeSummary.total > 0) deltaText = 'No calls previous day';
+    else deltaText = 'No calls yet';
+  } else {
     deltaText = 'No calls yet';
   }
 
@@ -257,18 +290,25 @@ export default function OverviewPage() {
     for (const section of view.sections) sectionMap[section.key] = section;
   }
   const countFor = (key) => sectionMap[key]?.count ?? 0;
-  const inboundToday = callRows.filter(
-    (row) => row.direction !== 'outbound' && toIstDateString(row.started_at) === todayKey,
-  ).length;
-  const missedCount = countFor('missed_lost_calls') + countFor('failed_transfers');
+  const missedReviewCount = countFor('missed_lost_calls') + countFor('failed_transfers');
   const estimatesWaiting = countFor('estimate_requests');
   const plannedVisits = countFor('planned_visits');
+  const callbacksDue = countFor('due_callbacks');
 
-  const recentCalls = callRows
+  const selectedDateLink = selection.date ? `/calls?date=${selection.date}` : '/calls';
+  const periodRangeText =
+    selection.preset === 'All'
+      ? 'All calls · IST'
+      : selection.preset === 'Today'
+        ? `Today · ${formatDateLabel(selection.date)} · IST`
+        : selection.preset === 'Yesterday'
+          ? `Yesterday · ${formatDateLabel(selection.date)} · IST`
+          : `${formatDateLabel(selection.date)} · IST`;
+
+  const recentCalls = rangeRows
     .filter(
       (row) =>
         row &&
-        row.direction !== 'outbound' &&
         Number.isFinite(Date.parse(row.started_at || '')) &&
         Boolean(
           row.phone_e164 ||
@@ -290,18 +330,59 @@ export default function OverviewPage() {
 
   const agentActive = agentSettings?.deployment_status === 'active';
 
-  const tiles = [
+  const pct = (value) =>
+    rangeSummary.total > 0 ? Math.min(100, Math.round((value / rangeSummary.total) * 100)) : 0;
+
+  const analyticsCards = [
     {
-      key: 'today',
-      label: 'Calls today',
-      value: inboundToday,
-      icon: 'phone-incoming',
-      href: `/calls?date=${todayKey}`,
+      key: 'total',
+      label: 'Calls',
+      value: rangeSummary.total,
+      percent: rangeSummary.total > 0 ? 100 : 0,
+      hint: 'Inbound calls in selected period',
+    },
+    {
+      key: 'transfers',
+      label: 'Transfers',
+      value: rangeSummary.transferred,
+      percent: pct(rangeSummary.transferred),
+      hint: `${pct(rangeSummary.transferred)}% of calls`,
+    },
+    {
+      key: 'personal',
+      label: 'Personal / Nagaraju',
+      value: rangeSummary.personal,
+      percent: pct(rangeSummary.personal),
+      hint: `${pct(rangeSummary.personal)}% of calls`,
+    },
+    {
+      key: 'product',
+      label: 'Product enquiries',
+      value: rangeSummary.product,
+      percent: pct(rangeSummary.product),
+      hint: `${pct(rangeSummary.product)}% of calls`,
     },
     {
       key: 'missed',
-      label: 'Missed calls',
-      value: missedCount,
+      label: 'Missed / abandoned',
+      value: rangeSummary.missed,
+      percent: pct(rangeSummary.missed),
+      hint: `${pct(rangeSummary.missed)}% of calls`,
+    },
+    {
+      key: 'avg',
+      label: 'Avg call length',
+      value: formatDuration(rangeSummary.avgDurationSec),
+      percent: null,
+      hint: 'Average duration in selected period',
+    },
+  ];
+
+  const operationalTiles = [
+    {
+      key: 'missed_review',
+      label: 'Needs review (7d)',
+      value: missedReviewCount,
       icon: 'alert-triangle',
     },
     {
@@ -315,6 +396,12 @@ export default function OverviewPage() {
       label: 'Planned visits',
       value: plannedVisits,
       icon: 'store',
+    },
+    {
+      key: 'callbacks',
+      label: 'Callbacks due',
+      value: callbacksDue,
+      icon: 'phone-incoming',
     },
   ];
 
@@ -349,6 +436,45 @@ export default function OverviewPage() {
         </div>
       </header>
 
+      <section className="rp-range" aria-label="Overview date range">
+        <div className="rp-range__top">
+          <span className="rp-range__title">Date</span>
+          <span className="rp-range__span">{periodRangeText}</span>
+        </div>
+        <div className="rp-chips" role="group" aria-label="Date presets">
+          {DATE_PRESETS.map((label) => (
+            <button
+              key={label}
+              type="button"
+              className="rp-chip"
+              aria-pressed={datePreset === label}
+              onClick={() => setDatePreset(label)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {datePreset === 'Custom' ? (
+          <div className="rp-custom">
+            <div className="field">
+              <label className="label" htmlFor="overview-custom-date">
+                Date (IST)
+              </label>
+              <input
+                id="overview-custom-date"
+                className="input"
+                type="date"
+                value={customDate}
+                max={todayKey}
+                onChange={(event) => {
+                  if (event.target.value) setCustomDate(event.target.value);
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+      </section>
+
       {loading ? (
         <OverviewSkeleton />
       ) : error ? (
@@ -363,27 +489,31 @@ export default function OverviewPage() {
           <section className="nr-hero" aria-labelledby="nr-hero-title">
             <div className="nr-hero__top">
               <span className="nr-hero__label" id="nr-hero-title">
-                Inbound calls
+                Inbound calls · {selection.label}
               </span>
               <span className="nr-hero__chip">
-                <Icon name="calendar" size={13} /> This week
+                <Icon name="calendar" size={13} /> {selection.label}
               </span>
             </div>
             <div className="nr-hero__value">
-              <strong className="numeric">{totalWeek}</strong>
+              <strong className="numeric">{rangeSummary.total}</strong>
               <span className="nr-hero__delta">{deltaText}</span>
             </div>
-            <p className="nr-hero__sub">Last 7 days, newest day on the right</p>
-            <div className="nr-bars" aria-hidden="true">
+            <p className="nr-hero__sub">
+              {selection.date ? `${formatDateLabel(selection.date)} · ` : 'All time · '}
+              {rangeSummary.transfers} transfers · {rangeSummary.personal} personal ·{' '}
+              {rangeSummary.product} product
+            </p>
+            <p className="nr-hero__sub">Last 7 days trend</p>
+            <div className="nr-bars" aria-label="Last 7 days call trend">
               {weekBuckets.map((bucket) => {
                 const height =
                   bucket.count > 0 ? Math.max(12, Math.round((bucket.count / maxBar) * 100)) : 7;
                 return (
-                  <div className="nr-bar-col" key={bucket.key}>
+                  <div className="nr-bar-col" key={bucket.key} title={`${bucket.label}: ${bucket.count} calls`}>
                     <span
                       className={bucket.isToday ? 'nr-bar is-today' : 'nr-bar'}
                       style={{ height: `${height}%` }}
-                      title={`${bucket.label}: ${bucket.count} calls`}
                     />
                     <span className="nr-bar__label">{bucket.label}</span>
                   </div>
@@ -392,41 +522,122 @@ export default function OverviewPage() {
             </div>
           </section>
 
-          <section className="nr-tiles" aria-label="Today at a glance">
-            {tiles.map((tile) => {
-              const body = (
-                <>
-                  <span className="nr-tile__icon" aria-hidden="true">
-                    <Icon name={tile.icon} size={17} />
-                  </span>
-                  <div>
-                    <div className="nr-tile__value numeric">{tile.value}</div>
-                    <div className="nr-tile__label">{tile.label}</div>
-                  </div>
-                </>
-              );
-              return tile.href ? (
-                <Link className="nr-tile" key={tile.key} href={tile.href}>
-                  {body}
-                </Link>
-              ) : (
-                <article className="nr-tile" key={tile.key}>
-                  {body}
+          <section className="nr-section nr-analytics" aria-labelledby="nr-analytics-title">
+            <div className="nr-section__head">
+              <div>
+                <h2 id="nr-analytics-title">Call analytics</h2>
+                <p className="nr-section__sub">
+                  {selection.label} · updates live when calls arrive
+                </p>
+              </div>
+              <span className="badge badge--green">Live</span>
+            </div>
+            <div className="nr-stat-grid">
+              {analyticsCards.map((card) => (
+                <article className="nr-stat" key={card.key}>
+                  <span className="nr-stat__label">{card.label}</span>
+                  <strong className="nr-stat__value numeric">{card.value}</strong>
+                  {card.percent !== null ? (
+                    <span className="nr-stat__track" aria-hidden="true">
+                      <span
+                        className="nr-stat__fill"
+                        style={{ width: `${card.percent}%` }}
+                      />
+                    </span>
+                  ) : null}
+                  <span className="nr-stat__hint">{card.hint}</span>
                 </article>
-              );
-            })}
+              ))}
+            </div>
+            <p className="nr-analytics__note">
+              A call can count in more than one category (for example, a transferred product call is
+              counted in both Transfers and Product enquiries).
+            </p>
+          </section>
+
+          <section className="nr-section nr-daily" aria-labelledby="nr-daily-title">
+            <div className="nr-section__head">
+              <div>
+                <h2 id="nr-daily-title">Daily call analytics</h2>
+                <p className="nr-section__sub">
+                  {selection.preset === 'All'
+                    ? 'Days with calls, newest first'
+                    : 'Last 7 days ending selected date'}
+                </p>
+              </div>
+              <Link className="nr-section__link" href={selectedDateLink}>
+                Open calls <Icon name="arrow-right" size={13} />
+              </Link>
+            </div>
+            <div className="nr-daily-wrap" tabIndex={0} aria-label="Scrollable daily call analytics">
+              <table className="nr-daily-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col" className="right">Calls</th>
+                    <th scope="col" className="right">Transfers</th>
+                    <th scope="col" className="right">Personal</th>
+                    <th scope="col" className="right">Product</th>
+                    <th scope="col" className="right">Missed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dailyRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="nr-daily__empty">
+                        No calls recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    dailyRows.map((day) => (
+                      <tr
+                        key={day.key}
+                        className={selection.date === day.key ? 'is-selected' : undefined}
+                      >
+                        <td>
+                          <Link className="nr-day-link" href={`/calls?date=${day.key}`}>
+                            {day.weekday} · {day.shortLabel}
+                          </Link>
+                        </td>
+                        <td className="right numeric">{day.total}</td>
+                        <td className="right numeric">{day.transferred}</td>
+                        <td className="right numeric">{day.personal}</td>
+                        <td className="right numeric">{day.product}</td>
+                        <td className="right numeric">{day.missed}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="nr-tiles" aria-label="Needs attention">
+            {operationalTiles.map((tile) => (
+              <article className="nr-tile" key={tile.key}>
+                <span className="nr-tile__icon" aria-hidden="true">
+                  <Icon name={tile.icon} size={17} />
+                </span>
+                <div>
+                  <div className="nr-tile__value numeric">{tile.value}</div>
+                  <div className="nr-tile__label">{tile.label}</div>
+                </div>
+              </article>
+            ))}
           </section>
 
           <section className="nr-section" aria-labelledby="nr-recent-title">
             <div className="nr-section__head">
-              <h2 id="nr-recent-title">Recent calls</h2>
-              <Link className="nr-section__link" href="/calls">
+              <h2 id="nr-recent-title">
+                Recent calls{selection.preset === 'All' ? '' : ` · ${selection.label}`}
+              </h2>
+              <Link className="nr-section__link" href={selectedDateLink}>
                 View all <Icon name="arrow-right" size={13} />
               </Link>
             </div>
             {recentCalls.length === 0 ? (
               <div className="nr-empty">
-                No calls yet. New calls will appear here, newest first.
+                No calls in this period. New calls will appear here, newest first.
               </div>
             ) : (
               <ul className="nr-call-list">

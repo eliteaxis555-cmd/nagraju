@@ -90,7 +90,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // call runs in parallel, and the next LLM turn calls call_transfer (which
     // ends the AI leg immediately). Hold the reply briefly so the caller hears
     // the complete transfer sentence before call_transfer fires.
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await new Promise((resolve) => setTimeout(resolve, 3500));
     return json(200, {
       ok: true,
       transfer_number: phone,

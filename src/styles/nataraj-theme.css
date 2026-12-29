@@ -447,13 +447,9 @@ body {
     flex: 1 1 auto;
   }
 
-  .topbar__search {
-    width: 40px;
-    height: 40px;
-    flex: 0 0 40px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    box-shadow: 0 2px 8px rgba(62, 32, 12, 0.05);
+  .topbar__search,
+  .topbar__notif {
+    display: none !important;
   }
 
   .topbar .icon-btn {
@@ -473,7 +469,13 @@ body {
   }
 
   .topbar__wallet {
-    display: none;
+    display: inline-flex;
+    flex: none;
+    height: 40px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    font-weight: 650;
+    box-shadow: 0 2px 8px rgba(62, 32, 12, 0.05);
   }
 
   /* Floating ink bottom navigation, inspired by the reference */

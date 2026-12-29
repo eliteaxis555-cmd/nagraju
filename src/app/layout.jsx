@@ -818,7 +818,7 @@ function Shell({ children }) {
             ) : null}
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn topbar__notif"
               aria-label={
                 unreadCount > 0
                   ? `Notifications, ${unreadCount} unread`
